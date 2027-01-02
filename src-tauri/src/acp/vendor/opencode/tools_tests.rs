@@ -180,7 +180,7 @@ fn large_diffs_and_images_fit_the_client() {
 
 #[test]
 fn subagent_launches_and_unknown_calls_pass() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::only(Tools::default());
     let launch = json!({ "sessionUpdate": "tool_call", "toolCallId": "l", "name": "subagent", "title": "subagent", "kind": "think", "status": "pending" });
     assert_eq!(last(rig.update(launch.clone())), launch);
     let other = json!({ "sessionUpdate": "tool_call_update", "toolCallId": "nobody", "status": "completed" });
@@ -189,7 +189,7 @@ fn subagent_launches_and_unknown_calls_pass() {
 
 #[test]
 fn a_child_call_keeps_its_prefix_and_marks() {
-    let mut rig = Rig::new();
+    let mut rig = Rig::only(Tools::default());
     let mark = json!({ CHILD_META: { "id": "ses_k", "parentID": "ses_1", "depth": 1, "title": "Kid" } });
     let got = last(rig.update(json!({ "sessionUpdate": "tool_call", "toolCallId": "ses_k:1", "name": "skill",
         "title": "Kid: skill", "kind": "other", "status": "pending", "rawInput": { "id": "go" }, "_meta": mark })));

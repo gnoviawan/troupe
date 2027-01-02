@@ -83,6 +83,15 @@ impl Rig {
         rig
     }
 
+    /// A rig whose frames meet `stage` alone.
+    pub fn only(stage: impl Stage + 'static) -> Self {
+        let mut rig = Self::new();
+        if let crate::acp::vendor::Side::OpenCode(side) = &mut rig.adapter.side {
+            side.stages = vec![Box::new(stage)];
+        }
+        rig
+    }
+
     pub fn new() -> Self {
         Self::with(Launch::default())
     }

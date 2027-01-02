@@ -17,6 +17,7 @@ fn ready(id: &str) -> SupportedEntry {
         config_id: id.to_owned(),
         agent_name: id.to_owned(),
         version: "1.0.0".to_owned(),
+        external_version: None,
         description: String::new(),
         config: Some(stored(id)),
         status: AgentStatus::Ready,
