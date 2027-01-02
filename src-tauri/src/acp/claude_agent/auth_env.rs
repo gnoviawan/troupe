@@ -234,9 +234,8 @@ pub(super) fn probe_env(env: &HashMap<String, String>) -> HashMap<String, String
         .collect()
 }
 
-/// Client env a launch in API-key mode may carry. Everything else is dropped:
-/// the process holds the host's API key, so nothing a client sets may redirect
-/// its traffic, load code into it or choose its settings.
+/// Client env of the guarded families below that a launch in API-key mode
+/// may still carry.
 const API_KEY_MODE_ENV: &[&str] = &[
     "ANTHROPIC_MODEL",
     "ANTHROPIC_DEFAULT_MODEL",
@@ -289,12 +288,78 @@ const API_KEY_MODE_ENV: &[&str] = &[
     "LC_CTYPE",
 ];
 
+/// Whether client variable `name` could redirect the traffic of a process
+/// that holds the host's API key, load code into it or choose its settings.
+/// A project's own variables, such as `GITHUB_TOKEN`, are not of these.
+fn guards_api_key(name: &str) -> bool {
+    const PREFIXES: &[&str] = &[
+        "ANTHROPIC_",
+        "CLAUDE",
+        "ACP_",
+        "NODE_",
+        "NPM_",
+        "BUN_",
+        "UV_",
+        "OTEL_",
+        "OPENSSL_",
+        "SSL_",
+        "CURL_",
+        "LD_",
+        "DYLD_",
+        "GCONV_",
+        "MALLOC_",
+        "XDG_",
+        "GIT_CONFIG",
+        "BASH_FUNC_",
+        "ELECTRON_",
+        "USE_",
+        "ENABLE_",
+        "DISABLE_",
+        "FALLBACK_",
+        "VERTEX_",
+        "BEDROCK_",
+    ];
+    const NAMES: &[&str] = &[
+        "PATH",
+        "PATHEXT",
+        "HOME",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "SYSTEMROOT",
+        "COMSPEC",
+        "SHELL",
+        "ENV",
+        "BASH_ENV",
+        "ZDOTDIR",
+        "TMPDIR",
+        "TMP",
+        "TEMP",
+        "HOSTALIASES",
+        "RES_OPTIONS",
+        "LOCALDOMAIN",
+        "REQUESTS_CA_BUNDLE",
+        "IS_SANDBOX",
+        "DEBUG",
+        "DEBUG_SDK",
+    ];
+    let name = name.to_ascii_uppercase();
+    PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+        || NAMES.contains(&name.as_str())
+        || name.ends_with("_PROXY")
+        || name.starts_with("PROXY_")
+}
+
 /// Drop every client variable API-key mode does not allow. Returns the
 /// dropped names, sorted.
 pub(super) fn retain_api_key_mode_env(env: &mut HashMap<String, String>) -> Vec<String> {
     let mut dropped = Vec::new();
     env.retain(|name, _| {
-        let keep = API_KEY_MODE_ENV.contains(&name.as_str());
+        let keep = API_KEY_MODE_ENV.contains(&name.as_str()) || !guards_api_key(name);
         if !keep {
             dropped.push(name.clone());
         }

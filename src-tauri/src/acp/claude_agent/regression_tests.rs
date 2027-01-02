@@ -241,7 +241,7 @@ async fn i12_api_key_mode_keeps_only_safe_client_env() {
     ];
     let mut h = host(Some(true))
         .with_env(&unsafe_vars)
-        .with_env(&[("MAX_THINKING_TOKENS", "2048")]);
+        .with_env(&[("MAX_THINKING_TOKENS", "2048"), ("GITHUB_TOKEN", "project")]);
     h.service.save_api_key("host-key".into()).unwrap();
     h.service.set_auth_mode(ClaudeAuthMode::ApiKey).unwrap();
     assert_eq!(h.launch().await.unwrap(), ClaudeLaunchAuth::Fixed);
@@ -250,4 +250,5 @@ async fn i12_api_key_mode_keeps_only_safe_client_env() {
     }
     assert_eq!(h.config.env["ANTHROPIC_API_KEY"], "host-key");
     assert_eq!(h.config.env["MAX_THINKING_TOKENS"], "2048");
+    assert_eq!(h.config.env["GITHUB_TOKEN"], "project");
 }
