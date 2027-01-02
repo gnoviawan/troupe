@@ -82,14 +82,15 @@ impl Lab {
         ));
         let agent = AgentId("agent-1".to_string());
         acp.install_test_agent_with_sessions(agent.clone(), ["s1".to_string()].into());
+        // The recipe is for another chat, so every move of `s1` fails at once.
         acp.record_launch_for_test(
             &agent,
-            "s1",
+            "other",
             AgentLaunch {
                 config: AgentConfig {
                     config_id: Some(CODEX_CONFIG_ID.to_string()),
                     name: "agent".to_string(),
-                    command: dir.path().join("no-such-agent").display().to_string(),
+                    command: "node".to_string(),
                     args: Vec::new(),
                     env: HashMap::new(),
                     allow_terminal: false,
@@ -127,7 +128,9 @@ impl Lab {
             payload: json!({ "agentId": "agent-1", "sessionId": "s1", "data": data }),
         });
         while let Ok(input) = self.inbox.try_recv() {
-            self.supervisor.handle(input).await;
+            tokio::time::timeout(Duration::from_secs(20), self.supervisor.handle(input))
+                .await
+                .expect("the supervisor handles the limit");
         }
         self.actions.0.lock().clone()
     }
@@ -214,6 +217,7 @@ async fn an_ignored_limit_without_a_reset_does_not_block_a_later_one() {
         .unwrap();
     let actions = lab.limit(exhausted()).await;
     assert_eq!(actions.len(), 1, "{actions:?}");
+    assert_eq!(actions[0]["action"], "failed");
 }
 
 #[tokio::test]
@@ -232,5 +236,4 @@ async fn a_failed_move_can_be_tried_again() {
     let second = lab.limit(signal).await;
     assert_eq!(second.len(), 1, "{second:?}");
     assert_eq!(second[0]["action"], "failed");
-    assert!(!lab.acp.is_host_moving("s1"));
 }

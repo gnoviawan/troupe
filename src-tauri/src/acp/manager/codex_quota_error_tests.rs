@@ -105,7 +105,7 @@ async fn the_driver_marks_a_codex_quota_error_for_clients() {
     let script = dir.path().join("agent.py");
     std::fs::write(&script, MOCK_AGENT).unwrap();
     let errors = Arc::new(Errors::default());
-    let acp = AcpManager::new(vec![errors.clone()]);
+    let acp = Arc::new(AcpManager::new(vec![errors.clone()]));
     let script = script.to_string_lossy().into_owned();
     let agent = acp
         .spawn(config(
