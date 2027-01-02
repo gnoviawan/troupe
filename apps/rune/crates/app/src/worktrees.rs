@@ -566,7 +566,7 @@ impl State {
                     "Worktree created",
                     Some(&format!("\"{}\" created successfully on branch \"{}\".", created.name, created.branch)),
                 ),
-            }
+            };
             return self.open_worktree_terminal(&project, created.path);
         }
         let request = HttpRequest {
