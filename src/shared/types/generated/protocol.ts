@@ -1974,6 +1974,7 @@ export type WsRequestType =
   | 'devices.restore'
   | 'devices.forget'
   | 'authenticate_agent'
+  | 'cancel_agent_auth'
   | 'logout_agent'
   | 'delete_agent_session'
   | 'respond_elicitation'
@@ -2179,6 +2180,7 @@ export const WsRequestTypeValues = [
   'devices.restore',
   'devices.forget',
   'authenticate_agent',
+  'cancel_agent_auth',
   'logout_agent',
   'delete_agent_session',
   'respond_elicitation',

@@ -5468,5 +5468,31 @@
         "exited": false
       }
     }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "cancel_agent_auth",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/cancel_agent_auth.rs",
+    "frame": {
+      "id": "req-cancel_agent_auth",
+      "type": "cancel_agent_auth",
+      "payload": {
+        "agentId": "agent-fixture"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "cancel_agent_auth",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/cancel_agent_auth.rs",
+    "frame": {
+      "id": "req-cancel_agent_auth",
+      "ok": true,
+      "payload": {
+        "cancelled": true
+      }
+    }
   }
 ]

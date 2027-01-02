@@ -306,6 +306,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   'devices.restore': ['idempotent', null],
   'devices.forget': ['idempotent', null],
   authenticate_agent: ['command', 'receipt-only'],
+  cancel_agent_auth: ['idempotent', null],
   logout_agent: ['idempotent', null],
   delete_agent_session: ['idempotent', null],
   respond_elicitation: ['command', 'receipt-only'],

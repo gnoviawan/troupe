@@ -86,7 +86,7 @@ pub(super) async fn run_command_loop(
     }
     log::info!("[acp] agent {agent_id}: advertising prompt suggestions");
     let init_message = match initialize_message(&init_request, profile.native_subagents) {
-        Ok(message) => message,
+        Ok(message) => super::codex_gateway::advertise(&agent_id, message),
         Err(error) => {
             let _ = init_tx.send(Err(InitFailure {
                 message: error.clone(),
@@ -162,6 +162,7 @@ pub(super) async fn run_command_loop(
                 );
             }
             driver_state.lock().subagent_records().set_agent(family);
+            super::codex_gateway::restore(&cx, &agent_id, &auth_methods).await;
 
             spawned.store(true, Ordering::Release);
             let _ = init_tx.send(Ok(InitOutcome {
@@ -2288,11 +2289,16 @@ pub(super) async fn run_command_loop(
                     },
                 };
                 let task_slot = slot.clone();
-                let req_cx = cx.clone();
                 let log_agent_id = agent_id.clone();
                 let req_state = driver_state.clone();
                 let req_sinks = sinks.clone();
                 driver_state.lock().sign_in().begin_authenticate();
+                let mut request = AuthenticateRequest::new(method_id.clone());
+                if let Some(meta) = meta {
+                    request = request.meta(meta);
+                }
+                let codex = super::codex_gateway::is_codex(&agent_id);
+                let pending = super::auth_cancel::send(&cx, &agent_id, request, codex);
                 spawn_request(&cx, slot, async move {
                     let carrying = match &credential {
                         None => "",
@@ -2302,19 +2308,10 @@ pub(super) async fn run_command_loop(
                     log::info!(
                         "[acp] agent {log_agent_id} authenticating via '{method_id}'{carrying}"
                     );
-                    let mut request = AuthenticateRequest::new(method_id);
-                    if let Some(meta) = meta {
-                        request = request.meta(meta);
+                    let result = pending.outcome(credential.as_ref()).await;
+                    if result.is_ok() {
+                        super::codex_gateway::signed_in(&log_agent_id, credential.as_ref());
                     }
-                    let result = req_cx
-                        .send_request(request)
-                        .block_task()
-                        .await
-                        .map(|_| ())
-                        .map_err(|e| match &credential {
-                            Some(credential) => credential.redact(e.to_string()),
-                            None => e.to_string(),
-                        });
                     let raised = req_state.lock().sign_in().end_authenticate();
                     if let Some(prompt) = raised {
                         super::sign_in::settle_sign_in(
@@ -2341,6 +2338,9 @@ pub(super) async fn run_command_loop(
                         .await
                         .map(|_| ())
                         .map_err(|e| e.to_string());
+                    if result.is_ok() {
+                        super::codex_gateway::signed_out(&log_agent_id);
+                    }
                     send_reply(&task_slot, result);
                 });
             }
@@ -2536,7 +2536,7 @@ fn api_key_auth_meta(shape: ApiKeyShape, key: &ApiKey) -> Meta {
     Meta::from_iter([("api-key".to_string(), value)])
 }
 
-fn gateway_auth_meta(gateway: &GatewayAuthInput) -> Meta {
+pub(super) fn gateway_auth_meta(gateway: &GatewayAuthInput) -> Meta {
     let mut body = serde_json::Map::new();
     body.insert(
         "baseUrl".to_string(),

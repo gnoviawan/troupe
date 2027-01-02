@@ -428,6 +428,7 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         // `pi_terminal_login`). Distinct from the WS connection `authenticate`
         // token gate — this runs the method on the host where the agent lives.
         "authenticate_agent" => handle_authenticate_agent(id, &req.payload, acp).await,
+        "cancel_agent_auth" => cancel_agent_auth::handle_cancel_agent_auth(id, &req.payload, acp),
         "logout_agent" => handle_logout_agent(id, &req.payload, acp).await,
         "delete_agent_session" => handle_delete_agent_session(id, &req.payload, acp).await,
         "respond_elicitation" => {

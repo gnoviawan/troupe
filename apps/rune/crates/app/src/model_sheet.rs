@@ -72,7 +72,7 @@ impl State {
                 self.draft_mut(&host).selector.open_flyout = None;
                 self.composer_control(&host, ControlAct::Mode(value));
             }
-            SelectorAct::Account { act: AccountAct::Manage, .. } => {
+            SelectorAct::Account { act: AccountAct::Manage, .. } | SelectorAct::AccountSignIn { .. } => {
                 // Settings opens over the chat, not over the sheet.
                 self.close_model_sheet();
                 self.selector_act(&host, act, tx);

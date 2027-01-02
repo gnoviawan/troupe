@@ -60,7 +60,7 @@ fn main() -> ExitCode {
     });
     termul_manager_lib::telemetry::mark_process_start();
     // Marks this process as the headless server. Windows agent spawns read it
-    // to hide browser login (`NO_BROWSER=1`). Desktop builds never set it.
+    // to hide browser login (`NO_BROWSER=1`), except in `--desktop` mode.
     for name in brand_env::names("SERVER") {
         std::env::set_var(name, "1");
     }
@@ -269,6 +269,7 @@ fn main() -> ExitCode {
             "troupe-server: desktop launch mode on '{}'",
             data_paths.state_dir.display()
         );
+        termul_manager_lib::no_browser::serve_desktop();
     }
 
     // QA remediation Story 1 (CAP-1 interim): resolve the web auth gate

@@ -430,7 +430,7 @@ pub(super) async fn handle_authenticate_agent(
                 error = %e,
                 "authenticate_agent: agent auth failed"
             );
-            WsReply::err_with_code(id, "AUTHENTICATE_FAILED", e)
+            WsReply::err_with_code(id, cancel_agent_auth::failure_code(&e), e)
         }
     }
 }

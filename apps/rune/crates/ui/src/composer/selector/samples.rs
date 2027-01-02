@@ -291,6 +291,7 @@ fn sign_in(sample: Sample, fields: &Fields) -> SignInView<'_> {
             _ => vec![method("chatgpt", "Sign in with ChatGPT", "agent"), method("key", "Use API key", "api-key")],
         },
         signing_in_method: (sample == Sample::SigningIn).then(|| "chatgpt".to_owned()),
+        cancellable: false,
         api_key_edit: &fields.empty,
         gateway_url_edit: &fields.empty,
         gateway_key_edit: &fields.empty,

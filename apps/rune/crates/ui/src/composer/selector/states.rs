@@ -115,7 +115,10 @@ pub(super) fn other_error<S: 'static>(
     hooks: &SelectorHooks<S>,
 ) -> El {
     let mut out = col().w_full().child(message(t, title, detail, Lead::Failed, phone));
-    let sign = sign_in.map(|s| button(t, "Sign in", ButtonVariant::Default, format!("{key}-other-signin"), SelectorAct::OpenSetup(s.config_id.clone()), phone, hooks));
+    let sign = sign_in.map(|s| {
+        let act = if s.for_account() { SelectorAct::AccountSignIn { config_id: s.config_id.clone() } } else { SelectorAct::OpenSetup(s.config_id.clone()) };
+        button(t, "Sign in", ButtonVariant::Default, format!("{key}-other-signin"), act, phone, hooks)
+    });
     let retry = can_retry.then(|| button(t, "Try again", ButtonVariant::Secondary, format!("{key}-retry"), SelectorAct::RetryModels, phone, hooks));
     if sign.is_some() || retry.is_some() {
         out = out.child(row().w_full().px(ROW_PX).pb(8.0).gap(8.0).flex_wrap().children(sign).children(retry));

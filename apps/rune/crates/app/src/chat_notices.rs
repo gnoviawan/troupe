@@ -23,6 +23,7 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
         return None;
     }
     let codex = session.last_error.as_ref().and_then(Option::as_deref) == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT);
+    let sign_in = codex || s.chat_offers_sign_in(session_id);
     let reason = if codex {
         Some(crate::chat_lifecycle::CODEX_SIGNED_OUT.to_owned())
     } else {
@@ -31,7 +32,7 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
     let spec = ui::chat::lifecycle::Stopped {
         key: format!("chat-stopped-{session_id}"),
         reason,
-        action: if codex { "Sign in" } else { "Resume chat" },
+        action: if sign_in { "Sign in" } else { "Resume chat" },
         new_chat: !codex,
         phone,
     };
@@ -96,7 +97,13 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
             s.session.chat.reader.dismissed_error.insert(dismissed.clone(), error.clone());
         }),
     };
-    Some(ui::chat::notice::error_notice(t, spec, actions))
+    let signed = session_id.to_owned();
+    let sign_in = s.chat_offers_sign_in(session_id).then(|| {
+        Box::new(move |s: &mut State| {
+            s.recover_chat_sign_in(&signed);
+        }) as Box<dyn Fn(&mut State)>
+    });
+    Some(ui::chat::notice::error_notice_with(t, spec, actions, sign_in))
 }
 
 /// `PendingRestartBanner` over the transcript.

@@ -68,6 +68,7 @@ mod approval_gate;
 #[cfg(test)]
 mod approving_off_tests;
 mod browser_pane;
+mod cancel_agent_auth;
 mod canvas;
 pub mod channel;
 mod chat_mcp;

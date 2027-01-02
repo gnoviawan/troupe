@@ -350,6 +350,7 @@ fn view_only_may_read_but_not_mutate() {
         "set_mcp_catalog_sync",
         "install_acp_agent",
         "authenticate_agent",
+        "cancel_agent_auth",
         "logout_agent",
         "delete_agent_session",
         "respond_elicitation",

@@ -56,6 +56,7 @@ pub(super) fn run_agent(
     };
 
     let profile = AgentRuntimeProfile::for_spawn(&config, sessions);
+    let _gateway = super::codex_gateway::attach(&agent_id, &config, &agents);
     let agent_kind = agent_kind(&config).to_string();
     let agent_command = config.command.clone();
     let result = runtime.block_on(drive_connection(
