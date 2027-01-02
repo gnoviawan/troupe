@@ -175,7 +175,9 @@ pub(crate) fn split_code(message: &str) -> Option<(String, String)> {
         && code
             .split('-')
             .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit()));
-    if text.is_empty() || bare.len() < 4 || !bare.chars().any(|c| c.is_ascii_digit()) || !shaped {
+    // The host's own words for Grok's device code, which can be letters only.
+    let named = text == "Sign in to Grok and confirm this code";
+    if text.is_empty() || bare.len() < 4 || !(named || bare.chars().any(|c| c.is_ascii_digit())) || !shaped {
         return None;
     }
     Some((text.to_owned(), code.to_owned()))
@@ -415,8 +417,9 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
     let request = prompt.get("requestId").and_then(Value::as_str).unwrap_or_default().to_owned();
     let accepted = s.agent_auth.accepted.contains(&prompt_key(agent_id, &request));
     let mut body = col().key("elicitation-body").w_full().gap(16.0).items_stretch();
-    let coded = split_code(message).is_some();
-    if let Some((text_before, code)) = split_code(message) {
+    let split = split_code(message);
+    let coded = split.is_some();
+    if let Some((text_before, code)) = split {
         let copy_code = code.clone();
         let (code_label, code_glyph) = s.copy_words(&copy_key(&code), "Copy code");
         body = body

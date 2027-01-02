@@ -430,6 +430,11 @@ pub(super) async fn route_request(req: WsRequest, env: &HandlerEnv) -> WsReply {
         "logout_agent" => handle_logout_agent(id, &req.payload, acp).await,
         "delete_agent_session" => handle_delete_agent_session(id, &req.payload, acp).await,
         "respond_elicitation" => {
+            if crate::acp::vendor::approves(&req.payload["content"]) {
+                if let Some(refusal) = approve_capability_refusal(&id, env) {
+                    return refusal;
+                }
+            }
             let reply = handle_respond_elicitation(id, &req.payload, acp, relay).await;
             relay.refresh_pending_chat_activity();
             reply

@@ -9,7 +9,6 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use agent_client_protocol::v1::schema::{EnvVariable, McpServer};
@@ -18,6 +17,7 @@ use serde_json::{json, Map, Value};
 mod ask;
 mod cursor;
 mod grok;
+mod grok_ask;
 mod grok_modes;
 mod grok_tools;
 pub(crate) mod installed;
@@ -76,9 +76,7 @@ pub struct Setup {
     vendor: Vendor,
     /// Nobody watches this agent's sessions (a one-shot run).
     headless: bool,
-    /// Set while the adapter shows the sign-in page itself, so the browser
-    /// shim does not show it a second time.
-    quiet_shim: Arc<AtomicBool>,
+    shim: Arc<Shim>,
     shimmed: bool,
 }
 
@@ -92,7 +90,7 @@ impl Setup {
         Some(Self {
             vendor,
             headless,
-            quiet_shim: Arc::default(),
+            shim: Arc::default(),
             shimmed,
         })
     }
@@ -103,10 +101,8 @@ impl Setup {
         &self,
         sinks: &[Arc<dyn crate::web::EventSink>],
     ) -> Vec<Arc<dyn crate::web::EventSink>> {
-        vec![Arc::new(QuietShim {
-            quiet: self.quiet_shim.clone(),
-            sinks: sinks.to_vec(),
-        })]
+        self.shim.0.lock().sinks = sinks.to_vec();
+        vec![self.shim.clone()]
     }
 
     /// Adjust the launch environment and return the adapter.
@@ -152,7 +148,7 @@ impl Setup {
         Adapter {
             core: Core {
                 headless: self.headless,
-                quiet_shim: self.quiet_shim,
+                shim: self.shim,
                 ..Core::default()
             },
             side,
@@ -160,21 +156,56 @@ impl Setup {
     }
 }
 
-#[cfg(unix)]
-struct QuietShim {
-    quiet: Arc<AtomicBool>,
+/// What the browser shim catches. While the adapter may show the sign-in page
+/// itself, the shim's report waits, so the page does not show twice.
+#[derive(Default)]
+struct Shim(parking_lot::Mutex<ShimState>);
+
+#[derive(Default)]
+struct ShimState {
     sinks: Vec<Arc<dyn crate::web::EventSink>>,
+    held: Option<Vec<crate::web::sink::AcpEvent>>,
 }
 
-#[cfg(unix)]
-impl crate::web::EventSink for QuietShim {
-    fn emit(&self, event: &crate::web::sink::AcpEvent) {
-        if !self.quiet.load(std::sync::atomic::Ordering::Acquire) {
-            for sink in &self.sinks {
-                sink.emit(event);
+impl Shim {
+    fn hold(&self) {
+        self.0.lock().held = Some(Vec::new());
+    }
+
+    /// Let reports through again, with or without those held.
+    fn release(&self, deliver: bool) {
+        let mut state = self.0.lock();
+        let held = state.held.take().unwrap_or_default();
+        if deliver {
+            for event in &held {
+                state.sinks.iter().for_each(|sink| sink.emit(event));
             }
         }
     }
+}
+
+impl crate::web::EventSink for Shim {
+    fn emit(&self, event: &crate::web::sink::AcpEvent) {
+        let mut state = self.0.lock();
+        match &mut state.held {
+            Some(held) => held.push(event.clone()),
+            None => state.sinks.iter().for_each(|sink| sink.emit(event)),
+        }
+    }
+}
+
+/// Whether an answer to a translated form trusts a folder or approves a plan.
+pub(crate) fn approves(content: &Value) -> bool {
+    content[ask::TRUST_FIELD] == "trust" || content[ask::PLAN_FIELD] == "approve"
+}
+
+const TRANSLATED: &str = "troupe/vendor";
+
+/// Whether an adapter made this elicitation of a request of the agent's own.
+/// A session that shows no elicitations refuses it with an error, and the
+/// adapter then hands on the agent's request as it came.
+pub(crate) fn translated(meta: Option<&Map<String, Value>>) -> bool {
+    meta.is_some_and(|meta| meta.contains_key(TRANSLATED))
 }
 
 /// The environment of the agent process.
@@ -296,6 +327,8 @@ struct Asked {
     id: Value,
     session: String,
     answer: Answer,
+    /// The agent's request.
+    origin: Value,
     /// A folder trust question: unanswered, it is asked again.
     again: Option<Value>,
     /// The sign-in page: only a refusal goes to the agent, as this request.
@@ -308,10 +341,12 @@ const MAX_TRACKED_CALLS: usize = 4096;
 #[derive(Default)]
 struct Core {
     headless: bool,
-    quiet_shim: Arc<AtomicBool>,
+    shim: Arc<Shim>,
     next: u64,
     sent: HashMap<String, Sent>,
     asked: HashMap<String, Asked>,
+    /// The vendor request being handled.
+    origin: Value,
     sessions: HashMap<String, Session>,
     /// Tool call id to its chat session.
     calls: HashMap<String, String>,
@@ -319,6 +354,8 @@ struct Core {
     children: HashMap<String, String>,
     /// Trust questions that wait for a turn of their session.
     parked: Vec<(String, Value, Value)>,
+    /// Questions that wait behind a trust question of their session.
+    behind: Vec<(String, Value)>,
 }
 
 impl Core {
@@ -376,18 +413,29 @@ impl Core {
     fn ask(&mut self, out: &mut Out, id: Value, session: &str, mut form: Value, answer: Answer) {
         let root = self.root(session);
         form["sessionId"] = json!(session);
+        object(&mut form, "_meta").insert(TRANSLATED.into(), json!(true));
+        let waits = self
+            .asked
+            .values()
+            .any(|a| a.again.is_some() && a.session == root);
         let key = self.id();
+        let shown = call(key.clone(), "elicitation/create", form);
+        if waits {
+            self.behind.push((root.clone(), shown));
+        } else {
+            out.host.push(shown);
+        }
         self.asked.insert(
             key.to_string(),
             Asked {
                 id,
+                origin: self.origin.clone(),
                 session: root,
                 answer,
                 again: None,
                 refuse: None,
             },
         );
-        out.host.push(call(key, "elicitation/create", form));
     }
 
     fn answered(&mut self, out: &mut Out, asked: Asked, frame: &Value) {
@@ -399,11 +447,30 @@ impl Core {
             return;
         }
         if let Some(params) = asked.again {
-            if answered.action == ask::Action::Cancel {
+            let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.behind)
+                .into_iter()
+                .partition(|(s, _)| *s == asked.session);
+            self.behind = later;
+            let refused = frame.get("error").is_some();
+            for (_, shown) in now {
+                if refused || answered.action != ask::Action::Cancel {
+                    out.host.push(shown);
+                } else if let Some(next) = self.asked.remove(&shown["id"].to_string()) {
+                    self.answered(out, next, frame);
+                }
+            }
+            if !refused && answered.action == ask::Action::Cancel {
                 // The turn ended first. Ask in the next one.
                 self.parked.push((asked.session, asked.id, params));
                 return;
             }
+        }
+        if frame.get("error").is_some() && !asked.origin.is_null() {
+            log::info!(
+                "[acp-vendor] this session shows no questions; the request goes on as it came"
+            );
+            out.host.push(asked.origin);
+            return;
         }
         match (asked.answer)(&answered) {
             Ok(result) => out.agent.push(reply(asked.id, result)),
@@ -465,7 +532,7 @@ impl Adapter {
                     .partition(|(s, ..)| *s == session);
                 self.core.parked = later;
                 for (_, id, params) in now {
-                    grok::ask_trust(&mut self.core, &mut out, id, params);
+                    grok_ask::ask_trust(&mut self.core, &mut out, id, params);
                 }
             }
             "session/close" => {
@@ -591,12 +658,16 @@ impl Adapter {
                         self.core.bind(call, session);
                     }
                 }
+                if method.starts_with("cursor/") || method.contains("x.ai/") {
+                    self.core.origin = frame.clone();
+                }
                 match &mut self.side {
                     Side::Cursor(side) => {
                         side.request(&mut self.core, &mut out, &method, id, frame);
                     }
                     Side::Grok(side) => side.request(&mut self.core, &mut out, &method, id, frame),
                 }
+                self.core.origin = Value::Null;
             }
             (Some(method), None) => match &mut self.side {
                 Side::Cursor(_) => out.host.push(frame),

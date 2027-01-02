@@ -93,9 +93,10 @@ pub(super) fn show_output(call: &mut Value, cwd: &Path) {
                 .filter(|_| !has_content)
                 .map(bounded)
         }
-        "ImageGen" | "ImageEdit" | "ImageToVideo" | "ReferenceToVideo" => text(output, "path")
-            .or_else(|| text(output, "uploaded_url"))
-            .and_then(|path| shared::media(cwd, path)),
+        // Media that went to an upload address is not kept here on purpose.
+        "ImageGen" | "ImageEdit" | "ImageToVideo" | "ReferenceToVideo" => {
+            text(output, "path").and_then(|path| shared::media(cwd, path))
+        }
         "Text" | "Todo" | "SubagentCompleted" => None,
         _ if has_content => None,
         _ if !matches!(text(call, "status"), Some("completed" | "failed")) => None,

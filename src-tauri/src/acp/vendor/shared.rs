@@ -91,6 +91,23 @@ impl Dispatches {
         self.merged.contains(call)
     }
 
+    /// A permission request about a held call. The call stays held, and the
+    /// request carries what the host would have read from it.
+    pub(super) fn describe(&self, call: &mut Value) {
+        let id = text(call, "toolCallId").unwrap_or_default();
+        let Some((_, held)) = self.held.iter().find(|(held, _)| held == id) else {
+            return;
+        };
+        for frame in held.frames.iter().rev() {
+            for key in ["title", "kind", "rawInput", "locations"] {
+                let known = &frame["params"]["update"][key];
+                if call[key].is_null() && !known.is_null() {
+                    call[key] = known.clone();
+                }
+            }
+        }
+    }
+
     pub(super) fn release(&mut self, out: &mut Out, call: &str) {
         if let Some(at) = self.held.iter().position(|(id, _)| id == call) {
             out.host.extend(self.held.remove(at).1.frames);
@@ -176,13 +193,6 @@ fn media_mime(path: &Path) -> Option<&'static str> {
 
 /// A link to a generated picture or video on this machine.
 pub(super) fn media(cwd: &Path, path: &str) -> Option<Value> {
-    if path.starts_with("https://") {
-        let url = url::Url::parse(path).ok()?;
-        let file = Path::new(url.path());
-        let mime = media_mime(file)?;
-        let name = file.file_name()?.to_string_lossy().into_owned();
-        return Some(link(&name, path, mime));
-    }
     let path = cwd.join(path);
     let mime = media_mime(&path)?;
     if !path.is_absolute() || !path.is_file() {
@@ -226,6 +236,13 @@ fn same_file(a: &str, b: &str) -> bool {
         || matches!((std::fs::canonicalize(a), std::fs::canonicalize(b)), (Ok(a), Ok(b)) if a == b)
 }
 
+fn cursor_reads(path: &str) -> bool {
+    let path = path.replace('\\', "/");
+    [".cursor", ".agents", ".claude", ".codex"]
+        .iter()
+        .any(|dir| path.contains(&format!("/{dir}/skills/")))
+}
+
 /// Send the skills of a prompt as the slash commands the agent loads them
 /// with. A prompt with a skill the agent does not know stays as it is.
 pub(super) fn native_skills(
@@ -251,8 +268,10 @@ pub(super) fn native_skills(
                 .iter()
                 .find(|(_, file)| file.as_deref().is_some_and(|file| same_file(file, path)))
                 .map(|(command, _)| command.as_str()),
+            // Cursor names no file, so only skills from folders it reads count.
             Vendor::Cursor => commands
                 .get_key_value(name)
+                .filter(|_| cursor_reads(path))
                 .map(|(command, _)| command.as_str()),
         };
         match known {

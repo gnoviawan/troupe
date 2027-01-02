@@ -49,7 +49,7 @@ const KEEP: Duration = Duration::from_secs(300);
 pub(super) fn is_managed(command: &Path, args: &[String]) -> bool {
     let inside = |path: &Path| {
         path.components()
-            .any(|c| c.as_os_str() == "acp-registry-binaries")
+            .any(|c| c.as_os_str() == crate::data_lock::ACP_INSTALL_DIR_NAME)
     };
     inside(command) || args.iter().any(|arg| inside(Path::new(arg)))
 }

@@ -98,7 +98,7 @@ fn plan<S: 'static>(t: &'static Tokens, id: &str, message: &str, field: &Field, 
         ..markdown::Hooks::default()
     };
     let source = field.description.as_deref().unwrap_or_default();
-    let prose = markdown::prose(t, &format!("plan-review-{id}"), source, false, &links);
+    let prose = markdown::card_prose(t, &format!("plan-review-{id}"), source, &links);
     let scroll = col()
         .key("plan-review-body")
         .w_full()

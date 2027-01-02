@@ -175,13 +175,7 @@ struct Mock {
 
 impl Mock {
     async fn spawn(vendor: &str, env: &[(&str, &str)]) -> Option<Self> {
-        let python = ["python3", "python"].into_iter().find(|candidate| {
-            std::process::Command::new(candidate)
-                .arg("--version")
-                .output()
-                .is_ok_and(|output| output.status.success())
-        });
-        let Some(python) = python else {
+        let Some(python) = super::real_loop_tests::find_python() else {
             if std::env::var("TERMUL_SKIP_REAL_LOOP_TESTS").as_deref() == Ok("1") {
                 return None;
             }
@@ -393,7 +387,7 @@ async fn grok_reads_its_own_files_and_offers_steering_and_modes() {
         changed[1],
         json!({ "yolo_mode": false, "auto_mode": false })
     );
-    assert_eq!(mock.received("session/set_mode")[0]["modeId"], "plan");
+    assert_eq!(mock.received("session/set_mode")[1]["modeId"], "plan");
 
     let turn = mock.prompt(&sid, "wait");
     mock.nth("acp:message_chunk", 1).await;

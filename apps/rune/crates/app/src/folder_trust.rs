@@ -67,7 +67,7 @@ impl State {
 
     /// Holds a refused launch for the user's answer. False when the refusal is another one.
     pub(crate) fn hold_launch_for_trust(&mut self, agent_id: &str, servers: &[Value], e: &WsError) -> bool {
-        let Some(folder) = self.session.composer.launching.as_ref().map(|l| l.cwd.clone()) else { return false };
+        let Some(folder) = self.session.composer.launching.as_ref().filter(|l| !l.quick()).map(|l| l.cwd.clone()) else { return false };
         if !self.may_ask_trust(agent_id, e) {
             return false;
         }
@@ -133,6 +133,8 @@ pub(crate) fn dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
         .extra(folder)
         .confirm_label("Trust folder")
         .cancel_label("Cancel")
+        .phone(s.session.terms.phone.get())
+        .focus_cancel()
         .open(true)
         .on_cancel(|s: &mut State| s.answer_folder_trust(false))
         .on_confirm(|s: &mut State| s.answer_folder_trust(true))

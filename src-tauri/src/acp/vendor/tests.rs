@@ -503,10 +503,23 @@ fn grok_trust_waits_for_a_turn_and_asks_again_when_unanswered() {
     assert!(out.agent.is_empty());
     rig.end();
     let asked = rig.prompt("again").host.remove(0);
-    assert_eq!(
-        rig.answer(&asked, json!({ "action": "decline" }))["result"]["outcome"],
-        "reject"
-    );
+    // Other questions wait behind it.
+    let plan = json!({ "sessionId": rig.sid, "toolCallId": "c", "planContent": "p" });
+    assert!(rig
+        .ask("_x.ai/exit_plan_mode", plan.clone())
+        .host
+        .is_empty());
+    let out = rig
+        .adapter
+        .host_sent(reply(asked["id"].clone(), json!({ "action": "cancel" })));
+    assert_eq!(out.agent[0]["id"], 90);
+    let asked = rig.prompt("again").host.remove(0);
+    assert!(rig.ask("_x.ai/exit_plan_mode", plan).host.is_empty());
+    let out = rig
+        .adapter
+        .host_sent(reply(asked["id"].clone(), json!({ "action": "decline" })));
+    assert_eq!(out.agent[0]["result"]["outcome"], "reject");
+    assert_eq!(out.host[0]["method"], "elicitation/create");
 }
 
 #[test]
@@ -601,7 +614,8 @@ fn grok_output_and_media_are_shown() {
 
 #[test]
 fn known_skills_go_as_slash_commands() {
-    let framed = "# Agent Skills\n\nreview: /s/review/SKILL.md\n\n---\n\n(review) this";
+    let framed =
+        "# Agent Skills\n\nreview: /s/.claude/skills/review/SKILL.md\n\n---\n\n(review) this";
     let run = |vendor, commands: &HashMap<String, Option<String>>, text: &str| {
         let mut params = json!({ "prompt": [{ "type": "text", "text": text }] });
         shared::native_skills(vendor, commands, &mut params);
@@ -609,7 +623,7 @@ fn known_skills_go_as_slash_commands() {
     };
     let grok = HashMap::from([(
         "user:review".to_string(),
-        Some("/s/review/SKILL.md".to_string()),
+        Some("/s/.claude/skills/review/SKILL.md".to_string()),
     )]);
     assert_eq!(
         run(Vendor::Grok, &grok, framed),
@@ -621,6 +635,8 @@ fn known_skills_go_as_slash_commands() {
         "/review (review) this"
     );
     assert_eq!(run(Vendor::Grok, &cursor, framed), framed);
+    let elsewhere = framed.replace(".claude", ".gemini");
+    assert_eq!(run(Vendor::Cursor, &cursor, &elsewhere), elsewhere);
     let two = framed.replace("\n\n---", "\nother: /o\n\n---");
     assert_eq!(run(Vendor::Cursor, &cursor, &two), two);
 }
@@ -712,4 +728,73 @@ async fn a_missing_file_is_not_found() {
         .await
         .unwrap_err();
     assert_eq!(i32::from(error.code), -32002);
+}
+
+#[test]
+fn a_session_without_questions_gets_the_request_as_it_came() {
+    let mut rig = Rig::new("cursor", false);
+    rig.open();
+    rig.prompt("go");
+    let plan = rig.fx["create_plan"].clone();
+    let asked = rig.ask("cursor/create_plan", plan.clone()).host.remove(0);
+    assert!(translated(asked["params"]["_meta"].as_object()));
+    let out = rig
+        .adapter
+        .host_sent(fail(asked["id"].clone(), METHOD_NOT_FOUND, "no"));
+    assert_eq!(out.host, [call(json!(90), "cursor/create_plan", plan)]);
+}
+
+#[test]
+fn only_a_device_sign_in_replaces_the_browser_dialog() {
+    #[derive(Default)]
+    struct Seen(parking_lot::Mutex<usize>);
+    impl crate::web::EventSink for Seen {
+        fn emit(&self, _: &crate::web::sink::AcpEvent) {
+            *self.0.lock() += 1;
+        }
+    }
+    let seen = Arc::new(Seen::default());
+    let mut rig = Rig::new("grok-build", false);
+    let shim = rig.adapter.core.shim.clone();
+    shim.0.lock().sinks = vec![seen.clone()];
+    let event = crate::web::sink::AcpEvent {
+        sid: None,
+        type_: "acp:browser_open_request",
+        payload: Value::Null,
+    };
+    for (mode, shown, passed) in [("device", 1, 0), ("loopback", 0, 1)] {
+        let out = rig.host(7, "authenticate", json!({ "methodId": "grok.com" }));
+        crate::web::EventSink::emit(shim.as_ref(), &event);
+        let found = json!({ "auth_url": "https://accounts.x.ai/device", "mode": mode });
+        let out = rig.agent(reply(out.agent[1]["id"].clone(), found));
+        assert_eq!(out.host.len(), shown);
+        rig.agent(reply(json!(7), json!({})));
+        assert_eq!(*seen.0.lock(), passed);
+    }
+}
+
+#[test]
+fn trust_and_plan_approval_count_as_approvals() {
+    assert!(approves(&json!({ "troupe_folder_trust": "trust" })));
+    assert!(approves(&json!({ "troupe_plan_review": "approve" })));
+    assert!(!approves(&json!({ "troupe_plan_review": "reject" })));
+    assert!(!approves(&Value::Null));
+}
+
+#[test]
+fn asking_before_a_subagent_starts_keeps_one_card() {
+    let mut rig = Rig::new("grok-build", false);
+    rig.open();
+    rig.prompt("go");
+    let frames = rig.fx["sub"].as_array().unwrap().clone();
+    for frame in &frames[..2] {
+        assert!(rig.agent(frame.clone()).host.is_empty());
+    }
+    let ask =
+        json!({ "sessionId": rig.sid, "toolCall": { "toolCallId": "call_8" }, "options": [] });
+    let out = rig.ask("session/request_permission", ask);
+    assert_eq!(out.host.len(), 1);
+    assert_eq!(out.host[0]["params"]["toolCall"]["kind"], "other");
+    let spawned = updates(rig.agent(frames[2].clone()));
+    assert_eq!(spawned[0]["description"], "CHILDTASK go");
 }

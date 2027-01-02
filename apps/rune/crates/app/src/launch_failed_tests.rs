@@ -410,6 +410,9 @@ fn trusting_a_folder_sends_the_launch_again() {
     assert!(calls(&s, WsRequestType::KillAgent).is_empty());
     let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
     assert!(crate::tests::present(&rt, "folder-trust-path"));
+    let mut focused = None;
+    rt.update(|_, tx| focused = tx.focused().map(str::to_owned));
+    assert_eq!(focused.as_deref(), Some("cancel"), "a second Enter does not trust the folder");
     crate::tests::tap(&mut rt, "confirm");
     let mut s = rt.state;
     let sent = calls(&s, WsRequestType::CreateSession);

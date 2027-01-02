@@ -17,10 +17,15 @@ use super::{
 };
 use crate::acp::vendor::{Adapter, Out, Restart, Setup};
 
+const LAST_WORDS: Duration = Duration::from_millis(200);
+
 type Lines = Pin<Box<dyn futures::Stream<Item = std::io::Result<String>> + Send>>;
 
 struct Child {
-    stdin: Option<process::Stdin>,
+    /// Lines for the agent's stdin. A task of its own writes them, so a full
+    /// pipe does not stop the reading of its stdout.
+    stdin: Option<mpsc::UnboundedSender<String>>,
+    _writer: AbortOnDropHandle<()>,
     stdout: Lines,
     guard: process::TreeGuard,
     stderr: futures::channel::oneshot::Receiver<String>,
@@ -31,13 +36,24 @@ fn spawn(
     server: &McpServer,
     debug: Option<DebugCallback>,
 ) -> Result<Child, agent_client_protocol::Error> {
-    let (stdin, stdout, stderr, guard) = process::spawn(server)?;
+    let (mut pipe, stdout, stderr, guard) = process::spawn(server)?;
+    let (stdin, mut lines) = mpsc::unbounded::<String>();
+    let writer = tokio::spawn(async move {
+        while let Some(line) = lines.next().await {
+            if let Err(error) = write_line(&mut pipe, line).await {
+                // The exit of the process says more than a broken pipe.
+                log::debug!("[acp-vendor] write to the agent failed: {error}");
+                return;
+            }
+        }
+    });
     let (tx, rx) = futures::channel::oneshot::channel();
     let drain = tokio::spawn(async move {
         let _ = tx.send(drain_stderr(stderr, debug).await);
     });
     Ok(Child {
         stdin: Some(stdin),
+        _writer: AbortOnDropHandle::new(writer),
         stdout: Box::pin(bounded_lines::bounded_lines(
             futures::io::BufReader::new(stdout),
             bounded_lines::MAX_AGENT_STDOUT_LINE_BYTES,
@@ -63,11 +79,10 @@ struct Link {
 }
 
 impl Link {
-    async fn write(&mut self, line: String) -> std::io::Result<()> {
+    fn write(&self, line: String) {
         trace(&self.debug, &line, LineDirection::Stdin);
-        match self.child.stdin.as_mut() {
-            Some(stdin) => write_line(stdin, line).await,
-            None => Ok(()),
+        if let Some(stdin) = &self.child.stdin {
+            let _ = stdin.unbounded_send(line);
         }
     }
 
@@ -81,7 +96,7 @@ impl Link {
         Ok(())
     }
 
-    async fn deliver(&mut self, out: Out) -> Result<(), agent_client_protocol::Error> {
+    fn deliver(&mut self, out: Out) -> Result<(), agent_client_protocol::Error> {
         if let Some(restart) = out.restart {
             self.restart(restart).inspect_err(|error| {
                 log::warn!("[acp-vendor] the agent did not start again: {error}");
@@ -91,11 +106,7 @@ impl Link {
             let _ = self.to_host.unbounded_send(Ok(frame.to_string()));
         }
         for frame in out.agent {
-            if let Err(error) = self.write(frame.to_string()).await {
-                // The exit of the process says more than a broken pipe.
-                log::debug!("[acp-vendor] write to the agent failed: {error}");
-                self.child.stdin = None;
-            }
+            self.write(frame.to_string());
         }
         Ok(())
     }
@@ -110,11 +121,9 @@ impl Link {
                     Some(line) => match serde_json::from_str::<Value>(&line) {
                         Ok(frame) if frame.is_object() => {
                             let out = self.adapter.host_sent(frame);
-                            self.deliver(out).await?;
+                            self.deliver(out)?;
                         }
-                        _ => {
-                            let _ = self.write(line).await;
-                        }
+                        _ => self.write(line),
                     },
                     None => {
                         // The client is done: let the agent end by itself.
@@ -130,7 +139,7 @@ impl Link {
                         match serde_json::from_str::<Value>(&line) {
                             Ok(frame) if frame.is_object() => {
                                 let out = self.adapter.agent_sent(frame);
-                                self.deliver(out).await?;
+                                self.deliver(out)?;
                             }
                             _ => {
                                 let _ = self.to_host.unbounded_send(Ok(line));
@@ -146,7 +155,7 @@ impl Link {
                 status = self.child.guard.wait() => {
                     let status = status.map_err(|e| internal_error(format!("Failed to wait for process: {e}")))?;
                     // What the agent wrote last still counts.
-                    let _ = tokio::time::timeout(Duration::from_millis(200), async {
+                    let _ = tokio::time::timeout(LAST_WORDS, async {
                         while let Some(Ok(line)) = self.child.stdout.next().await {
                             trace(&self.debug, &line, LineDirection::Stdout);
                             let line = spare_null::without_spare_null(line);
@@ -220,10 +229,15 @@ pub(super) async fn connect(
             Ok(())
         }
         futures::future::Either::Right((result, protocol)) => {
+            // The client still reads what the agent wrote last.
+            let wait = if result.is_ok() {
+                SHUTDOWN_GRACE_PERIOD
+            } else {
+                LAST_WORDS
+            };
+            let read = tokio::time::timeout(wait, protocol).await;
             result?;
-            tokio::time::timeout(SHUTDOWN_GRACE_PERIOD, protocol)
-                .await
-                .unwrap_or(Ok(()))
+            read.unwrap_or(Ok(()))
         }
     }
 }

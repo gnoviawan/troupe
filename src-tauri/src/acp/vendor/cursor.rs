@@ -374,8 +374,9 @@ impl Cursor {
         frame: Value,
     ) {
         if !method.starts_with("cursor/") {
-            if let Some(call) = text(&frame["params"]["toolCall"], "toolCallId") {
-                self.dispatches.release(out, call);
+            let mut frame = frame;
+            if let Some(call) = frame.get_mut("params").and_then(|p| p.get_mut("toolCall")) {
+                self.dispatches.describe(call);
             }
             out.host.push(frame);
             return;

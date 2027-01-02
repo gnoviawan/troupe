@@ -1148,6 +1148,12 @@ pub(super) async fn drive_connection(
                     return Ok(());
                 }
                 if elicit_state.lock().is_ephemeral(&session_string) {
+                    if crate::acp::vendor::translated(request.meta.as_ref()) {
+                        let _ = responder.respond_with_result(Err(
+                            agent_client_protocol::Error::method_not_found(),
+                        ));
+                        return Ok(());
+                    }
                     let _ = responder
                         .respond(CreateElicitationResponse::new(ElicitationAction::Cancel));
                     return Ok(());
