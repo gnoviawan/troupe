@@ -35,7 +35,9 @@ The first account is called **Default**. It is the Antigravity login on this com
 
 ### Sign in with a code
 
-When Troupe runs on another computer, for example on a server, you sign in with a code. On your own computer you can also click **Sign in with a code** to use another browser or device.
+In the browser version, and when Troupe runs on another computer such as a server, **Continue with Google** signs in with a code. In the desktop app on your own computer you can also click **Sign in with a code** to use another browser or device.
+
+Google supports the code sign-in for personal Google accounts only. For a Gemini Enterprise account, use the desktop app on the computer that runs Troupe. If you use the browser version on that same computer, click **Sign in on the host's browser**.
 
 1. Open the sign-in link that Troupe shows, in any browser.
 2. Sign in with Google. The page then shows an authorization code.
@@ -147,7 +149,7 @@ troupe-server antigravity account project <project-id> default
 troupe-server antigravity account remove <id>
 ```
 
-`list` prints each account's ID, name, and whether it is signed in. `login` prints a Google sign-in link. Open it in any browser, sign in, and paste the code back into the terminal. The Antigravity agent must be installed on the server.
+`list` prints each account's ID, name, and whether it is signed in. `login` works for personal Google accounts. It prints a Google sign-in link. Open it in any browser, sign in, and paste the code back into the terminal. The Antigravity agent must be installed on the server.
 
 For more about running the server, see [Browser and phone](/docs/remote).
 

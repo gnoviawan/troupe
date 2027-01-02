@@ -212,13 +212,26 @@ impl State {
 
     /// A method button of the Codex or Antigravity sign-in step.
     pub(crate) fn accounts_pick_sign_in_method(&mut self, method: String) {
-        self.begin_agent_sign_in(method, false);
+        let code = !self.host_is_local();
+        self.begin_agent_sign_in(method, code);
     }
 
     /// "Sign in with a code" on a local host.
     pub(crate) fn accounts_pick_code_sign_in(&mut self) {
         if self.active_agent_sign_ref().is_some_and(|sign| self.offers_code_sign_in(sign.target.provider)) {
             self.begin_agent_sign_in(GOOGLE.to_owned(), true);
+        }
+    }
+
+    /// Whether a host that is not known to be local offers the browser sign-in beside the
+    /// code flow. Only the browser sign-in covers Gemini Enterprise.
+    pub(super) fn offers_host_browser_sign_in(&self, p: Provider) -> bool {
+        p == Provider::Antigravity && !self.host_is_local() && !self.antigravity_is_old()
+    }
+
+    pub(crate) fn accounts_pick_host_browser_sign_in(&mut self) {
+        if self.active_agent_sign_ref().is_some_and(|sign| self.offers_host_browser_sign_in(sign.target.provider)) {
+            self.begin_agent_sign_in(GOOGLE.to_owned(), false);
         }
     }
 
@@ -236,7 +249,7 @@ impl State {
         };
         let probe = sign.run.probe.take();
         let attempt = if probe == Some(Probe::Starting) { sign.run.attempt } else { self.next_sign_in_attempt() };
-        let link = p == Provider::Antigravity && (code || !self.host_is_local());
+        let link = p == Provider::Antigravity && code;
         sign.method = Some(method);
         sign.started = false;
         sign.error = None;

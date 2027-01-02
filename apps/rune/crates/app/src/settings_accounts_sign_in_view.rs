@@ -20,6 +20,8 @@ fn antigravity_pick(s: &State, enterprise: bool) -> &'static str {
         "Antigravity accounts use a Google login. Sign in with a Google account, or with Gemini Enterprise for a work account."
     } else if s.antigravity_is_old() {
         "Antigravity accounts use a Google login. Sign in with your Google account."
+    } else if !s.host_is_local() {
+        "Antigravity accounts use a Google login. Continue with Google signs in with a code, which works for personal Google accounts only."
     } else {
         "Antigravity accounts use a Google login. Continue with Google works for personal and Gemini Enterprise accounts."
     }
@@ -115,7 +117,22 @@ pub(super) fn agent_sign_in_body(s: &State, t: &'static Tokens, sign: &AgentSign
                     .key("method-code")
                     .on_press(|s: &mut State| s.accounts_pick_code_sign_in()),
             );
-            methods = methods.child(note(t, "code-hint", "Use a code to sign in from another browser or device."));
+            methods = methods.child(note(t, "code-hint", "Use a code to sign in with a personal Google account from another browser or device."));
+        }
+        if s.offers_host_browser_sign_in(p) {
+            methods = methods.child(
+                Button::new("Sign in on the host's browser")
+                    .variant(ButtonVariant::Secondary)
+                    .size(ButtonSize::Sm)
+                    .build(t)
+                    .key("method-host-browser")
+                    .on_press(|s: &mut State| s.accounts_pick_host_browser_sign_in()),
+            );
+            methods = methods.child(note(
+                t,
+                "host-browser-hint",
+                "For Gemini Enterprise. Opens a browser on the computer that runs Troupe, so use it when you are at that computer.",
+            ));
         }
         out.push(methods);
         if sign.run.probe == Some(Probe::Starting) {

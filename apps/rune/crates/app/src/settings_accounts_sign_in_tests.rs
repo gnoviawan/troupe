@@ -301,7 +301,8 @@ fn add_reads_a_failed_catalog_again() {
 fn a_remote_host_signs_in_with_a_pasted_code_or_url() {
     for pasted in ["4/0AbCd-ef", "https://antigravity.google/oauth-callback?code=4/0AbCd"] {
         let mut rt = dialog(false, false);
-        assert!(!present(&rt, "method-code"), "the code flow is the only one here");
+        assert!(!present(&rt, "method-code"), "the code flow is the main one here");
+        assert!(says(&rt, "personal Google accounts only") && !says(&rt, "personal and Gemini Enterprise"));
         tap(&mut rt, "method-oauth-personal");
         assert_eq!(sent(&rt, START)["link"], json!(true));
         code_prompt(&mut rt);
@@ -321,6 +322,16 @@ fn a_remote_host_signs_in_with_a_pasted_code_or_url() {
         answer(&mut rt, LIST, listed(json!(true)));
         assert!(toasted(&rt, "Default is signed in"));
     }
+}
+
+#[test]
+fn a_remote_host_also_offers_its_browser_for_enterprise() {
+    assert!(!present(&dialog(true, false), "method-host-browser"));
+    let mut rt = dialog(false, false);
+    tap(&mut rt, "method-host-browser");
+    assert_eq!(sent(&rt, START).get("link"), None);
+    answer(&mut rt, START, spawn_reply("ag", "oauth-personal"));
+    assert_eq!(sent(&rt, AUTH), json!({ "agentId": "ag", "methodId": "oauth-personal" }));
 }
 
 #[test]
@@ -545,6 +556,14 @@ fn antigravity_sign_in_png() {
         };
         shoot(&mut open(false), "account-sign-in-dialog", &format!("{size_name}-methods"));
         shoot(&mut open(true), "account-sign-in-dialog", &format!("{size_name}-again"));
+
+        let mut rt = runtime_at(size);
+        rt.set_touch_controls(size_name == "phone");
+        edit(&mut rt, |s| s.open_settings(Some(crate::settings_accounts::PAGE)));
+        save(&mut rt, json!(["acp"]));
+        answer(&mut rt, LIST, listed(json!(false)));
+        edit(&mut rt, |s| s.accounts_sign_in(target()));
+        shoot(&mut rt, "account-sign-in-dialog", &format!("{size_name}-remote"));
 
         let mut rt = open(false);
         edit(&mut rt, State::accounts_pick_code_sign_in);
