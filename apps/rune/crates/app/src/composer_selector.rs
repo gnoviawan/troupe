@@ -42,6 +42,8 @@ pub struct SelectorUi {
     /// The host's agent catalog.
     pub acp_catalog: Option<Value>,
     pub(crate) acp_catalog_asked: bool,
+    /// The read under way goes past the host's cache.
+    acp_catalog_fresh: bool,
     /// The launcher's picks before its chat exists, by host: (config, `LauncherPicks` JSON).
     pub launcher_picks: BTreeMap<Host, (String, Value)>,
     /// The agent whose saved picks a launcher was seeded from (`AgentLauncher`'s restore).
@@ -1245,14 +1247,20 @@ impl State {
     }
 
     pub(crate) fn fetch_acp_catalog(&mut self) {
-        self.ask_acp_catalog(json!({}));
+        self.ask_acp_catalog(false);
     }
 
-    fn ask_acp_catalog(&mut self, payload: Value) {
+    fn retry_acp_catalog(&mut self) {
+        self.ask_acp_catalog(self.session.composer.selector.acp_catalog_fresh);
+    }
+
+    fn ask_acp_catalog(&mut self, fresh: bool) {
         if self.session.host.is_none() || self.session.composer.selector.acp_catalog_asked {
             return;
         }
         self.session.composer.selector.acp_catalog_asked = true;
+        self.session.composer.selector.acp_catalog_fresh = fresh;
+        let payload = if fresh { json!({ "refresh": true }) } else { json!({}) };
         log::debug!("[composer] reading the agent catalog over the control socket");
         self.call(
             WsRequestType::ListAcpCatalog,
@@ -1272,7 +1280,7 @@ impl State {
         log::info!("[composer] checking the agent catalog again");
         self.clear_acp_catalog_request();
         self.session.composer.selector.acp_catalog_asked = false;
-        self.ask_acp_catalog(json!({ "refresh": true }));
+        self.ask_acp_catalog(true);
     }
 
     pub(crate) fn install_guide_act(&mut self, act: ui::composer::selector::setup::GuideAct) {
@@ -1288,7 +1296,9 @@ impl State {
     /// A viewed agent that a check found installed goes on to its setup or its models.
     fn selector_catalog_rechecked(&mut self, waited: &[String]) {
         for host in self.open_selector_hosts() {
-            let Some(id) = self.draft(&host).and_then(|d| d.selector.viewed_agent()).filter(|id| waited.iter().any(|w| w == id)).map(str::to_owned) else {
+            // A search or another view the user went to meanwhile stays.
+            let shown = self.draft(&host).map(|d| &d.selector).filter(|p| p.query.is_empty() && !p.list_covered() && p.confirm.is_none());
+            let Some(id) = shown.and_then(|p| p.viewed_agent()).filter(|id| waited.iter().any(|w| w == id)).map(str::to_owned) else {
                 continue;
             };
             let ctx = self.selector_ctx(&host);
@@ -1305,7 +1315,7 @@ impl State {
         // catalog is lost too.
         if had_read || (ui.acp_catalog_asked && ui.acp_catalog.is_none()) {
             ui.acp_catalog_asked = false;
-            self.fetch_acp_catalog();
+            self.retry_acp_catalog();
         }
     }
 
@@ -1389,7 +1399,7 @@ impl State {
                 Err(e) if e.code == CLOSED => {
                     log::debug!("[composer] retrying the agent catalog after the control socket closed");
                     self.session.composer.selector.acp_catalog_asked = false;
-                    self.fetch_acp_catalog();
+                    self.retry_acp_catalog();
                 }
                 Err(e) => self.acp_catalog_fetched(Err(e.code)),
             },

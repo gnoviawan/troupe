@@ -360,6 +360,7 @@ impl Pi {
                 "mode": given.mode,
                 "strict": given.strict,
                 "tools": given.tools,
+                "legacyPaths": self.program.as_deref().is_some_and(|p| pi_setup::legacy_paths(Path::new(p))),
                 "dialogs": true,
                 "servers": servers,
                 "systemPrompt": given.prompt.as_ref().filter(|_| host),

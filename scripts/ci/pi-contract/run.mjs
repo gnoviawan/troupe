@@ -5,7 +5,7 @@
 //
 //   node scripts/ci/pi-contract/run.mjs <bin directory with pi-acp and pi> <work directory>
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
@@ -19,6 +19,11 @@ if (!binArg || !workArg) {
   process.exit(2)
 }
 const bin = path.resolve(binArg)
+const [major, minor] = execFileSync(path.join(bin, 'pi'), ['--version'], { encoding: 'utf8' })
+  .trim()
+  .split('.')
+  .map(Number)
+const legacyPaths = major < 1 || (major === 1 && minor < 11)
 fs.rmSync(workArg, { recursive: true, force: true })
 fs.mkdirSync(workArg, { recursive: true })
 const work = fs.realpathSync(workArg)
@@ -70,11 +75,22 @@ const server = net.createServer((socket) => {
   const send = (msg) => socket.write(`${JSON.stringify(msg)}\n`)
   socket.send = send
   socket.job = (msg) =>
-    new Promise((done) => {
-      waiting.set(++q, done)
-      send({ ...msg, q })
+    new Promise((done, failed) => {
+      const id = ++q
+      const settle = (end, value) => {
+        clearTimeout(timer)
+        waiting.delete(id)
+        end(value)
+      }
+      const fail = (why) => settle(failed, new Error(`${msg.t}: ${why}`))
+      const timer = setTimeout(() => fail('timed out'), 30000)
+      waiting.set(id, { done: (reply) => settle(done, reply), fail })
+      send({ ...msg, q: id })
     })
   socket.on('error', () => {})
+  socket.on('close', () => {
+    for (const job of [...waiting.values()]) job.fail('the launcher closed')
+  })
   readline
     .createInterface({ input: socket, crlfDelay: Number.POSITIVE_INFINITY })
     .on('line', (line) => {
@@ -86,13 +102,14 @@ const server = net.createServer((socket) => {
           t: 'config',
           mode: 'fullAccess',
           strict: false,
+          legacyPaths,
           dialogs: true,
           servers: [],
           args: [],
           ...host.config
         })
       }
-      if (msg.t === 'reply') waiting.get(msg.q)?.(msg)
+      if (msg.t === 'reply') waiting.get(msg.q)?.done(msg)
       if (msg.t === 'ask') {
         send(
           msg.op === 'gate'
@@ -341,6 +358,13 @@ test('MCP servers, system prompt and approvals', async (agent) => {
   await agent.prompt(s, tool('write', { path: '../out.txt', content: 'a' }))
   assert.deepEqual(gates().at(-1).files, [path.join(work, 'out.txt')])
   assert.ok(!fs.existsSync(path.join(work, 'out.txt')))
+  // Older Pi drops a leading `@`.
+  await agent.prompt(s, tool('write', { path: `@${path.join(work, 'at.txt')}`, content: 'a' }))
+  assert.ok(!fs.existsSync(path.join(work, 'at.txt')))
+  assert.equal(gates().at(-1).files[0] === path.join(work, 'at.txt'), legacyPaths)
+  await agent.prompt(s, tool('write', { path: '@.env', content: 'a' }))
+  assert.ok(!fs.existsSync(path.join(project, '.env')))
+  assert.equal(gates().at(-1).files[0] === path.join(project, '.env'), legacyPaths)
 })
 
 test('dialogs', async (agent) => {
@@ -407,11 +431,16 @@ test('a one-shot session', async (agent) => {
   const some = await agent.open({
     mode: 'default',
     strict: true,
-    tools: ['grep'],
-    args: ['--no-extensions', '--no-approve', '--tools', 'grep', '--no-session']
+    tools: ['ls'],
+    args: ['--no-extensions', '--no-approve', '--tools', 'ls', '--no-session']
   })
   await agent.prompt(some.sessionId, 'hello')
-  assert.deepEqual(model.seen.at(-1).tools, ['grep'])
+  assert.deepEqual(model.seen.at(-1).tools, ['ls'])
+  host.allow = true
+  await agent.prompt(some.sessionId, tool('ls', {}))
+  host.allow = false
+  assert.deepEqual([gates().at(-1).kind, gates().at(-1).files], ['search', [project]])
+  assert.match(model.seen.at(-1).last, /b\.txt/)
 })
 
 test('forks', async (agent) => {
@@ -479,8 +508,10 @@ test('no prompt runs without the extension', async (agent) => {
   fs.writeFileSync(file, 'export default function () {}')
   try {
     const { sessionId: s } = await agent.open()
-    const refused = await agent.tryPrompt(s, 'hello')
+    const refused = await agent.tryPrompt(s, 'must not run')
     assert.match(refused.error.message, /could not load its Pi extension/)
+    await sleep(500)
+    assert.ok(!model.seen.some((m) => m.user.includes('must not run')))
   } finally {
     fs.writeFileSync(file, kept)
   }

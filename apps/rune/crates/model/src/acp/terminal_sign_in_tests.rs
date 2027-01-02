@@ -226,6 +226,28 @@ fn a_reload_that_fails_leaves_nothing_behind() {
 }
 
 #[test]
+fn a_reload_that_fails_late_keeps_the_unsaved_prompt() {
+    let mut chat = Chat::new(PI, methods());
+    let turn = chat.send();
+    chat.end(&turn, json!({ "message": SAID, "code": -32000 }));
+    chat.refuse(&turn, "not_implemented", SAID);
+    chat.state.expect_signed_in_reload("s1");
+    let fx = chat.run(Event::ReloadChat("s1".into()));
+    let fx = chat.run(Event::AgentCommandDone(find(&fx, |e| matches!(e, Effect::KillAgent { .. })), Value::Null));
+    let payload = json!({
+        "metadata": { "id": "s1", "agentId": "agent-1", "agentConfigId": PI, "cwd": "/work", "lastSeq": 9 },
+        "messages": [],
+        "toolCalls": []
+    });
+    let fx = chat.run(Event::SessionPayloadRead(find(&fx, |e| matches!(e, Effect::ReadSessionPayload { .. })), Ok(Some(payload))));
+    let started = json!({ "agentId": "agent-2", "capabilities": { "loadSession": true }, "authMethods": methods() });
+    let fx = chat.run(Event::AgentCommandDone(find(&fx, |e| matches!(e, Effect::SpawnAgent { .. })), started));
+    chat.run(Event::AgentCommandFailed(find(&fx, |e| matches!(e, Effect::LoadSession { .. })), "no".into(), None));
+    assert!(!chat.state.is_reloading("s1"));
+    assert_eq!(chat.state.messages["s1"].len(), 1);
+}
+
+#[test]
 fn the_terminal_sign_in_waits_for_the_agents_own() {
     for works in [true, false] {
         let mut both = methods();

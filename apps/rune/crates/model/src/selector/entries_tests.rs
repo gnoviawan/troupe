@@ -117,6 +117,8 @@ fn a_saved_pi_config_waits_for_the_cli_unless_the_user_changed_it() {
     assert_eq!(status(serde_json::json!({})), AgentStatus::ManualInstall);
     assert_eq!(status(serde_json::json!({ "env": { "PI_ACP_PI_COMMAND": "/opt/pi" } })), AgentStatus::Ready);
     assert_eq!(status(serde_json::json!({ "command": "/opt/pi-acp" })), AgentStatus::Ready);
+    assert_eq!(status(serde_json::json!({ "args": ["-y", "pi-acp@0.0.30"] })), AgentStatus::ManualInstall);
+    assert_eq!(status(serde_json::json!({ "args": ["-p", "pi-acp", "-p", "@earendil-works/pi-coding-agent", "-c", "pi-acp"] })), AgentStatus::Ready);
     assert_eq!(status(serde_json::json!({ "id": "my-pi" })), AgentStatus::Ready);
     let ready = resolve_catalog_entries(Some(&pi_catalog("ready")), &[saved_pi(serde_json::json!({}))]);
     assert_eq!(ready[0].status, AgentStatus::Ready);

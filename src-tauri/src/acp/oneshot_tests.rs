@@ -653,13 +653,20 @@ async fn real_pi_keeps_to_the_allowlist() {
     let bin = std::env::var("TROUPE_PI_BIN").expect("TROUPE_PI_BIN");
     let fakes = concat!(env!("CARGO_MANIFEST_DIR"), "/../scripts/ci/pi-contract/fakes.mjs");
     let serve = format!("import('{fakes}').then(async (f) => console.log((await f.startFakeModel()).url))");
-    let mut model = std::process::Command::new("node")
+    struct Model(std::process::Child);
+    impl Drop for Model {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let mut model = Model(std::process::Command::new("node")
         .args(["-e", &serve])
         .stdout(std::process::Stdio::piped())
         .spawn()
-        .unwrap();
+        .unwrap());
     let mut url = String::new();
-    std::io::BufReader::new(model.stdout.take().unwrap()).read_line(&mut url).unwrap();
+    std::io::BufReader::new(model.0.stdout.take().unwrap()).read_line(&mut url).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let at = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
     std::fs::create_dir_all(at("home")).unwrap();
@@ -703,8 +710,6 @@ async fn real_pi_keeps_to_the_allowlist() {
         .await
         .unwrap();
     session.dispose().await;
-    let _ = model.kill();
-    let _ = model.wait();
     assert!(dir.path().join("work/in.txt").exists());
     assert!(!dir.path().join("out.txt").exists());
     assert!(!dir.path().join("home/sessions").exists());

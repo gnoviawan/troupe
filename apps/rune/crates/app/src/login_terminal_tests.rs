@@ -464,3 +464,30 @@ fn a_reload_after_sign_in_asks_first_while_background_work_runs() {
     assert_eq!(s.agent_auth.login.confirming, None);
     assert!(!s.session.chat.acp.is_reloading("chat-1"));
 }
+
+#[test]
+fn chats_that_share_a_sign_in_ask_to_reload_one_at_a_time() {
+    let (mut rt, _) = failed_chat(SAID, -32000);
+    let s = &mut rt.state;
+    s.install_chat("chat-2", json!({ "agentId": "a1", "turnActive": false, "cwd": "/w/alpha", "projectId": "p-a", "agentConfigId": PI }));
+    s.chat_terminal_sign_in_begin("chat-1");
+    s.agent_auth.login.runs.get_mut("a1").unwrap().chats.push("chat-2".into());
+    for id in ["chat-1", "chat-2"] {
+        s.session.chat.acp.sessions.get_mut(id).unwrap().background_commands = Some(json!({ "agentId": "a1", "commands": [{ "state": "running" }] }));
+    }
+    let (call, _) = spawns(s).pop().unwrap();
+    spawn_reply(s, call, "pty-1");
+    exit(s, "pty-1", Some(0));
+    let asked = |s: &State| s.session.chat.lifecycle.reload_confirm.as_ref().map(|c| c.session_id.clone());
+    s.login_terminal_tick();
+    s.login_terminal_tick();
+    assert_eq!(asked(s).as_deref(), Some("chat-1"));
+    s.settle_reload_confirm(false);
+    s.login_terminal_tick();
+    assert_eq!(asked(s).as_deref(), Some("chat-2"));
+    assert_eq!(s.agent_auth.login.confirming.as_deref(), Some("chat-2"));
+    s.settle_reload_confirm(true);
+    s.login_terminal_tick();
+    assert!(s.session.chat.acp.is_reloading("chat-2"));
+    assert!(!s.session.chat.acp.is_reloading("chat-1"));
+}

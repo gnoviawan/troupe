@@ -88,6 +88,8 @@ pub(super) struct SavedTurn {
     /// The id clients know the turn's prompt by.
     id: String,
     kind: PromptKind,
+    /// Read as pi-acp's turns.
+    pi: bool,
     turn: Turn,
 }
 
@@ -121,6 +123,7 @@ pub(super) fn saved_turns(records: &[PersistedEventRecord]) -> Vec<SavedTurn> {
             turns.push(SavedTurn {
                 id,
                 kind: prompt_kind(blocks),
+                pi: false,
                 turn: Turn {
                     prompt: blocks.iter().map(text_of).collect(),
                     ..Turn::default()
@@ -148,8 +151,11 @@ pub(super) fn saved_turns(records: &[PersistedEventRecord]) -> Vec<SavedTurn> {
 }
 
 /// What pi-acp does with the same prompts: it serves its own commands, and
-/// `/compact` stores no user message.
+/// `/compact` stores no user message. A `/compact` that left no compaction
+/// trace, and no reply as older chats keep, had nothing to do.
 pub(super) fn as_pi(saved: &mut [SavedTurn]) {
+    use crate::acp::session_trace::{id, is_trace, Kind};
+    let compacted = id(Kind::Compaction, "");
     for turn in saved {
         let name = turn
             .turn
@@ -158,12 +164,34 @@ pub(super) fn as_pi(saved: &mut [SavedTurn]) {
             .strip_prefix('/')
             .and_then(|rest| rest.split_whitespace().next())
             .unwrap_or_default();
+        turn.pi = true;
         turn.kind = match name {
-            "compact" => PromptKind::Command,
+            "compact"
+                if turn.turn.ids.iter().any(|id| id.starts_with(&compacted))
+                    || turn.turn.reply.contains("Compaction completed.") =>
+            {
+                PromptKind::Command
+            }
             name if crate::acp::vendor::PI_COMMANDS.contains(&name) => PromptKind::Local,
             _ => PromptKind::Prompt,
         };
+        turn.turn.ids.retain(|id| !is_trace(id));
     }
+}
+
+/// Whether a prompt Pi left unanswered comes again later and is answered
+/// there. Pi stores nothing of a prompt it refused.
+fn retried(saved: &[SavedTurn], matched: &[Option<usize>], at: usize, to: usize) -> bool {
+    let turn = &saved[at];
+    let silent = |t: &Turn| t.reply.is_empty() && t.ids.is_empty();
+    turn.pi
+        && silent(&turn.turn)
+        && (at + 1..to).any(|later| {
+            let other = &saved[later].turn;
+            matched[later].is_none()
+                && !silent(other)
+                && plain(&other.prompt) == plain(&turn.turn.prompt)
+        })
 }
 
 fn fork_cursor(update: &Value) -> Option<&str> {
@@ -265,6 +293,9 @@ fn align(saved: &[SavedTurn], replayed: &[ReplayedTurn]) -> Vec<Option<usize>> {
         let mut free = from.1;
         let mut pending: Vec<usize> = Vec::new();
         for &at in &open {
+            if retried(saved, &matched, at, to.0) {
+                continue;
+            }
             let turn = &saved[at].turn;
             let found = (free..to.1).find(|&r| {
                 let other = &replayed[r].turn;

@@ -400,7 +400,7 @@ impl State {
                         None if reopened => fx.push(Effect::info(SOURCE, "Reloaded a chat".into())),
                         None => {}
                     }
-                    self.signed_in_reload_ended(&session_id, reopened, fx);
+                    self.signed_in_reload_ended(&session_id, reopened, run.superseded, fx);
                 }
                 Kind::Retry | Kind::Recover if let Some(prompt) = run.moved.clone() => {
                     self.suppress_queue_flush.remove(&session_id);

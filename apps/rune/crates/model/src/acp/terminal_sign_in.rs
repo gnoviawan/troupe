@@ -203,9 +203,13 @@ impl State {
     }
 
     /// A reload of `session_id` ended.
-    pub(crate) fn signed_in_reload_ended(&mut self, session_id: &str, reopened: bool, fx: &mut Vec<Effect>) {
+    pub(crate) fn signed_in_reload_ended(&mut self, session_id: &str, reopened: bool, superseded: bool, fx: &mut Vec<Effect>) {
         let Some(shown) = self.book.auth_retry.terminal.reloads.remove(session_id) else { return };
         if !reopened {
+            // The history read for the reload may lack the prompt, which must stay on screen.
+            if !superseded && self.sessions.get(session_id).is_some_and(|s| !s.turn_busy()) {
+                self.restore_failed_prompt(session_id, &shown);
+            }
             return fx.push(Effect::warn(SOURCE, "The chat did not come back after its sign-in".into()));
         }
         self.book.auth_retry.terminal.failures.remove(session_id);

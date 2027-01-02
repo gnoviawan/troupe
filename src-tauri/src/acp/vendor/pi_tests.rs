@@ -720,10 +720,14 @@ fn a_fork_reads_cursors_and_lets_go() {
     assert_eq!(seen[3]["toolCallId"], "c");
     assert_eq!(out.host.last().unwrap()["id"], id);
     assert_eq!(out.agent[0]["method"], "session/close");
-    rig.hear(1, json!({ "t": "gone" }));
 
     let (_, job) = side(&mut rig, 2, "session/fork", json!("e1"));
     assert_eq!(job["before"], "e1");
+    assert_eq!(
+        rig.sent.lock().last().unwrap().0,
+        2,
+        "the first launcher still closes"
+    );
     let out = rig.hear(2, json!({ "t": "reply", "q": job["q"], "session": "new" }));
     assert_eq!(out.host[0]["result"]["sessionId"], "new");
     let (_, out) = rig.host("session/close", json!({ "sessionId": "new" }));
@@ -766,4 +770,33 @@ fn a_session_that_opens_before_its_launcher_reports_keeps_it() {
         json!({ "sessionId": "s", "modeId": ASK }),
     );
     assert_eq!(rig.last(), json!({ "t": "mode", "mode": ASK }));
+}
+
+#[test]
+fn a_windows_shim_of_pi_runs_without_a_shell() {
+    use super::super::pi_bridge::direct;
+    let dir = tempfile::tempdir().unwrap();
+    let shim = dir.path().join("pi.cmd");
+    let node = Path::new("node");
+    std::fs::create_dir(dir.path().join("pkg")).unwrap();
+    std::fs::write(dir.path().join("pkg").join("cli.js"), "").unwrap();
+    std::fs::write(dir.path().join("pi-launcher.js"), "").unwrap();
+    let lead = |body: &str| {
+        std::fs::write(&shim, body).unwrap();
+        direct(node, &shim).map(|(program, lead)| {
+            assert_eq!(program, "node");
+            PathBuf::from(&lead[0])
+        })
+    };
+    let npm = "@ECHO off\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & \"%_prog%\"  \"%dp0%\\pkg\\cli.js\" %*\r\n";
+    assert_eq!(lead(npm).unwrap(), dir.path().join("pkg").join("cli.js"));
+    let pnpm = "@SETLOCAL\r\nIF EXIST \"%~dp0\\node.exe\" (\r\n  \"%~dp0\\node.exe\"  \"%~dp0\\pkg\\cli.js\" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  \"%~dp0\\pkg\\cli.js\" %*\r\n)\r\n";
+    assert_eq!(lead(pnpm).unwrap(), dir.path().join("pkg").join("cli.js"));
+    let own = "@ECHO off\r\n\"%node%\" \"%~dp0pi-launcher.js\" %*\r\nEXIT /B 0\r\n";
+    assert_eq!(lead(own).unwrap(), dir.path().join("pi-launcher.js"));
+    assert!(lead("@echo off\r\nother %*\r\n").is_err());
+    assert_eq!(
+        direct(node, Path::new("/bin/pi")).unwrap(),
+        ("/bin/pi".into(), vec![])
+    );
 }

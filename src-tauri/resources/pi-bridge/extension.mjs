@@ -64,12 +64,14 @@ function resolveToolPath(input, cwd) {
   return path.resolve(cwd, p)
 }
 
+/** Where `p` leads. `null` for a link that leads nowhere. */
 function real(p) {
   const rest = []
   for (let at = p; ; ) {
     try {
       return path.join(fs.realpathSync(at), ...rest.reverse())
     } catch {
+      if (fs.lstatSync(at, { throwIfNoEntry: false })?.isSymbolicLink()) return null
       const up = path.dirname(at)
       if (up === at) return p
       rest.push(path.basename(at))
@@ -78,9 +80,13 @@ function real(p) {
   }
 }
 
+const same = (a, b) => (real(a) ?? a) === (real(b) ?? b)
+
 /** Whether an edit of `file` stays in the project and off its configuration. */
 function plainProjectFile(file, cwd) {
-  const rel = path.relative(real(cwd), real(file))
+  const target = real(file)
+  if (!target) return false
+  const rel = path.relative(real(cwd) ?? cwd, target)
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return false
   return !rel.split(path.sep).some((part) => {
     const name = part.toLowerCase().replace(/[. ]+$/, '')
@@ -97,28 +103,46 @@ function exists(file) {
   }
 }
 
-/** The path as written, then every other existing spelling Pi may open for it. */
-function spellings(input, cwd) {
-  const spaces = input.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ')
-  const written = resolveToolPath(input, cwd)
-  const all = new Set([written])
-  const decoded = input.startsWith('file://') ? written : input
-  for (const form of [decoded, input.startsWith('file://') ? written.replace(/[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g, ' ') : spaces]) {
-    const nfd = form.normalize('NFD')
-    for (const v of [form, form.replace(/ (AM|PM)\./gi, '\u202F$1.'), nfd, form.replace(/'/g, '\u2019'), nfd.replace(/'/g, '\u2019')]) {
-      const file = resolveToolPath(v, cwd)
-      if (exists(file)) all.add(file)
-    }
-  }
-  return [...all]
+const SPACES = /[\u00A0\u2000-\u200A\u202F\u205F\u3000]/g
+const spaced = (p) => p.replace(SPACES, ' ')
+
+function variants(p) {
+  const nfd = p.normalize('NFD')
+  return [p, p.replace(/ (AM|PM)\./gi, '\u202F$1.'), nfd, p.replace(/'/g, '\u2019'), nfd.replace(/'/g, '\u2019')]
 }
+
+/**
+ * The one file a tool call is about. Pi before 1.11 drops a leading `@` and
+ * replaces Unicode spaces. A judged call is held to this file, so it is
+ * spelled as that Pi reads it.
+ */
+function target(tool, input, cwd) {
+  if (config.legacyPaths) {
+    let p = spaced(input)
+    if (p.startsWith('@')) p = p.slice(1)
+    const file = spaced(resolveToolPath(p, cwd))
+    if (tool !== 'read') return file
+    return variants(file).find(exists) ?? file
+  }
+  const file = resolveToolPath(input, cwd)
+  if (tool === 'write') return file
+  const given = input.startsWith('file://') ? file : input
+  for (const form of [...variants(given), ...variants(spaced(given))]) {
+    const found = resolveToolPath(form, cwd)
+    if (exists(found)) return found
+  }
+  return file
+}
+
+/** Whether Pi opens `file` itself when it is given `file`. */
+const holds = (tool, file, cwd) => target(tool, file, cwd) === file
 
 const plainName = (part) => part.toLowerCase().replace(/[. ]+$/, '')
 
 /** Whether `file` is in a `.pi` folder below `cwd`. */
 function inPiFolder(file, cwd) {
   const below = (root, f) => path.relative(root, f).split(path.sep)
-  return [...below(cwd, file), ...below(real(cwd), real(file))].some((part) => plainName(part) === '.pi')
+  return [...below(cwd, file), ...below(real(cwd) ?? cwd, real(file) ?? file)].some((part) => plainName(part) === '.pi')
 }
 
 export default function troupe(pi) {
@@ -147,7 +171,7 @@ export default function troupe(pi) {
 
   pi.on('project_trust', (event) => {
     const trust = config.trust
-    if (!trust || real(path.resolve(event.cwd)) !== real(path.resolve(trust.cwd))) return { trusted: 'undecided' }
+    if (!trust || !same(path.resolve(event.cwd), path.resolve(trust.cwd))) return { trusted: 'undecided' }
     return { trusted: trust.trusted ? 'yes' : 'no', remember: trust.remember === true }
   })
 
@@ -186,8 +210,8 @@ export default function troupe(pi) {
       let files = []
       if (kind === 'read' || kind === 'search' || kind === 'edit') {
         const given = typeof event.input?.path === 'string' && event.input.path ? event.input.path : '.'
-        file = resolveToolPath(given, ctx.cwd)
-        files = name === 'write' ? [file] : spellings(given, ctx.cwd)
+        file = target(name, given, ctx.cwd)
+        files = [file]
       }
       if (config.strict && files.some((f) => inPiFolder(f, ctx.cwd))) {
         return { block: true, reason: 'Pi configuration is off limits in this session.' }
@@ -207,7 +231,11 @@ export default function troupe(pi) {
       )
       if (verdict?.allow === true) {
         // What was judged is what runs.
-        if (file && verdict.pin && files.length === 1 && typeof event.input?.path === 'string') event.input.path = file
+        if (file && verdict.pin) {
+          if (!holds(name, file, ctx.cwd)) return { block: true, reason: 'Troupe cannot check this path in this version of Pi.' }
+          event.input.path = file
+          if (event.input.path !== file) return { block: true, reason: 'Troupe cannot check this path.' }
+        }
         return undefined
       }
       return { block: true, reason: verdict?.reason || 'The user did not allow this tool call.' }

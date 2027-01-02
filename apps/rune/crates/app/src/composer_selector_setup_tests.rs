@@ -889,3 +889,25 @@ fn pi_without_its_cli_shows_its_guide_in_the_selector_and_checks_again() {
     s.apply(Output::Reply { call, result: Ok(Some(pi_catalog("ready"))) });
     assert_eq!(s.draft(&host).and_then(|d| d.selector.setup_config_id.as_deref()), Some(PI), "the found agent goes on to its setup");
 }
+
+#[test]
+fn a_recheck_stays_fresh_on_retry_and_leaves_a_newer_search() {
+    let (mut s, host) = with_install_required();
+    s.open_new_chat(None, None, "test");
+    s.session.host = Some(crate::host::Host::quiet());
+    s.session.composer.selector.acp_catalog = Some(pi_catalog("manual-install"));
+    s.selector_act_plain(&host, SelectorAct::Open(true));
+    s.selector_act_plain(&host, SelectorAct::SelectTab(PI.into()));
+    s.recheck_acp_catalog();
+    let (call, _) = calls_of(&s, WsRequestType::ListAcpCatalog).pop().expect("a catalog read");
+    let closed = WsError { code: crate::sync::CLOSED.into(), message: String::new(), details: None };
+    s.apply(Output::Reply { call, result: Err(closed) });
+    let (again, payload) = calls_of(&s, WsRequestType::ListAcpCatalog).pop().expect("a retry");
+    assert_ne!(again, call);
+    assert_eq!(payload, json!({ "refresh": true }));
+    s.draft_mut(&host).selector.set_query("sonnet".into());
+    s.apply(Output::Reply { call: again, result: Ok(Some(pi_catalog("ready"))) });
+    let panel = &s.draft(&host).unwrap().selector;
+    assert_eq!(panel.query, "sonnet");
+    assert_eq!(panel.setup_config_id, None);
+}

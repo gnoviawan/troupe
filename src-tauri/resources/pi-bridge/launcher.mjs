@@ -14,20 +14,8 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 const bridge = JSON.parse(fs.readFileSync(path.join(here, 'bridge.json'), 'utf8'))
 const args = process.argv.slice(2)
 
-function quote(arg) {
-  return /[\s"&|<>^()%!]/.test(arg) || arg === '' ? `"${arg.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"` : arg
-}
-
 function start(extra, options, base = args) {
-  const all = [...base, ...extra]
-  if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(bridge.pi)) {
-    return spawn('cmd.exe', ['/d', '/s', '/c', `"${[bridge.pi, ...all].map(quote).join(' ')}"`], {
-      ...options,
-      windowsVerbatimArguments: true,
-      windowsHide: true
-    })
-  }
-  return spawn(bridge.pi, all, options)
+  return spawn(bridge.pi, [...(bridge.piArgs ?? []), ...base, ...extra], options)
 }
 
 function lines(stream, each) {
@@ -98,6 +86,7 @@ function run() {
   const waiting = new Map() // host question -> callback
   const own = new Map() // own RPC id -> callback
   const held = []
+  let restarting = false
 
   const toPi = (msg) => child?.stdin.write((typeof msg === 'string' ? msg : JSON.stringify(msg)) + '\n')
   const toAcp = (msg) => process.stdout.write((typeof msg === 'string' ? msg : JSON.stringify(msg)) + '\n')
@@ -127,7 +116,7 @@ function run() {
     if (!config.strict) {
       if (mode === 'fullAccess') return verdict(true)
       if (body.kind === 'read' || body.kind === 'search') return verdict(true)
-      if (mode === 'acceptEdits' && body.kind === 'edit' && body.plain) return verdict(true)
+      if (mode === 'acceptEdits' && body.kind === 'edit' && body.plain) return verdict(true, { pin: true })
     }
     askHost({ ...body, op: 'gate' }, (a) =>
       verdict(a?.allow === true, a?.allow === true ? { pin: true } : { reason: a?.reason || 'The user did not allow this tool call.' })
@@ -175,7 +164,7 @@ function run() {
   }
 
   function fromAcp(line) {
-    if (!child) return held.push(line)
+    if (!child || restarting) return held.push(line)
     const msg = parse(line)
     if (!msg) return toPi(line)
     const refuse = (error) => toAcp({ type: 'response', id: msg.id, command: msg.type, success: false, error })
@@ -227,6 +216,7 @@ function run() {
   }
 
   async function restart(q, trust) {
+    restarting = true
     const before = (await rpc({ type: 'get_state' })).data ?? {}
     const old = child
     child = null
@@ -240,10 +230,12 @@ function run() {
     let base = args
     const file = before.sessionFile
     if (file && before.sessionId) {
-      if (!fs.existsSync(file)) {
-        fs.mkdirSync(path.dirname(file), { recursive: true })
-        const header = { type: 'session', version: 3, id: before.sessionId, timestamp: new Date().toISOString(), cwd: process.cwd() }
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      const header = { type: 'session', version: 3, id: before.sessionId, timestamp: new Date().toISOString(), cwd: process.cwd() }
+      try {
         fs.writeFileSync(file, JSON.stringify(header) + '\n', { flag: 'wx' })
+      } catch (error) {
+        if (error?.code !== 'EEXIST') throw error
       }
       if (!sessionFile) base = [...args, '--session', file]
     }
@@ -254,6 +246,7 @@ function run() {
     if (before.thinkingLevel) await rpc({ type: 'set_thinking_level', level: before.thinkingLevel })
     const state = await rpc({ type: 'get_state' })
     const commands = await rpc({ type: 'get_commands' })
+    restarting = false
     for (const line of held.splice(0)) fromAcp(line)
     toHost({ t: 'reply', q, file: state.data?.sessionFile ?? null, commands: commands.data?.commands ?? [] })
   }
@@ -269,7 +262,7 @@ function run() {
     config = cfg
     const extra = ['-e', path.join(here, 'extension.mjs'), ...(cfg.args ?? [])]
     const trust = cfg.trust ? { ...cfg.trust, cwd: process.cwd() } : null
-    const session = { mark, servers: cfg.servers, systemPrompt: cfg.systemPrompt, trust, strict: cfg.strict === true, tools: cfg.tools ?? [] }
+    const session = { mark, servers: cfg.servers, systemPrompt: cfg.systemPrompt, trust, strict: cfg.strict === true, tools: cfg.tools ?? [], legacyPaths: cfg.legacyPaths === true }
     // A file, since an environment variable is too short for it on Windows.
     const file = path.join(here, `session-${mark}.json`)
     fs.writeFileSync(file, JSON.stringify(session), { mode: 0o600 })

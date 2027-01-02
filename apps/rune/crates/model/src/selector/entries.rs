@@ -51,6 +51,17 @@ fn saved_needs_cli(id: &str, cfg: &StoredConfig, agent: &Value) -> bool {
         && cfg.id == registry_config_id(id)
         && cfg.command == "npx"
         && cfg.env == env_map(agent.pointer("/distribution/npx/env"))
+        && stock_npx_args(&cfg.args, agent.pointer("/distribution/npx"))
+}
+
+/// Whether `args` are the registry's npx launch, in any version of its package.
+fn stock_npx_args(args: &[String], npx: Option<&Value>) -> bool {
+    let Some(npx) = npx else { return false };
+    let name = |package: &str| package.rsplit_once('@').filter(|(name, _)| !name.is_empty()).map_or(package, |(name, _)| name).to_owned();
+    let [flag, package, rest @ ..] = args else { return false };
+    let listed = npx.get("package").and_then(Value::as_str).unwrap_or_default();
+    let extra = npx.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    flag == "-y" && name(package) == name(listed) && rest.iter().map(String::as_str).eq(extra)
 }
 
 /// Project the host's `/acp/catalog` response + stored `acp/agents` configs into

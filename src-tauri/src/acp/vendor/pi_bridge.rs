@@ -90,9 +90,57 @@ fn write_command(dir: &Path, node: &Path) -> io::Result<PathBuf> {
     }
 }
 
+/// The script a Windows batch shim of `pi` runs with Node.js: npm's
+/// `"%_prog%" "%dp0%\node_modules\...\cli.js" %*`, pnpm's
+/// `node "%~dp0\global\...\cli.js" %*` or the installer's
+/// `"%node%" "%~dp0pi-launcher.js" %*`.
+fn shim_script(shim: &Path) -> Option<PathBuf> {
+    let dir = shim.parent()?;
+    let body = std::fs::read_to_string(shim).ok()?;
+    body.lines()
+        .rev()
+        .filter_map(|line| line.trim().strip_suffix("%*"))
+        .find_map(|line| {
+            let quoted: Vec<&str> = line.split('"').skip(1).step_by(2).collect();
+            let target = match quoted[..] {
+                [_, target] => target,
+                [target] if line.trim_start_matches('@').split_whitespace().next() == Some("node") => target,
+                _ => return None,
+            };
+            let rest = target
+                .strip_prefix("%dp0%")
+                .or_else(|| target.strip_prefix("%~dp0"))?;
+            let script = rest
+                .split(['\\', '/'])
+                .filter(|part| !part.is_empty())
+                .fold(dir.to_path_buf(), |at, part| at.join(part));
+            script.is_file().then_some(script)
+        })
+}
+
+/// The program and leading arguments that start `pi` without a shell.
+pub(super) fn direct(node: &Path, pi: &Path) -> io::Result<(String, Vec<String>)> {
+    let show = |p: &Path| p.to_string_lossy().into_owned();
+    let batch = pi
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    if !batch {
+        return Ok((show(pi), Vec::new()));
+    }
+    let script = shim_script(pi)
+        .ok_or_else(|| io::Error::other("the batch file of pi names no script to run"))?;
+    // Pi's installer may bring a Node.js of its own and prefer it.
+    let own = std::env::var_os("LOCALAPPDATA")
+        .map(|data| Path::new(&data).join("pi-node").join("current").join("node.exe"))
+        .filter(|own| own.is_file())
+        .filter(|_| std::fs::read_to_string(pi).is_ok_and(|body| body.contains("pi-node")));
+    Ok((show(own.as_deref().unwrap_or(node)), vec![show(&script)]))
+}
+
 impl Bridge {
     /// Needs a tokio runtime.
     pub(super) fn start(node: &Path, pi: &Path) -> io::Result<Self> {
+        let (program, lead) = direct(node, pi)?;
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
@@ -102,7 +150,7 @@ impl Bridge {
         let written = (|| {
             std::fs::write(dir.join("launcher.mjs"), LAUNCHER)?;
             std::fs::write(dir.join("extension.mjs"), EXTENSION)?;
-            let about = json!({ "pi": pi.to_string_lossy(), "port": port, "key": key });
+            let about = json!({ "pi": program, "piArgs": lead, "port": port, "key": key });
             std::fs::write(dir.join("bridge.json"), about.to_string())?;
             write_command(&dir, node)
         })();

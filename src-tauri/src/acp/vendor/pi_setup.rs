@@ -143,6 +143,14 @@ pub(super) fn find(env: &Env, path: &str, refresh: bool) -> Found {
     old.map_or(Found::Missing, Found::Old)
 }
 
+/// Before 1.11 Pi's tools drop a leading `@` of a path and replace Unicode
+/// spaces in it.
+pub(super) fn legacy_paths(program: &Path) -> bool {
+    let seen = SEEN.lock();
+    let version = seen.as_ref().and_then(|s| s.get(program)).and_then(|s| s.2);
+    version.is_none_or(|v| v < (1, 11, 0))
+}
+
 /// pi-acp runs through `npx`, but needs a `pi` of its own.
 pub(super) async fn apply(catalog: &mut AcpCatalog, refresh: bool) {
     let Some(agent) = catalog

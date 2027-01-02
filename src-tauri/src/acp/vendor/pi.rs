@@ -584,11 +584,9 @@ impl Pi {
                 let Some((asked, params)) = self.sides.remove(&key) else {
                     return;
                 };
-                let conn = self
-                    .links
-                    .iter()
-                    .find(|(_, l)| l.given.side && l.session.as_deref() == Some(&session))
-                    .map(|(c, _)| *c);
+                let conn = opening
+                    .and_then(|open| open.claimed)
+                    .filter(|conn| self.links.contains_key(conn));
                 match conn.filter(|_| !failed) {
                     Some(conn) if params["method"] == "session/fork" => {
                         self.job(

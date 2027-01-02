@@ -12,7 +12,7 @@
 //! closed before its process ended is dropped. The login PTY is the one in the reply to the
 //! run's own `spawn` call (`login_terminal_spawn_replied`), never inferred from other sessions.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 
 use client::CallId;
 use model::login_terminal::{LoginTerminals, Step};
@@ -43,6 +43,8 @@ pub struct LoginTerminalUi {
     runs: BTreeMap<String, Run>,
     /// A signed-in chat whose reload waits for the user's confirm.
     confirming: Option<String>,
+    /// Signed-in chats and their old agent, which reload once the open confirm is answered.
+    waiting: VecDeque<(String, String)>,
     opencode: opencode::Runs,
 }
 
@@ -207,6 +209,7 @@ impl State {
     /// exited signs the agent in or toasts; one whose tab closed is dropped.
     pub(crate) fn login_terminal_tick(&mut self) {
         self.settle_confirmed_reload();
+        self.reload_signed_in_chats();
         for agent_id in self.agent_auth.login.signs.opening() {
             let Some(run) = self.agent_auth.login.runs.get(&agent_id) else {
                 self.agent_auth.login.signs.abandon(&agent_id);
@@ -300,10 +303,16 @@ impl State {
             return self.selector_setup_prepare(&run.host, &run.config_id, true);
         }
         // The reload starts the new process itself; a prepare beside it would start a second.
-        for chat in &run.chats {
-            self.reload_signed_in_chat(chat, agent_id);
-        }
+        self.agent_auth.login.waiting.extend(run.chats.into_iter().map(|chat| (chat, agent_id.to_owned())));
+        self.reload_signed_in_chats();
     }
+
+    /// One confirm shows at a time, so the chats after it wait for its answer.
+    fn reload_signed_in_chats(&mut self) {
+        while self.session.chat.lifecycle.reload_confirm.is_none() {
+            let Some((chat, agent_id)) = self.agent_auth.login.waiting.pop_front() else { return };
+            self.reload_signed_in_chat(&chat, &agent_id);
+        }
 }
 
 #[path = "opencode_sign_in.rs"]
