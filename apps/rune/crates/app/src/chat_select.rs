@@ -225,6 +225,7 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
             s.close(MESSAGE_SHEET);
             (lenses.edit_message)(s, &session, typed.clone(), tx);
         }));
+        rows.extend(crate::chat_fork::message_row(s, t, &sheet.session, &sheet.message_id));
     }
     if sheet.retry {
         let session = sheet.session.clone();

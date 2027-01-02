@@ -92,6 +92,14 @@ impl Schedule {
         removed
     }
 
+    /// The chat's resume while it is still the one set for `at`.
+    pub(super) fn get_at(&self, session_id: &str, at: i64) -> Option<ScheduledResume> {
+        self.entries
+            .get(session_id)
+            .filter(|entry| entry.at == at)
+            .cloned()
+    }
+
     pub fn next_at(&self) -> Option<i64> {
         self.entries.values().map(|entry| entry.at).min()
     }

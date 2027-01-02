@@ -37,7 +37,7 @@ pub(super) async fn run(scope: &NodeScope<'_>, spec: AgentSpec<'_>) -> Result<Va
     let engine = scope.run.engine;
     let config = engine
         .agents
-        .resolve(spec.agent_id)
+        .resolve_for(spec.agent_id, Some(scope.run.project_id))
         .ok_or_else(|| NodeError::failed("agent_unknown"))?;
     let schema = schema::parse(&spec.output_schema.0)
         .map_err(|e| NodeError::failed(format!("invalid_output_schema: {e}")))?;

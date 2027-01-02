@@ -33,7 +33,10 @@ mod activity;
 mod ask_rules;
 mod background_commands;
 mod briefings;
+pub(crate) mod child_requests;
+mod claude_protocol;
 mod commands;
+mod inherited_approval;
 mod drained;
 mod mode_switches;
 mod quota_hits;
@@ -207,8 +210,11 @@ pub(crate) struct DriverState {
     /// repeat is dropped before it takes a seq. Forgotten when a replay
     /// window opens (load/resume) and in `remove_session_root`.
     last_commands: commands::LastCommands,
+    claude: claude_protocol::ClaudeProtocol,
     /// Native subagent child sessions and the chat each one belongs to.
     subagents: subagents::SubagentRoutes,
+    child_requests: child_requests::ChildRequests,
+    inherited_calls: inherited_approval::InheritedCalls,
     /// Host answers to the permission requests of headless sessions.
     tool_policies: tool_policy::ToolPolicies,
     /// Subagent records per chat (`crate::acp::subagents`), for native child
@@ -390,6 +396,7 @@ impl DriverState {
 
     pub(crate) fn take_permission(&mut self, request_id: &str) -> Option<PendingPermission> {
         self.last_active.touch();
+        self.child_request_answered(request_id);
         self.pending_permissions.remove(request_id)
     }
 
@@ -419,6 +426,7 @@ impl DriverState {
     /// Remove and return a pending question by its correlation id.
     pub(crate) fn take_question(&mut self, question_id: &str) -> Option<PendingQuestion> {
         self.last_active.touch();
+        self.child_request_answered(question_id);
         self.pending_questions.remove(question_id)
     }
 
@@ -442,6 +450,7 @@ impl DriverState {
 
     pub(crate) fn take_elicitation(&mut self, request_id: &str) -> Option<PendingElicitation> {
         self.last_active.touch();
+        self.child_request_answered(request_id);
         self.pending_elicitations.remove(request_id)
     }
 
@@ -452,9 +461,10 @@ impl DriverState {
         let ids: Vec<String> = self
             .pending_elicitations
             .iter()
-            .filter(|(_, item)| self.parked_for(session_id, &item.session_id))
+            .filter(|(id, item)| self.parked_for(session_id, &item.session_id) && !self.spares(id))
             .map(|(id, _)| id.clone())
             .collect();
+        self.withdraw(&ids);
         ids.into_iter()
             .filter_map(|id| self.pending_elicitations.remove(&id))
             .collect()
@@ -468,9 +478,10 @@ impl DriverState {
         let ids: Vec<String> = self
             .pending_questions
             .iter()
-            .filter(|(_, q)| self.parked_for(session_id, &q.session_id))
+            .filter(|(id, q)| self.parked_for(session_id, &q.session_id) && !self.spares(id))
             .map(|(id, _)| id.clone())
             .collect();
+        self.withdraw(&ids);
         ids.into_iter()
             .filter_map(|id| self.pending_questions.remove(&id))
             .collect()
@@ -490,9 +501,10 @@ impl DriverState {
         let ids: Vec<String> = self
             .pending_permissions
             .iter()
-            .filter(|(_, p)| self.parked_for(session_id, &p.session_id))
+            .filter(|(id, p)| self.parked_for(session_id, &p.session_id) && !self.spares(id))
             .map(|(id, _)| id.clone())
             .collect();
+        self.withdraw(&ids);
         let drained: Vec<(String, PendingPermission)> = ids
             .into_iter()
             .filter_map(|id| self.pending_permissions.remove_entry(&id))
@@ -509,6 +521,7 @@ impl DriverState {
     /// Used on shutdown / disconnect so no responder (and no agent-side
     /// `session/request_permission`) is left dangling.
     pub(crate) fn drain_all(&mut self) -> DrainedPermissions {
+        self.forget_child_requests();
         DrainedPermissions::new(self.pending_permissions.drain().collect())
     }
 
@@ -578,8 +591,7 @@ impl DriverState {
         tool_call: &agent_client_protocol::v1::schema::ToolCallUpdate,
         options: &[agent_client_protocol::v1::schema::PermissionOption],
     ) -> Option<agent_client_protocol::v1::schema::RequestPermissionOutcome> {
-        self.tool_policies
-            .auto_approval(session_id, tool_call, options)
+        self.inherited_approval(session_id, tool_call, options)
     }
 
     /// Remember a tool call's kind, paths and tool name for a later
@@ -730,8 +742,10 @@ impl DriverState {
         self.promotable_sessions.remove(session_id);
         self.tool_policies.forget(session_id);
         self.last_commands.forget(session_id);
+        self.claude.forget(session_id);
         for child in self.subagents.forget_root(session_id) {
             self.tool_policies.forget_crew(&child);
+            self.inherited_calls.forget(&child);
         }
         self.subagent_records.forget_root(session_id);
         // A closed or deleted session no longer works. A close tells clients
@@ -749,6 +763,7 @@ impl DriverState {
         session_id: &str,
         commands: &[AvailableCommand],
     ) -> bool {
+        self.claude.note_commands(session_id, commands);
         self.last_commands.is_repeat(session_id, commands)
     }
 

@@ -243,7 +243,7 @@ impl OrchestratorEngine {
                 max: settings.max_depth,
             });
         }
-        let config = self.resolve_agent(&profile.agent_id)?;
+        let config = self.resolve_for_caller(&profile.agent_id, caller, &root)?;
         let model = req.model.clone().or_else(|| profile.model.clone());
         Ok(StartChecks {
             root,
@@ -516,7 +516,7 @@ impl OrchestratorEngine {
                 // The chat's own Claude account, as its agent runs on.
                 &crate::acp::claude_agent::LaunchChat::Existing(SessionId(root.clone())),
                 sinks,
-                crate::acp::manager::SubagentSessions::Advertise,
+                crate::acp::manager::SubagentSessions::Orchestrated,
             )
             .await
             .map_err(|error| {
@@ -868,7 +868,7 @@ pub(super) struct StartChecks {
     parent_agent: AgentId,
     depth: u8,
     pub(super) work: WorkTurn,
-    config: AgentConfig,
+    pub(super) config: AgentConfig,
     /// The start's model, else the profile's.
     model: Option<String>,
     profile: SubagentProfile,

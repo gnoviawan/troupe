@@ -186,3 +186,15 @@ fn the_login_command_keeps_the_home_and_drops_credentials() {
         .any(|(name, value)| name == "AGY_ADC_AUTH" && value.is_none());
     assert!(removed);
 }
+
+#[test]
+fn a_cli_command_gets_no_server_secret() {
+    let mut config = cli_config("agy".to_string(), args(&["acp"]));
+    config
+        .env
+        .insert("TROUPE_WEB_AUTH_TOKEN".to_string(), "secret".to_string());
+    let command = cli_command(&config, &["usage"]);
+    assert!(command
+        .get_envs()
+        .any(|(name, value)| name == "TROUPE_WEB_AUTH_TOKEN" && value.is_none()));
+}

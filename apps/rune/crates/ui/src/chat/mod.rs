@@ -14,6 +14,7 @@ pub mod agents_tray;
 pub mod agents_tray_parts;
 pub mod agents_tray_sheet;
 pub mod agents_tray_view;
+pub mod approval_args;
 pub mod approvals;
 pub mod attachments;
 pub mod audio;
@@ -27,7 +28,10 @@ mod cache;
 pub mod comu_consent;
 pub mod consent;
 pub mod diff;
+mod diff_offset;
+pub mod exit_plan;
 pub mod enter;
+pub mod fork;
 pub mod latest;
 pub mod elicitation;
 pub mod elicitation_questions;
@@ -54,6 +58,7 @@ pub use switch::strip_handoff_header;
 pub mod timeline;
 pub mod tool_call;
 mod tool_call_background;
+pub mod trace;
 pub mod tool_names;
 pub mod tool_results;
 pub mod tray_motion;
@@ -108,6 +113,8 @@ mod timeline_tests;
 mod visible_keys_tests;
 #[cfg(test)]
 mod tool_call_tests;
+#[cfg(test)]
+mod trace_tests;
 #[cfg(test)]
 mod tool_names_tests;
 #[cfg(test)]
@@ -246,6 +253,8 @@ pub struct Reader {
     /// Per session, the key of the last reply drawn in a row of its own, and the commit it got
     /// that row in ([`Reader::reply_moved`]).
     last_reply: std::cell::RefCell<BTreeMap<String, (Option<String>, Option<u64>)>>,
+    /// Per session, where a fork can start ([`Reader::offer_fork`]).
+    forks: fork::Offers,
 }
 
 impl Reader {

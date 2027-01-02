@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use super::types::{ChatMessage, Object, Role};
 use super::wire_display::wire_blocks_to_display_with_skills;
-use super::{Effect, Env, State, clamp};
+use super::{Effect, Env, State};
 
 /// `user_steer`: input the agent took into its running turn.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -251,7 +251,7 @@ impl State {
         let content: Vec<Value> = wire_blocks_to_display_with_skills(blocks)
             .0
             .into_iter()
-            .map(clamp::content_block)
+            .map(super::pdf_block::prompt_block)
             .collect();
         if content.is_empty() || !self.sessions.contains_key(&session_id) {
             return;

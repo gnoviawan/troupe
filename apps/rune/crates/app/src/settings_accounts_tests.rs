@@ -118,8 +118,10 @@ fn every_provider_shows_its_accounts_usage_and_switching() {
         !present(&rt, "default-pill"),
         "the built-in Default does not say Default twice"
     );
+    let mut work = claude()["accounts"][1].clone();
+    work["signedIn"] = json!(false);
     let (tone, meta) = model::settings::accounts::claude_status(
-        &claude()["accounts"][1],
+        &work,
         Some(&usage()["usage"][1]),
         false,
         1,
@@ -1260,6 +1262,43 @@ fn a_reply_from_before_an_account_was_added_keeps_its_reading() {
     reply(&mut rt, old, Ok(json!({ "usage": [read("default")] })));
     let held: Vec<String> = rt.state.account_group(model::settings::accounts::Provider::Codex).usage.keys().cloned().collect();
     assert_eq!(held, ["default", "new"]);
+}
+
+/// The host answers with the lowercase wire codes; both keep the sign-in open.
+#[test]
+fn a_refused_code_that_the_host_can_retry_keeps_the_sign_in_open() {
+    use crate::settings_accounts_dialogs::{Link, Step};
+    let mut rt = opened();
+    edit(&mut rt, |s| {
+        s.host_switcher.is_local_supervised = false;
+        s.accounts_sign_in(work())
+    });
+    let url = "https://claude.ai/oauth/authorize?x=1";
+    let (start, _) = last(&rt, WsRequestType::StartClaudeLinkLogin);
+    reply(&mut rt, start, Ok(json!({ "url": url })));
+    let submit = |rt: &mut Runtime<State>, code: &str, message: &str| {
+        edit(rt, |s| s.accounts_ui.add.as_mut().unwrap().code = TextEdit::new("abc"));
+        tap(rt, "finish");
+        let (finish, _) = last(rt, WsRequestType::FinishClaudeLinkLogin);
+        reply(rt, finish, Err(WsError { code: code.into(), message: message.into(), details: None }));
+        rt.state.accounts_ui.add.as_ref().unwrap().step.clone()
+    };
+    assert_eq!(
+        submit(&mut rt, "claude_login_code_incomplete", "That code is incomplete."),
+        Step::Signing(Link::Awaiting { url: url.into(), error: Some("That code is incomplete.".into()) })
+    );
+    assert!(matches!(
+        submit(&mut rt, "claude_login_busy", "busy"),
+        Step::Signing(Link::Awaiting { error: Some(e), .. }) if e.starts_with("Still checking")
+    ));
+    assert_eq!(submit(&mut rt, "unsupported", "Over."), Step::Failed("Over.".into()));
+}
+
+#[test]
+fn a_confirmed_claude_login_outranks_a_signed_out_usage_read() {
+    // `work` is confirmed signed in, and its usage read says signed out.
+    let rt = opened();
+    assert!(present(&rt, "usage-unavailable"), "the row says usage is unavailable");
 }
 
 #[path = "settings_accounts_sign_in_tests.rs"]

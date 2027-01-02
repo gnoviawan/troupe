@@ -49,7 +49,14 @@ impl Call {
         self.title = text("title").or(self.title.take());
         self.kind = text("kind").or(self.kind.take());
         self.status = text("status").or(self.status.take());
-        if let Some(locations) = tool["locations"].as_array() {
+        // A record that opens a call names its kind, so any other is an update.
+        let claimed = crate::acp::session_persistence::tool_extras::keeps_claimed_paths_of(
+            true,
+            tool,
+            self.kind.as_deref(),
+            !self.paths.is_empty(),
+        );
+        if let Some(locations) = tool["locations"].as_array().filter(|_| !claimed) {
             let paths = locations.iter().filter_map(|at| at["path"].as_str());
             self.paths = paths.map(str::to_string).collect();
         }
@@ -96,7 +103,9 @@ pub fn steps(records: &[PersistedEventRecord]) -> Vec<Step> {
         let Some(id) = tool["toolCallId"].as_str() else {
             continue;
         };
-        if tool["_meta"]["claudeCode"]["parentToolUseId"].is_string() {
+        if tool["_meta"]["claudeCode"]["parentToolUseId"].is_string()
+            || crate::acp::session_trace::is_trace(id)
+        {
             continue;
         }
         let place = match places.get(id) {

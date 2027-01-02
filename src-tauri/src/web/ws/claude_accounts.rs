@@ -233,7 +233,7 @@ pub(super) async fn handle_set_claude_auto_switch(
 pub(super) struct SetClaudeResumePayload {
     session_id: String,
     /// Epoch milliseconds; `null` cancels the chat's scheduled resume.
-    #[serde(default, deserialize_with = "crate::acp::limit_runtime::resume_at")]
+    #[serde(default, deserialize_with = "super::resume_at::deserialize")]
     at: Option<u64>,
 }
 
@@ -402,6 +402,11 @@ pub(super) async fn handle_remove_claude_account(
                 moved_projects = removed.moved_project_ids.len(),
                 moved_chats = removed.moved_chat_ids.len(),
                 "Claude account removed over ws"
+            );
+            crate::acp::removed_account::retire_agents(
+                acp,
+                crate::acp::removed_account::Provider::Claude,
+                &account,
             );
             WsReply::ok(id, Some(json!(removed)))
         }

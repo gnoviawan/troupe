@@ -60,6 +60,9 @@ pub fn run(args: &[String]) -> ExitCode {
                         "Claude Code CLI installed: {}",
                         yes_no(status.cli_installed)
                     );
+                    if let Some(hint) = missing_cli_hint(status.cli_installed) {
+                        println!("{hint}");
+                    }
                     println!(
                         "Claude Code CLI signed in: {}",
                         status.cli_authenticated.map(yes_no).unwrap_or("unknown")
@@ -180,8 +183,8 @@ pub fn run(args: &[String]) -> ExitCode {
                     .map_err(|error| std::io::Error::other(error.message))
             });
             match result {
-                Ok(_) => {
-                    println!("Pinned Claude Agent ACP package installed.");
+                Ok(outcome) => {
+                    println!("{}", installed_message(&outcome.command));
                     ExitCode::SUCCESS
                 }
                 Err(error) => {
@@ -307,6 +310,21 @@ fn lock_state_dir(state_dir: &std::path::Path) -> Option<DataLocks> {
             eprintln!("troupe-server claude: cannot lock the state directory: {error}");
             None
         }
+    }
+}
+
+/// The adapter brings its own Claude CLI, so installing it is the remedy.
+fn missing_cli_hint(cli_installed: bool) -> Option<&'static str> {
+    (!cli_installed).then_some(
+        "Run `troupe-server claude install` to get the Claude CLI that comes with Claude Agent ACP.",
+    )
+}
+
+fn installed_message(command: &str) -> &'static str {
+    if super::claude_agent::bundled::is_standalone_command(command) {
+        "Standalone Claude Agent ACP executable installed (Node.js 22 or npm was not found)."
+    } else {
+        "Pinned Claude Agent ACP package installed."
     }
 }
 

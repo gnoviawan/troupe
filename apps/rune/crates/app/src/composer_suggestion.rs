@@ -5,9 +5,10 @@
 //! dismisses it.
 
 use model::prompt_suggestion;
-use rune::{Key, KeyEvent, Tx};
+use rune::{El, Key, KeyEvent, Tx};
 use troupe_protocol::ws::WsEvent;
 use ui::composer::field;
+use ui::settings::{card, described, switch_row};
 
 use crate::State;
 use crate::composer::Host;
@@ -22,6 +23,10 @@ impl State {
             log::warn!("{LOG} unreadable prompt_suggestions event");
             return;
         };
+        if !prompt_suggestion::enabled(&self.settings) {
+            log::debug!("{LOG} dropped: suggestions are off in the settings");
+            return;
+        }
         let session = self.session.chat.acp.sessions.get(&update.session_id);
         if prompt_suggestion::apply(&mut self.session.composer.suggestions, &update, session) {
             // A new suggestion has not been seen yet; the next frame that draws it marks it.
@@ -34,6 +39,9 @@ impl State {
     /// field is empty and no history prompt is recalled.
     pub(crate) fn offered_suggestion(&self, host: &Host) -> Option<&str> {
         let Host::Chat(id) = host else { return None };
+        if !prompt_suggestion::enabled(&self.settings) {
+            return None;
+        }
         let session = self.session.chat.acp.sessions.get(id);
         let text = prompt_suggestion::offered(self.session.composer.suggestions.get(id), session)?;
         let empty = self.draft(host).is_none_or(|d| d.edit.text.is_empty() && d.attachments.is_empty());
@@ -116,4 +124,24 @@ impl State {
         tx.focus(format!("{}-field", host.key()), true);
         true
     }
+}
+
+/// Settings → Preferences' Composer group.
+pub(crate) fn settings_group(s: &State, t: &'static theme::Tokens) -> El {
+    let on = prompt_suggestion::enabled(&s.settings);
+    let row = switch_row(
+        t,
+        "prompt-suggestions",
+        "Show prompt suggestions",
+        "Show the next prompt an agent predicts in the empty composer. Turning this off hides suggestions now. Agents stop predicting them only when newly started.",
+        on,
+        move |e| {
+            e.on_press(move |s: &mut State| {
+                log::info!("{LOG} turned {}", if on { "off" } else { "on" });
+                s.session.composer.suggestions.clear();
+                s.set_setting(prompt_suggestion::SETTING, serde_json::json!(!on));
+            })
+        },
+    );
+    described(t, "composer-settings", "Composer", "Help while you write to an agent.", vec![], vec![card(t, "composer-settings-card", vec![row])])
 }

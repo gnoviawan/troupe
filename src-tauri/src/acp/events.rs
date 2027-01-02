@@ -167,6 +167,8 @@ pub const EVENT_MCP_INSTALL_RESOLVED: &str = "acp:mcp_install_resolved";
 pub const EVENT_MCP_REGISTRY_CHANGED: &str = "acp:mcp_registry_changed";
 /// Event name: the agent requested structured user input (elicitation).
 pub const EVENT_ELICITATION_REQUEST: &str = "acp:elicitation_request";
+/// Event name: an elicitation of a native subagent no longer waits.
+pub const EVENT_ELICITATION_CANCELLED: &str = "acp:elicitation_cancelled";
 /// Event name: the agent asked the user to sign in at a URL outside any chat
 /// (a request-scoped URL elicitation such as Codex's device-code sign-in).
 /// Agent-level (`sid = None`); the payload is [`AgentSignInRequestEvent`],
@@ -214,6 +216,10 @@ pub const EVENT_CODEX_LIMIT_ACTION: &str = "acp:codex_limit_action";
 /// Event name: a running Codex agent reported new plan limits. Agent-level
 /// (`sid = None`); the payload is `{ usage: CodexAccountUsage }`.
 pub const EVENT_CODEX_USAGE_UPDATE: &str = "acp:codex_usage_update";
+/// Event name: a running Claude agent reported new plan limits
+/// (`{ usage: ClaudeAccountUsage }`), or lost its login
+/// (`{ invalidated: accountId }`). Agent-level (`sid = None`).
+pub const EVENT_CLAUDE_USAGE_UPDATE: &str = "acp:claude_usage_update";
 pub const EVENT_ANTIGRAVITY_LIMIT_ACTION: &str = "acp:antigravity_limit_action";
 /// The agent started or stopped working in a session outside a prompt turn
 /// (live only, never persisted: see `session::unprompted`).

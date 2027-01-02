@@ -2,9 +2,7 @@
 //! where they are.
 
 use super::supervisor::{scrub, Supervisor};
-use super::{AccountRef, AntigravityLimitAction, ANTIGRAVITY_CONFIG_ID};
-use crate::acp::antigravity_agent::AntigravityLaunchAuth;
-use crate::acp::chat_turn::reopen::{reopen_saved, saved_launch, SavedLaunch};
+use super::{AccountRef, AntigravityLimitAction};
 use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::HostMove;
 use crate::acp::AntigravitySignInCheck;
@@ -118,50 +116,6 @@ impl Supervisor {
         old_agent: Option<&AgentId>,
     ) -> Result<Relaunch, String> {
         crate::acp::limit_runtime::relaunch(&self.acp, moving, session_id, old_agent, LABEL).await
-    }
-
-    /// The launch of a chat whose recipe the host lost in a restart.
-    pub(super) async fn saved_launch(
-        &self,
-        session_id: &SessionId,
-        project_id: &str,
-    ) -> Result<SavedLaunch, String> {
-        let antigravity = self.acp.antigravity_agent();
-        saved_launch(
-            &self.acp,
-            session_id,
-            ANTIGRAVITY_CONFIG_ID,
-            Some(project_id.to_string()).filter(|id| !id.is_empty()),
-            antigravity.agent_config(None),
-        )
-        .await
-    }
-
-    /// Start the chat from a rebuilt launch. An agent that does not run on a
-    /// managed account is stopped again.
-    pub(super) async fn rebuild(
-        &self,
-        moving: &HostMove,
-        session_id: &SessionId,
-        launch: SavedLaunch,
-    ) -> Result<Relaunch, String> {
-        let Some(agent) = reopen_saved(&self.acp, session_id, moving, launch).await? else {
-            return match self.live_owner(session_id, None).await {
-                Some(holder) => Ok(Relaunch::HeldElsewhere(holder)),
-                None => Err("the chat closed while it was reopened".to_string()),
-            };
-        };
-        let managed = self
-            .acp
-            .agent_launch(&agent)
-            .is_some_and(|launch| matches!(launch.antigravity, AntigravityLaunchAuth::Account(_)));
-        if !managed {
-            let _ = self.acp.kill(&agent).await;
-            return Err(
-                "This chat does not run on an Antigravity account Troupe manages.".to_string(),
-            );
-        }
-        Ok(Relaunch::Done(agent))
     }
 
     pub(super) async fn send_notice(

@@ -50,7 +50,7 @@ pub(super) struct SetCodexAutoSwitchPayload {
 pub(super) struct SetCodexResumePayload {
     session_id: String,
     /// Epoch milliseconds; `null` cancels the chat's scheduled resume.
-    #[serde(default, deserialize_with = "crate::acp::limit_runtime::resume_at")]
+    #[serde(default, deserialize_with = "super::resume_at::deserialize")]
     at: Option<u64>,
 }
 
@@ -394,6 +394,11 @@ pub(super) async fn handle_remove_codex_account(
                 projects = moved.moved_project_ids.len(),
                 chats = moved.moved_chat_ids.len(),
                 "Codex profile removed over ws"
+            );
+            crate::acp::removed_account::retire_agents(
+                acp,
+                crate::acp::removed_account::Provider::Codex,
+                &profile_id,
             );
             WsReply::ok(
                 id,

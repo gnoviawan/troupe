@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::subagent::Reader;
 use super::types::Object;
-use super::{Effect, Env, State, ToolCallEvent, ToolCallUpdateEvent, clamp, js, plan};
+use super::{Effect, Env, State, ToolCallEvent, ToolCallUpdateEvent, clamp, js, plan, tool_extras};
 
 const TERMINAL_OUTPUT_CHARS: usize = 64 * 1024;
 const TERMINAL_MARKER: &str = "\n[termul: tool call content truncated]";
@@ -15,11 +15,13 @@ const TERMINAL_MARKER: &str = "\n[termul: tool call content truncated]";
 /// `applyTerminalStream` then `boundTerminalStream`: the stored call's shell
 /// output with this event's chunk appended, and the exit code.
 fn terminal_stream(previous: Option<&Object>, incoming: &Object) -> Object {
-    let mut output = previous
-        .and_then(|prior| prior.get("terminalOutput"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let mut output = tool_extras::replaced_output(incoming).unwrap_or_else(|| {
+        previous
+            .and_then(|prior| prior.get("terminalOutput"))
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .to_owned()
+    });
     let mut exit_code = previous
         .and_then(|prior| prior.get("terminalExitCode"))
         .filter(|code| code.is_number())
@@ -56,6 +58,10 @@ fn terminal_stream(previous: Option<&Object>, incoming: &Object) -> Object {
         stream.insert("terminalExitCode".into(), code);
     }
     stream
+}
+
+fn clears_output(incoming: &Object, stream: &Object) -> bool {
+    !stream.contains_key("terminalOutput") && tool_extras::replaced_output(incoming).is_some()
 }
 
 /// `{ ...base, ...patch }`.
@@ -112,7 +118,7 @@ impl State {
     ) {
         let session_id = event.session_id;
         let tool = Err("Error: The ACP agent attempted to use a tool".to_owned());
-        if self.settle_collector(&session_id, tool) {
+        if !tool_extras::is_trace(&event.tool_call) && self.settle_collector(&session_id, tool) {
             return;
         }
         if self.book.history_covered_tool(&session_id, event_seq) {
@@ -127,7 +133,7 @@ impl State {
         {
             return;
         }
-        let incoming = event.tool_call;
+        let mut incoming = event.tool_call;
         let tool_call_id = incoming.get("toolCallId").cloned();
         let list = self.tool_calls.get(&session_id);
         let idx = list.and_then(|list| {
@@ -136,6 +142,8 @@ impl State {
         });
         let prior = idx.and_then(|idx| list.map(|list| &list[idx]));
         let stream = terminal_stream(prior, &incoming);
+        let cleared = clears_output(&incoming, &stream);
+        tool_extras::drop_replaced(&mut incoming);
         let has_list = plan::has_list(&incoming);
         let raw_input = incoming.get("rawInput").cloned();
         let timestamp = timestamp_of(&incoming)
@@ -161,13 +169,17 @@ impl State {
             if has_list {
                 self.fold_plan_tool(&session_id, &marked, fx);
             }
-            self.tool_calls.entry(session_id).or_default().push(marked);
+            let list = self.tool_calls.entry(session_id).or_default();
+            list.push(marked);
+            let at = list.len() - 1;
+            tool_extras::bound_chat_images(list, at);
             return;
         };
         let stored = &self.tool_calls[&session_id][idx];
         let timestamp = present(stored, "timestamp").or_else(|| present(&marked, "timestamp"));
         let seq = present(stored, "seq").or_else(|| present(&marked, "seq"));
         let mut merged = spread(stored.clone(), marked);
+        tool_extras::clear_replaced(&mut merged, cleared);
         merged.shift_remove("restoredSummary");
         set_or_remove(&mut merged, "timestamp", timestamp);
         set_or_remove(&mut merged, "seq", seq);
@@ -182,6 +194,7 @@ impl State {
         }
         if let Some(list) = self.tool_calls.get_mut(&session_id) {
             list[idx] = stored;
+            tool_extras::bound_chat_images(list, idx);
         }
     }
 
@@ -204,7 +217,7 @@ impl State {
         {
             return;
         }
-        let update = event.update;
+        let mut update = event.update;
         let tool_call_id = update.get("toolCallId").cloned();
         let Some(idx) = self.tool_calls.get(&session_id).and_then(|list| {
             list.iter()
@@ -216,6 +229,8 @@ impl State {
         let raw_input = update.get("rawInput").cloned();
         let stored = self.tool_calls[&session_id][idx].clone();
         let stream = terminal_stream(Some(&stored), &update);
+        let cleared = clears_output(&update, &stream);
+        tool_extras::drop_replaced(&mut update);
         let ingested = Reader {
             book: &mut self.book,
             fx,
@@ -233,6 +248,7 @@ impl State {
             None => json!(self.book.next_seq()),
         };
         let mut merged = spread(stored.clone(), clamped);
+        tool_extras::clear_replaced(&mut merged, cleared);
         merged.shift_remove("restoredSummary");
         merged.insert("timestamp".into(), timestamp);
         merged.insert("seq".into(), seq);
@@ -250,6 +266,7 @@ impl State {
         }
         if let Some(list) = self.tool_calls.get_mut(&session_id) {
             list[idx] = merged;
+            tool_extras::bound_chat_images(list, idx);
         }
     }
 }

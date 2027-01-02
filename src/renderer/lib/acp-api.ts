@@ -627,6 +627,8 @@ export interface PermissionRequestEvent {
   options: PermissionOption[]
   /** The client turn id of the turn that raised it (absent for a turnless prompt). */
   turnId?: string
+  /** The native subagent this request belongs to: it outlives the chat's turn. */
+  subagentId?: string
 }
 
 /** One selectable option of an `AskUserQuestionEvent` (issue #411). */
@@ -656,6 +658,8 @@ export interface AskUserQuestionEvent {
   allowFreeText?: boolean
   /** `ask_user` (issue #784): more than one option may be picked. */
   multiSelect?: boolean
+  /** The native subagent this request belongs to: it outlives the chat's turn. */
+  subagentId?: string
 }
 
 /**
@@ -717,6 +721,15 @@ export interface ElicitationRequestEvent {
    * non-option value. Absent on older hosts; treat as false.
    */
   allowOther?: boolean
+  /** The native subagent this request belongs to: it outlives the chat's turn. */
+  subagentId?: string
+}
+
+/** `acp:elicitation_cancelled` payload: a subagent's elicitation no longer waits. */
+export interface ElicitationCancelledEvent {
+  agentId: AgentId
+  sessionId: SessionId
+  requestId: string
 }
 export interface PromptCompleteEvent {
   agentId: AgentId
@@ -914,6 +927,7 @@ export const ACP_EVENTS = {
   mcpInstallResolved: 'acp:mcp_install_resolved',
   mcpRegistryChanged: 'acp:mcp_registry_changed',
   elicitationRequest: 'acp:elicitation_request',
+  elicitationCancelled: 'acp:elicitation_cancelled',
   promptComplete: 'acp:prompt_complete',
   agentError: 'acp:agent_error',
   agentCrashed: 'acp:agent_crashed',

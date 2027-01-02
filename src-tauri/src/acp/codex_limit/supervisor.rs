@@ -359,8 +359,8 @@ impl Supervisor {
         let session_id = SessionId(entry.session_id.clone());
         let chat = redact_session_id(&entry.session_id);
         let finish = |this: &mut Self| this.release_recipe(&entry.session_id);
-        if self.acp.launch_recipe(&session_id).is_none() {
-            log::warn!("[codex-limit] chat {chat} was due to continue, but the host restarted since; it continues when a client reopens it");
+        if !crate::acp::limit_recovery::can_resume(&self.acp, &session_id, CODEX_CONFIG_ID).await {
+            log::warn!("[codex-limit] chat {chat} was due to continue, but the host restarted since and cannot reopen it; it continues when a client reopens it");
             self.emit(
                 &session_id,
                 &entry.project_id,

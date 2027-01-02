@@ -18,8 +18,8 @@ use crate::web::prompt_turn::{
 };
 use crate::web::WsRelaySink;
 
-pub(crate) mod reopen;
-pub(crate) use reopen::owner_for_send;
+mod reopen;
+pub(crate) use reopen::{owner_for_send, owner_in_move};
 
 /// A chat the host opened on a new agent.
 pub(crate) struct OpenedChat {

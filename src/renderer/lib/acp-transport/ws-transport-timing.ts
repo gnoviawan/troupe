@@ -63,7 +63,7 @@ export function jitteredBackoffMs(
 }
 
 /** Host operations that outlive the generic timer. Each value >= the host bound. */
-const INSTALL_TIMEOUT_MS = 330_000 // host: 120 s download + 180 s child (+ margin)
+const INSTALL_TIMEOUT_MS = 750_000 // host: 120 s download + 600 s Claude npm install (+ margin)
 const CATALOG_TIMEOUT_MS = 90_000 // host refresh/network fetch bound 60 s (+ margin)
 const SESSION_OPEN_TIMEOUT_MS = 90_000 // host session new/reopen cap 60 s (+ grace)
 const IMPORT_SESSION_TIMEOUT_MS = 150_000 // host: 60 s replay + 30 s agent close (+ persistence, grace)

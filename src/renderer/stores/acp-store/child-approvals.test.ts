@@ -37,10 +37,16 @@ import type {
   ElicitationRequestEvent,
   PermissionRequestEvent
 } from '@/lib/acp-api'
+import {
+  _resetAcpTransportForTests,
+  _setAcpTransportForTests,
+  type AcpTransport
+} from '@/lib/acp-transport'
 import { endedState, orchestratedSubagentRecord, subagentMeta } from '@/lib/test-utils/subagent'
 import {
   _flushCoalescedForTesting,
   _resetCoalesceForTesting,
+  initAcpEventListeners,
   useAcpStore
 } from '@/stores/acp-store'
 import { FRESH, seedSession } from './testkit'
@@ -57,8 +63,9 @@ const run = orchestratedSubagentRecord({
   state: { activity: 'requires_action' }
 })
 
-function ask(requestId: string, agentId: string): void {
+function ask(requestId: string, agentId: string, subagentId?: string): void {
   const event: PermissionRequestEvent = {
+    subagentId,
     agentId,
     sessionId: CHAT,
     requestId,
@@ -69,9 +76,10 @@ function ask(requestId: string, agentId: string): void {
 }
 
 /** A permission, a question and an elicitation from `agentId`, ids suffixed `-<who>`. */
-function prompts(who: string, agentId: string): void {
-  ask(`perm-${who}`, agentId)
+function prompts(who: string, agentId: string, subagentId?: string): void {
+  ask(`perm-${who}`, agentId, subagentId)
   const question: AskUserQuestionEvent = {
+    subagentId,
     agentId,
     sessionId: CHAT,
     questionId: `q-${who}`,
@@ -80,6 +88,7 @@ function prompts(who: string, agentId: string): void {
   }
   useAcpStore.getState()._onQuestionRequest(question)
   const elicitation: ElicitationRequestEvent = {
+    subagentId,
     agentId,
     sessionId: CHAT,
     requestId: `elicit-${who}`,
@@ -145,5 +154,44 @@ describe('orchestrated subagent prompts', () => {
 
     card({ ...run, ...endedState('cancelled'), endedAt: 9_000 })
     expect(pendingIds()).toEqual(['elicit-chat', 'perm-chat', 'q-chat'])
+  })
+})
+
+describe('native subagent prompts', () => {
+  beforeEach(() => {
+    _resetCoalesceForTesting()
+    useAcpStore.setState(FRESH)
+    seedSession(CHAT, CHAT_AGENT)
+  })
+
+  it('keeps them at turn end and clears each when the host withdraws it', () => {
+    const listeners = new Map<string, (payload: unknown) => void>()
+    _setAcpTransportForTests({
+      onEvent: vi.fn((name: string, cb: (payload: unknown) => void) => {
+        listeners.set(name, cb)
+        return () => {}
+      }),
+      setReconnectListener: vi.fn(),
+      setRecoveryHandler: vi.fn(),
+      setReconnectPriorityProvider: vi.fn(),
+      dispose: vi.fn()
+    } as unknown as AcpTransport)
+    const teardown = initAcpEventListeners()
+    const at = { agentId: CHAT_AGENT, sessionId: CHAT }
+    try {
+      prompts('own', CHAT_AGENT)
+      prompts('native', CHAT_AGENT, 'kid')
+      useAcpStore.getState()._onPromptComplete({ ...at, stopReason: 'end_turn' })
+      expect(pendingIds()).toEqual(['elicit-native', 'perm-native', 'q-native'])
+
+      listeners.get('acp:permission_resolved')?.({ ...at, requestId: 'perm-native' })
+      listeners.get('acp:question_cancelled')?.({ ...at, questionId: 'q-native' })
+      expect(pendingIds()).toEqual(['elicit-native'])
+      listeners.get('acp:elicitation_cancelled')?.({ ...at, requestId: 'elicit-native' })
+      expect(pendingIds()).toEqual([])
+    } finally {
+      teardown()
+      _resetAcpTransportForTests()
+    }
   })
 })

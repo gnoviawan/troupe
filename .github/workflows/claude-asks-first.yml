@@ -5,6 +5,10 @@ name: Claude asks first
 # A pull request runs the version the app installs, against a scripted model on
 # localhost and an empty home folder. Once a week the newest version runs too,
 # to hear early what an update would change. Neither needs a login or a secret.
+#
+# Two more jobs check, in the same way, what Troupe assumes of the adapter's
+# wire. They install the npm package, as the app does, because the app reads
+# account usage through the SDK inside that install.
 
 on:
   pull_request:
@@ -88,3 +92,58 @@ jobs:
         env:
           VERSION: ${{ steps.newest.outputs.version }}
         run: node scripts/ci/claude-asks-first/run.mjs "$RUNNER_TEMP/adapter/claude-agent-acp" "$RUNNER_TEMP/runs" "$VERSION"
+
+  contract:
+    name: Claude wire contract
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      - name: Install the pinned adapter
+        run: |
+          package="$(jq -r '.[] | select(.id == "claude-acp") | .distribution.npx.package' src/renderer/assets/agent-icons/acp/agents.json)"
+          [[ "$package" =~ ^@agentclientprotocol/claude-agent-acp@[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          npm install --ignore-scripts --no-audit --no-fund --save-exact --prefix "$RUNNER_TEMP/adapter" "$package"
+
+      - name: Check the wire contract
+        run: node scripts/ci/claude-asks-first/contract.mjs "$RUNNER_TEMP/adapter" "$RUNNER_TEMP/runs"
+
+  # For information, as the job for the newest adapter above.
+  contract-newest:
+    name: The wire contract of the newest Claude adapter
+    if: github.repository == 'gnoviawan/troupe' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '22'
+
+      - name: Install the newest adapter
+        id: newest
+        run: |
+          version="$(npm view @agentclientprotocol/claude-agent-acp version)"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          npm install --ignore-scripts --no-audit --no-fund --save-exact --prefix "$RUNNER_TEMP/adapter" "@agentclientprotocol/claude-agent-acp@$version"
+
+      - name: Check the wire contract
+        env:
+          VERSION: ${{ steps.newest.outputs.version }}
+        run: node scripts/ci/claude-asks-first/contract.mjs "$RUNNER_TEMP/adapter" "$RUNNER_TEMP/runs" "$VERSION"

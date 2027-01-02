@@ -21,6 +21,7 @@ use serde_json::{Map, Value};
 mod agent_tools;
 mod codex_collab;
 pub(crate) mod native;
+pub(crate) mod native_prompt;
 mod registry;
 mod stop;
 mod tools;

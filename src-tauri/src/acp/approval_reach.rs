@@ -446,6 +446,9 @@ pub fn option_asks_less(controls: Option<&SessionControls>, agent: &str, start: 
     option_reach(id, value_text(value)) > now
 }
 
+mod stricter;
+pub(crate) use stricter::{mode_spans, mode_surely_stricter};
+
 #[cfg(test)]
 #[path = "approval_reach_tests.rs"]
 mod tests;

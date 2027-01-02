@@ -36,51 +36,6 @@ fn the_roomiest_account_skips_one_whose_limit_has_not_reset() {
     );
 }
 
-#[derive(serde::Deserialize)]
-struct Resume {
-    #[serde(default, deserialize_with = "super::resume_at")]
-    at: Option<u64>,
-}
-
-fn resume_at(payload: serde_json::Value) -> Result<Option<u64>, String> {
-    serde_json::from_value::<Resume>(payload)
-        .map(|resume| resume.at)
-        .map_err(|error| error.to_string())
-}
-
-#[test]
-fn a_resume_time_may_be_an_integer_or_a_whole_float() {
-    use serde_json::json;
-    assert_eq!(resume_at(json!({})), Ok(None));
-    assert_eq!(resume_at(json!({ "at": null })), Ok(None));
-    assert_eq!(
-        resume_at(json!({ "at": 1_800_000_000_000_u64 })),
-        Ok(Some(1_800_000_000_000))
-    );
-    assert_eq!(
-        resume_at(json!({ "at": Some(1_800_000_000_000.0_f64) })),
-        Ok(Some(1_800_000_000_000))
-    );
-    assert_eq!(resume_at(json!({ "at": u64::MAX })), Ok(Some(u64::MAX)));
-    let text: Resume = serde_json::from_str(r#"{"at":1800000000000.0}"#).unwrap();
-    assert_eq!(text.at, Some(1_800_000_000_000));
-}
-
-#[test]
-fn other_resume_times_are_refused() {
-    use serde_json::json;
-    for at in [
-        json!(1.5),
-        json!(-1),
-        json!(-1.0),
-        json!(1e30),
-        json!("1800000000000"),
-        json!(true),
-    ] {
-        assert!(resume_at(json!({ "at": at })).is_err(), "{at}");
-    }
-}
-
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_failed_reopen_stops_the_new_agent() {
     use crate::acp::config::AgentConfig;

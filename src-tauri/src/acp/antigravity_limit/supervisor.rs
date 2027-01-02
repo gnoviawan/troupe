@@ -412,30 +412,20 @@ impl Supervisor {
         let session_id = SessionId(entry.session_id.clone());
         let chat = redact_session_id(&entry.session_id);
         let finish = |this: &mut Self| this.release_recipe(&entry.session_id);
-        let mut saved = None;
-        if self.acp.launch_recipe(&session_id).is_none() {
-            match self.saved_launch(&session_id, &entry.project_id).await {
-                Ok(launch) => {
-                    log::info!("[antigravity-limit] chat {chat} has no launch recipe since the host restarted; rebuilding it from the saved chat");
-                    saved = Some(launch);
-                }
-                Err(reason) => {
-                    log::warn!(
-                        "[antigravity-limit] chat {chat} was due to continue, but its launch cannot be rebuilt after a host restart ({})",
-                        scrub(&reason, &session_id)
-                    );
-                    self.emit(
-                        &session_id,
-                        &entry.project_id,
-                        AntigravityLimitAction::Failed {
-                            reason: "The host restarted while this chat waited for its limit to reset. Send a message to continue."
-                                .to_string(),
-                        },
-                    );
-                    finish(self);
-                    return;
-                }
-            }
+        if !crate::acp::limit_recovery::can_resume(&self.acp, &session_id, ANTIGRAVITY_CONFIG_ID)
+            .await
+        {
+            log::warn!("[antigravity-limit] chat {chat} was due to continue, but the host restarted since and cannot reopen it; it continues when a client reopens it");
+            self.emit(
+                &session_id,
+                &entry.project_id,
+                AntigravityLimitAction::Failed {
+                    reason: "The host restarted while this chat waited for its limit to reset. Send a message to continue."
+                        .to_string(),
+                },
+            );
+            finish(self);
+            return;
         }
         let cancelled = |this: &mut Self| {
             this.emit(
@@ -503,10 +493,7 @@ impl Supervisor {
                 }
                 agent
             }
-            (_, owner) => match self
-                .start_again(&moving, &session_id, owner.as_ref(), saved)
-                .await
-            {
+            (_, owner) => match self.start_again(&moving, &session_id, owner.as_ref()).await {
                 Ok(Relaunch::Done(relaunched)) => relaunched,
                 Ok(Relaunch::HeldElsewhere(holder)) => {
                     log::info!(
@@ -550,20 +537,28 @@ impl Supervisor {
         finish(self);
     }
 
-    /// Relaunch from the recipe, or from `saved` while there still is none.
+    /// Relaunch from the recipe, or from the saved chat after a host restart.
+    /// An agent rebuilt that way which runs on no managed account is stopped.
     async fn start_again(
         &self,
         moving: &crate::acp::manager::HostMove,
         session_id: &SessionId,
         owner: Option<&AgentId>,
-        saved: Option<crate::acp::chat_turn::reopen::SavedLaunch>,
     ) -> Result<Relaunch, String> {
-        match saved {
-            Some(launch) if owner.is_none() && self.acp.launch_recipe(session_id).is_none() => {
-                self.rebuild(moving, session_id, launch).await
+        let rebuilt = owner.is_none() && self.acp.launch_recipe(session_id).is_none();
+        let started = self.relaunch(moving, session_id, owner).await?;
+        if let (true, Relaunch::Done(agent)) = (rebuilt, &started) {
+            let managed = self.acp.agent_launch(agent).is_some_and(|launch| {
+                matches!(launch.antigravity, AntigravityLaunchAuth::Account(_))
+            });
+            if !managed {
+                let _ = self.acp.kill(agent).await;
+                return Err(
+                    "This chat does not run on an Antigravity account Troupe manages.".to_string(),
+                );
             }
-            _ => self.relaunch(moving, session_id, owner).await,
         }
+        Ok(started)
     }
 
     pub(super) async fn live_owner(

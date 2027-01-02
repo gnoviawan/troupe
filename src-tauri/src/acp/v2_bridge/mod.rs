@@ -6,7 +6,8 @@
 //!
 //! What v1 has no words for is dropped with a debug log and never ends the
 //! connection: the `background` list, notices, compaction, cursors, and every
-//! update kind this file does not know.
+//! update kind this file does not know. Notices and compaction pass when the
+//! host asked for them in `initialize`: only the Claude filter does.
 
 mod config;
 mod diff;
@@ -94,6 +95,8 @@ pub(crate) struct Bridge {
     calls: HashMap<String, Call>,
     sessions: HashMap<String, Session>,
     find_program: FindProgram,
+    /// The host reads notices and compaction updates.
+    reads_status: bool,
 }
 
 /// What the bridge must know about the agent it talks to.
@@ -138,6 +141,7 @@ impl Bridge {
             calls: HashMap::new(),
             sessions: HashMap::new(),
             find_program,
+            reads_status: false,
         })
     }
 
@@ -158,14 +162,18 @@ impl Bridge {
             .to_owned();
         match method.as_str() {
             "initialize" => {
+                let asked = &message["params"]["clientCapabilities"]["session"];
+                self.reads_status = asked["notices"].is_object() && asked["compaction"].is_object();
                 return Out::host(vec![result(&id, self.initialized.clone())]);
             }
             "session/new" => {
                 mcp::servers_to_v2(&mut message["params"], self.agent, &self.find_program);
+                config::initial_to_v2(&mut message["params"]);
                 self.expect(&id, Call::Open { resumed: None });
             }
             "session/load" | "session/resume" => {
                 mcp::servers_to_v2(&mut message["params"], self.agent, &self.find_program);
+                config::initial_to_v2(&mut message["params"]);
                 let replays = method == "session/load";
                 if replays {
                     message["method"] = json!("session/resume");
@@ -241,6 +249,9 @@ impl Bridge {
                     return Out::host(vec![result(&id, answer)]);
                 }
                 message["method"] = json!("session/prompt");
+                if let Some(params) = message["params"].as_object_mut() {
+                    params.remove("_meta");
+                }
                 self.expect(&id, Call::Steer { is_answered: false });
                 return Out {
                     steer: Some(id),
@@ -385,6 +396,15 @@ impl Bridge {
             return Vec::new();
         };
         let meta = message["params"].get("_meta").cloned();
+        let kind = update.get("sessionUpdate").and_then(Value::as_str);
+        if self.reads_status
+            && matches!(
+                kind,
+                Some("notice" | "compaction_update" | "compaction_summary_chunk")
+            )
+        {
+            return vec![notification(&id, Value::Object(update), meta.as_ref())];
+        }
         let session = self.sessions.entry(id.clone()).or_default();
         if update.get("sessionUpdate") == Some(&json!("state_update")) {
             return session.state(&update);

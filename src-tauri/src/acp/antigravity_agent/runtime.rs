@@ -180,6 +180,7 @@ pub(crate) fn cli_command(config: &AgentConfig, args: &[&str]) -> std::process::
 }
 
 fn bare_command(config: &AgentConfig, args: &[&str]) -> std::process::Command {
+    use crate::acp::agent_process::stdio_env::apply_stdio_env;
     let mut launch = config.clone();
     launch.args = args.iter().map(ToString::to_string).collect();
     let mut command = match launch.to_mcp_server(None) {
@@ -187,18 +188,14 @@ fn bare_command(config: &AgentConfig, args: &[&str]) -> std::process::Command {
             let mut command = std::process::Command::new(&stdio.command);
             command.args(&stdio.args);
             crate::process_util::clean_appimage_env(&mut command);
-            let expand = crate::acp::agent_process::stdio_env::expander();
-            for var in &stdio.env {
-                if var.name != super::STRIP_ANTIGRAVITY_API_CREDENTIALS {
-                    command.env(&var.name, expand(&var.value));
-                }
-            }
+            apply_stdio_env(&mut command, &stdio.env);
             command
         }
         _ => {
             let mut command = std::process::Command::new(&config.command);
             command.args(args);
             crate::process_util::clean_appimage_env(&mut command);
+            apply_stdio_env(&mut command, &[]);
             command
         }
     };

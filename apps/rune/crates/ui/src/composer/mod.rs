@@ -7,6 +7,7 @@ pub mod account_chip;
 mod actions;
 pub mod agent_menu;
 pub mod attach;
+pub mod attach_claude;
 mod attachments;
 pub mod connectors;
 pub mod controls;
@@ -35,6 +36,8 @@ use model::composer::uri;
 mod dock_tests;
 #[cfg(test)]
 mod attach_tests;
+#[cfg(test)]
+mod attach_claude_tests;
 #[cfg(test)]
 mod connectors_tests;
 #[cfg(test)]

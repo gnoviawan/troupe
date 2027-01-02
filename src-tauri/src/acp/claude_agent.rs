@@ -22,14 +22,22 @@ const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 const CLAUDE_CONFIG_DIR_ENV: &str = "CLAUDE_CONFIG_DIR";
 
 mod accounts;
+mod auth_env;
+pub(crate) mod bundled;
 mod cli;
+mod fork;
+mod launch;
 mod logins;
 mod usage;
+pub(crate) use auth_env::{
+    is_auth_env, process_env, StripScope, CLAUDE_API_KEY_LAUNCH, STRIP_CLAUDE_CREDENTIALS,
+};
+pub(crate) use launch::pinned_node;
 pub use accounts::SignInCheck;
 pub use logins::LinkCodeError;
 
 use cli::{claude_cli_command, SystemClaudeRuntimeProbe};
-pub(crate) use usage::ClaudeUsageProbe;
+pub(crate) use usage::{ClaudeUsageProbe, LiveChange};
 use usage::{SystemClaudeUsageProbe, UsageBook};
 
 /// Extract the major version from Node's canonical `vMAJOR.MINOR.PATCH` output.
@@ -170,30 +178,25 @@ pub fn node_major_is_supported(major: Option<u64>) -> bool {
     major.is_some_and(|major| major >= MIN_NODE_MAJOR)
 }
 
-/// Why the Claude ACP runtime is unavailable, evaluated in preflight order
-/// (Node.js → npm → external Claude CLI).
+/// Why the npm install of the Claude ACP runtime is unavailable, evaluated
+/// in preflight order (Node.js → npm). The adapter brings its own Claude CLI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ClaudeRuntimeBlock {
     NodeTooOld,
     NpmMissing,
-    CliMissing,
 }
 
-/// The single Claude ACP runtime-availability policy: Node.js 22+ with npm,
-/// plus the external Claude Code CLI. `compute_catalog_agent`,
-/// `overlay_installed`, and the install preflight all route through here so
-/// the three previously-drifting copies cannot disagree.
+/// The single Claude ACP npm runtime-availability policy: Node.js 22+ with
+/// npm. The catalog, `overlay_installed`, and the install preflight all route
+/// through here.
 pub(crate) fn claude_runtime_block(
     node_major: Option<u64>,
     npm: bool,
-    claude_cli: bool,
 ) -> Option<ClaudeRuntimeBlock> {
     if !node_major_is_supported(node_major) {
         Some(ClaudeRuntimeBlock::NodeTooOld)
     } else if !npm {
         Some(ClaudeRuntimeBlock::NpmMissing)
-    } else if !claude_cli {
-        Some(ClaudeRuntimeBlock::CliMissing)
     } else {
         None
     }
@@ -209,17 +212,14 @@ pub(crate) fn claude_unavailable_reason(block: ClaudeRuntimeBlock) -> &'static s
         ClaudeRuntimeBlock::NpmMissing => {
             "Claude Agent ACP requires npm. Install npm alongside Node.js 22 or newer, then restart Troupe."
         }
-        ClaudeRuntimeBlock::CliMissing => {
-            "Install Claude Code CLI from Anthropic, then run `claude auth login` in a terminal."
-        }
     }
 }
 
-/// The single policy source for the Claude ACP catalog status. Returns the
-/// 5-state catalog status plus, when blocked, the human-readable
-/// `unavailableReason`. `clear_status` distinguishes the catalog view
-/// (not yet installed → `InstallRequired`) from the installed overlay
-/// (host-installed → `Ready`).
+/// The single policy source for the Claude ACP catalog status of the npm
+/// install. Returns the 5-state catalog status plus, when blocked, the
+/// human-readable `unavailableReason`. `clear_status` distinguishes the
+/// catalog view (not yet installed → `InstallRequired`) from the installed
+/// overlay (host-installed → `Ready`).
 pub fn claude_status(
     runtimes: &crate::acp::catalog::CatalogRuntimeAvailability,
     clear_status: crate::acp::catalog::SupportedAcpAgentStatus,
@@ -227,18 +227,10 @@ pub fn claude_status(
     crate::acp::catalog::SupportedAcpAgentStatus,
     Option<&'static str>,
 ) {
-    use crate::acp::catalog::SupportedAcpAgentStatus;
-    match claude_runtime_block(
-        runtimes.node_major,
-        runtimes.npm,
-        runtimes.claude_cli,
-    ) {
+    match claude_runtime_block(runtimes.node_major, runtimes.npm) {
         None => (clear_status, None),
-        Some(
-            block @ (ClaudeRuntimeBlock::NodeTooOld | ClaudeRuntimeBlock::NpmMissing),
-        ) => (SupportedAcpAgentStatus::NeedsRuntime, Some(claude_unavailable_reason(block))),
-        Some(block @ ClaudeRuntimeBlock::CliMissing) => (
-            SupportedAcpAgentStatus::ManualInstall,
+        Some(block) => (
+            crate::acp::catalog::SupportedAcpAgentStatus::NeedsRuntime,
             Some(claude_unavailable_reason(block)),
         ),
     }
@@ -328,8 +320,8 @@ pub enum LaunchChat {
 pub enum ClaudeLaunchAuth {
     /// Not the host-installed Claude agent.
     Unmanaged,
-    /// API-key mode, or a config dir the project env sets: switching the
-    /// project's account would not change it.
+    /// API-key mode, a config dir the project env sets, or a credential in
+    /// the environment: switching the project's account would not change it.
     Fixed,
     Account(String),
 }
@@ -420,6 +412,27 @@ trait ClaudeRuntimeProbe: Send + Sync {
         &self,
         config_dir: Option<&Path>,
     ) -> Result<Option<bool>, String>;
+    /// Whether an install of `kind` can start, with the CLI `executable`
+    /// names when the launch sets one.
+    async fn ensure_launchable(
+        &self,
+        _kind: bundled::InstallKind,
+        _executable: Option<&str>,
+    ) -> Result<(), String> {
+        self.ensure_supported().await
+    }
+    /// Login state as a launch with `scope` would find it.
+    async fn launch_authentication_status(
+        &self,
+        scope: &cli::ProbeScope,
+    ) -> Result<Option<bool>, String> {
+        self.cli_authentication_status(scope.config_dir.as_deref())
+            .await
+    }
+    /// The host environment a launch inherits credentials from.
+    fn host_env(&self) -> std::collections::HashMap<String, String> {
+        std::collections::HashMap::new()
+    }
 }
 
 /// System keychain adapter over the shared ACP credentials plumbing. It
@@ -490,10 +503,13 @@ impl ClaudeAgentService {
                 "[claude-accounts] no home directory; only the built-in account is available"
             );
         }
+        let probe = Arc::new(SystemClaudeRuntimeProbe {
+            install_root: Some(install_root.clone()),
+        });
         let mut service = Self::new_with_runtime(
             Arc::new(SystemClaudeCredentialStore),
             Some(install_root),
-            Arc::new(SystemClaudeRuntimeProbe),
+            probe,
         );
         service.profile_store = store;
         service
@@ -512,7 +528,7 @@ impl ClaudeAgentService {
         Self::new_with_runtime(
             Arc::new(SystemClaudeCredentialStore),
             None,
-            Arc::new(SystemClaudeRuntimeProbe),
+            Arc::new(SystemClaudeRuntimeProbe { install_root: None }),
         )
     }
 
@@ -570,8 +586,7 @@ impl ClaudeAgentService {
     /// exit code. The CLI's JSON output is discarded and never logged.
     pub async fn setup_status(&self) -> Result<ClaudeAuthStatus, String> {
         let mut status = self.status()?;
-        let path = super::config::runtime_resolution_path();
-        status.cli_installed = resolve_runtime_executable("claude", &path).is_some();
+        status.cli_installed = cli::find_cli(self.install_root.as_deref(), None).is_some();
         if status.cli_installed {
             status.cli_authenticated = self.runtime_probe.cli_authentication_status(None).await?;
         }
@@ -579,7 +594,7 @@ impl ClaudeAgentService {
     }
 
     /// Run Anthropic's interactive `claude auth login` in the caller's
-    /// terminal. Troupe never installs or updates the external Claude CLI.
+    /// terminal, with the CLI that comes with the installed adapter.
     pub fn run_cli_login(&self) -> Result<(), String> {
         self.run_cli_login_in(None)
     }
@@ -588,22 +603,19 @@ impl ClaudeAgentService {
     /// (`None` = the host's own).
     fn run_cli_login_in(&self, config_dir: Option<&Path>) -> Result<(), String> {
         let path = super::config::runtime_resolution_path();
-        let cli_path = resolve_runtime_executable("claude", &path)
-            .ok_or_else(|| "Claude Code CLI is not installed or is not on PATH".to_string())?;
+        let cli_path = cli::find_cli(self.install_root.as_deref(), None)
+            .ok_or_else(|| cli::CLI_MISSING.to_string())?;
         let cli = crate::pty::manager::resolve_spawn_program(
             cli_path
                 .to_str()
                 .ok_or_else(|| "Claude CLI path is not valid Unicode".to_string())?,
         )?;
         let mut command = std::process::Command::new(cli.program);
-        if let Some(dir) = config_dir {
-            command.env(CLAUDE_CONFIG_DIR_ENV, dir);
-        }
+        cli::scope_env(&mut command, config_dir, StripScope::of_dir(config_dir.is_some()));
         let status = command
             .args(cli.prepend_args)
             .args(["auth", "login"])
             .env("PATH", path)
-            .env_remove(ANTHROPIC_API_KEY_ENV)
             .stdin(std::process::Stdio::inherit())
             .stdout(std::process::Stdio::inherit())
             .stderr(std::process::Stdio::inherit())
@@ -802,7 +814,7 @@ impl ClaudeAgentService {
         project_id: Option<&str>,
         chat: &LaunchChat,
     ) -> Result<ClaudeLaunchAuth, String> {
-        if !self.is_managed_config(config) {
+        let Some(kind) = self.managed_kind(config) else {
             // A config that claims the managed claude-acp identity but fails
             // verification is a security-relevant boundary — log it. Custom
             // agents merely pass through silently.
@@ -812,103 +824,18 @@ impl ClaudeAgentService {
                 );
             }
             return Ok(ClaudeLaunchAuth::Unmanaged);
+        };
+        self.prepare_launch(config, kind, project_id, chat).await
+    }
+
+    fn managed_kind(&self, config: &crate::acp::config::AgentConfig) -> Option<bundled::InstallKind> {
+        if self.is_managed_config(config) {
+            return Some(bundled::InstallKind::Npm);
         }
-        if let Err(reason) = self.runtime_probe.ensure_supported().await {
-            log::warn!("[acp-claude] managed config rejected: {reason}");
-            // Missing Claude CLI / Node runtime: nothing a retry can fix.
-            return Err(super::manager::agent_unavailable(reason));
-        }
-        match self.auth_mode() {
-            Ok(ClaudeAuthMode::ClaudeCode) => {
-                let account = self.resolve_account(project_id, chat);
-                let (config_dir, source) = effective_config_dir(
-                    &config.env,
-                    account.config_dir.as_deref(),
-                    ClaudeAccountStore::host_home_dir().as_deref(),
-                );
-                if source == ConfigDirSource::ProjectEnv && account.config_dir.is_some() {
-                    log::info!(
-                        "[acp-claude] the project env CLAUDE_CONFIG_DIR overrides the project's linked Claude profile"
-                    );
-                }
-                match self
-                    .runtime_probe
-                    .cli_authentication_status(config_dir.as_deref())
-                    .await
-                {
-                    Ok(Some(true)) => {}
-                    Ok(status) => {
-                        log::warn!(
-                            "[acp-claude] managed config rejected: {} profile is not signed in (status={status:?})",
-                            source.label()
-                        );
-                        let message = match source {
-                            ConfigDirSource::Host => "Claude Code CLI is not signed in. Run `claude auth login`, then retry."
-                                .to_string(),
-                            ConfigDirSource::Linked => format!(
-                                "The Claude account \"{}\" is not signed in. Sign in to it in Settings → Accounts, then retry.",
-                                account.account_name
-                            ),
-                            ConfigDirSource::ProjectEnv => "The Claude profile set by CLAUDE_CONFIG_DIR in the project environment is not signed in. Run `claude auth login` with that CLAUDE_CONFIG_DIR, then retry."
-                                .to_string(),
-                        };
-                        return Err(crate::acp::claude_accounts::signed_out_error(message));
-                    }
-                    Err(error) => {
-                        log::warn!("[acp-claude] managed config rejected: {error}");
-                        return Err(error);
-                    }
-                }
-                config.env.remove(ANTHROPIC_API_KEY_ENV);
-                match &config_dir {
-                    Some(dir) => {
-                        let dir = dir.to_str().ok_or_else(|| {
-                            log::warn!("[acp-claude] account config dir is not valid Unicode");
-                            "The Claude account folder path is not supported".to_string()
-                        })?;
-                        config
-                            .env
-                            .insert(CLAUDE_CONFIG_DIR_ENV.to_string(), dir.to_string());
-                    }
-                    None => {
-                        config.env.remove(CLAUDE_CONFIG_DIR_ENV);
-                    }
-                }
-                log::info!(
-                    "[acp-claude] managed config uses the {} Claude profile",
-                    source.label()
-                );
-                Ok(match source {
-                    ConfigDirSource::ProjectEnv => ClaudeLaunchAuth::Fixed,
-                    ConfigDirSource::Host | ConfigDirSource::Linked => {
-                        ClaudeLaunchAuth::Account(account.account_id)
-                    }
-                })
-            }
-            Ok(ClaudeAuthMode::ApiKey) => match self.credentials.get(API_KEY_ACCOUNT) {
-                Ok(Some(key)) if !key.trim().is_empty() => {
-                    config.env.insert(ANTHROPIC_API_KEY_ENV.to_string(), key);
-                    Ok(ClaudeLaunchAuth::Fixed)
-                }
-                Ok(_) => {
-                    log::warn!(
-                        "[acp-claude] managed config rejected: API-key mode selected but the OS keychain holds no API key"
-                    );
-                    Err(
-                        "Claude API-key authentication is selected, but no API key is saved in the OS keychain."
-                            .to_string(),
-                    )
-                }
-                Err(error) => {
-                    log::warn!("[acp-claude] managed config rejected: {error}");
-                    Err(error)
-                }
-            },
-            Err(error) => {
-                log::warn!("[acp-claude] managed config rejected: {error}");
-                Err(error)
-            }
-        }
+        let root = self.install_root.as_deref()?;
+        (config.config_id.as_deref() == Some("acp-registry:claude-acp")
+            && bundled::is_managed_standalone(root, config))
+        .then_some(bundled::InstallKind::Standalone)
     }
 
     fn is_managed_config(&self, config: &crate::acp::config::AgentConfig) -> bool {
@@ -977,3 +904,6 @@ impl ClaudeCredentialStore for InMemoryClaudeCredentialStore {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod regression_tests;

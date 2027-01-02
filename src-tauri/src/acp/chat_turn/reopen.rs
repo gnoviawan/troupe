@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use crate::acp::config::{AgentConfig, AgentId, SessionId};
+use crate::acp::config::{AgentId, SessionId};
 use crate::acp::manager::stderr_ring::redact_line;
 use crate::acp::manager::{
     classify_spawn_error, is_launch_refusal, HostMove, LaunchRecipe, SpawnFailure,
@@ -82,7 +82,16 @@ pub(crate) async fn owner_for_send(acp: &AcpManager, chat: &SessionId) -> Result
         }
     }
     let moving = acp.begin_host_move(chat).await;
-    let result = recover(acp, chat, &moving).await;
+    owner_in_move(acp, chat, &moving).await
+}
+
+/// [`owner_for_send`] for a caller that already holds the chat's host move.
+pub(crate) async fn owner_in_move(
+    acp: &AcpManager,
+    chat: &SessionId,
+    moving: &HostMove,
+) -> Result<AgentId, String> {
+    let result = recover(acp, chat, moving).await;
     if let Err(reason) = &result {
         log::warn!(
             "[chat-send] chat {} recovery refused: {}",
@@ -143,87 +152,7 @@ async fn heal_writer(
         .map_err(|error| persistence_refusal(chat, &error))
 }
 
-/// The launch of a stopped chat, rebuilt from its saved metadata.
-pub(crate) struct SavedLaunch {
-    config: AgentConfig,
-    project_id: Option<String>,
-}
-
-/// Rebuild the launch of `chat` from its saved metadata and the host's agent
-/// registry. `fallback` finds a config when the registry has none. Refused
-/// when the chat ran another agent than `config_id`.
-pub(crate) async fn saved_launch(
-    acp: &AcpManager,
-    chat: &SessionId,
-    config_id: &str,
-    project_id: Option<String>,
-    fallback: impl std::future::Future<Output = Result<AgentConfig, String>>,
-) -> Result<SavedLaunch, String> {
-    let persistence = acp.persistence().ok_or("chat persistence is unavailable")?;
-    let metadata = persistence
-        .metadata(&chat.0)
-        .map_err(|error| persistence_refusal(chat, &error))?;
-    if saved_key(&metadata)? != config_id {
-        return Err("the saved chat runs another agent".to_string());
-    }
-    let config = match saved_config(acp, &metadata) {
-        Ok(config) => config,
-        Err(reason) => fallback.await.map_err(|missing| {
-            log::info!("[chat-send] chat {}: {missing}", redact_session_id(&chat.0));
-            reason
-        })?,
-    };
-    Ok(SavedLaunch {
-        config,
-        project_id: metadata.project_id.or(project_id),
-    })
-}
-
-/// Open the stopped `chat` from `launch` while `moving` holds it. `None`
-/// when an agent holds the chat already.
-pub(crate) async fn reopen_saved(
-    acp: &AcpManager,
-    chat: &SessionId,
-    moving: &HostMove,
-    launch: SavedLaunch,
-) -> Result<Option<AgentId>, String> {
-    if super::live_owner(acp, chat).await.is_some() {
-        return Ok(None);
-    }
-    recover_with(acp, chat, moving, Some(launch))
-        .await
-        .map(Some)
-}
-
-fn saved_key(metadata: &SessionMetadata) -> Result<&str, String> {
-    metadata
-        .stable_agent_namespace
-        .as_deref()
-        .and_then(|namespace| namespace.strip_prefix("config:"))
-        .ok_or_else(|| "the saved chat has no agent configuration identity".to_string())
-}
-
-fn saved_config(acp: &AcpManager, metadata: &SessionMetadata) -> Result<AgentConfig, String> {
-    let key = saved_key(metadata)?;
-    let state = acp.claude_agent();
-    let dir = state
-        .state_dir()
-        .ok_or("the host agent registry is unavailable")?;
-    AgentRegistry::open(dir.join(FILE_NAME))
-        .resolve(key)
-        .ok_or_else(|| format!("the saved agent configuration {key} is unavailable"))
-}
-
 async fn recover(acp: &AcpManager, chat: &SessionId, moving: &HostMove) -> Result<AgentId, String> {
-    recover_with(acp, chat, moving, None).await
-}
-
-async fn recover_with(
-    acp: &AcpManager,
-    chat: &SessionId,
-    moving: &HostMove,
-    saved: Option<SavedLaunch>,
-) -> Result<AgentId, String> {
     let persistence = acp.persistence();
     if let Some(owner) = super::live_owner(acp, chat).await {
         if let Some(persistence) = &persistence {
@@ -232,15 +161,11 @@ async fn recover_with(
         return Ok(owner);
     }
     let persistence = persistence.ok_or("chat persistence is unavailable")?;
-    let mut metadata = persistence
+    let metadata = persistence
         .metadata(&chat.0)
         .map_err(|error| persistence_refusal(chat, &error))?;
-    let config = saved.map(|saved| {
-        metadata.project_id = saved.project_id;
-        saved.config
-    });
     let healed = heal_writer(&persistence, chat, None).await?;
-    let result = reopen_on_new_agent(acp, &persistence, chat, moving, metadata, config).await;
+    let result = reopen_on_new_agent(acp, &persistence, chat, moving, metadata).await;
     if result.is_err() && healed {
         // The probed writer this recovery installed has no agent now.
         persistence
@@ -256,7 +181,6 @@ async fn reopen_on_new_agent(
     chat: &SessionId,
     moving: &HostMove,
     mut metadata: SessionMetadata,
-    saved: Option<AgentConfig>,
 ) -> Result<AgentId, String> {
     // A crew chat reopens where the crew says (its member's home, or a
     // let-go member's parked folder), never where it was first recorded.
@@ -279,10 +203,22 @@ async fn reopen_on_new_agent(
     let saved_model = (metadata.model_id.clone(), metadata.model_name.clone());
     let saved_mode = persistence.current_mode_id(&chat.0).await;
     let previous = acp.launch_recipe(chat);
-    let config = match (&previous, saved) {
-        (Some(recipe), _) => recipe.launch.config.clone(),
-        (None, Some(config)) => config,
-        (None, None) => saved_config(acp, &metadata)?,
+    let config = match &previous {
+        Some(recipe) => recipe.launch.config.clone(),
+        None => {
+            let key = metadata
+                .stable_agent_namespace
+                .as_deref()
+                .and_then(|namespace| namespace.strip_prefix("config:"))
+                .ok_or("the saved chat has no agent configuration identity")?;
+            let state = acp.claude_agent();
+            let dir = state
+                .state_dir()
+                .ok_or("the host agent registry is unavailable")?;
+            AgentRegistry::open(dir.join(FILE_NAME))
+                .resolve_for(key, metadata.project_id.as_deref())
+                .ok_or_else(|| format!("the saved agent configuration {key} is unavailable"))?
+        }
     };
     log::info!(
         "[chat-send] reopening stopped chat {}",

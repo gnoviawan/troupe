@@ -467,7 +467,7 @@ impl WsRelaySink {
                         self.release_turn_tickets(sid, turn_id, turn_agent.as_ref());
                     }
                     ("prompt_complete", None) => {
-                        self.release_session_tickets(sid, turn_agent.as_ref());
+                        self.release_turnless_tickets(sid, turn_agent.as_ref());
                     }
                     // The chat is gone with everything waiting under it, its
                     // subagents' approvals included, unless another agent holds
@@ -502,6 +502,9 @@ impl WsRelaySink {
                     {
                         self.release_question_ticket(question_id);
                     }
+                }
+                if matches!(type_, "permission_resolved" | "elicitation_cancelled") {
+                    self.release_withdrawn(type_, &event.payload);
                 }
                 // Session-scoped: assign seq, persist, append and fan out in
                 // one critical section.

@@ -486,8 +486,8 @@ impl State {
         }
         self.call(
             set_resume(provider),
-            // The host reads `at` as whole epoch ms.
-            json!({ "sessionId": session, "at": at as u64 }),
+            // The host reads whole milliseconds.
+            json!({ "sessionId": session, "at": at.round() as u64 }),
             Pending::LimitResume(Box::new(ResumeCall { provider, session: session.to_owned(), at: Some(at), turn, cancel: 0 })),
         );
     }

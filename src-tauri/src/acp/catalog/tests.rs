@@ -100,7 +100,7 @@ fn npx_agent_without_npx_is_needs_runtime() {
 }
 
 #[test]
-fn claude_acp_requires_node_22_npm_and_the_external_cli() {
+fn claude_acp_requires_node_22_and_npm_but_no_external_cli() {
     let agent = sample_agent(
         "claude-acp",
         serde_json::json!({
@@ -129,7 +129,7 @@ fn claude_acp_requires_node_22_npm_and_the_external_cli() {
     host.runtimes.claude_cli = false;
     assert_eq!(
         compute_catalog_agent(&agent, &host, "linux-x86_64", CatalogSource::Bundled).status,
-        SupportedAcpAgentStatus::ManualInstall
+        SupportedAcpAgentStatus::InstallRequired
     );
 
     host.runtimes.claude_cli = true;
@@ -140,7 +140,7 @@ fn claude_acp_requires_node_22_npm_and_the_external_cli() {
 }
 
 #[test]
-fn installed_claude_does_not_bypass_node_or_cli_preflight() {
+fn installed_claude_does_not_bypass_node_preflight() {
     let agent = sample_agent(
         "claude-acp",
         serde_json::json!({
@@ -219,7 +219,7 @@ fn installed_claude_does_not_bypass_node_or_cli_preflight() {
     );
     assert_eq!(
         catalog.agents[0].status,
-        SupportedAcpAgentStatus::ManualInstall
+        SupportedAcpAgentStatus::Ready
     );
 
     catalog.host.runtimes.claude_cli = true;

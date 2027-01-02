@@ -7,6 +7,10 @@ use serde_json::Value;
 
 use super::account_chip::iso_ms;
 
+#[path = "claude_readiness.rs"]
+mod claude_readiness;
+pub use claude_readiness::{USAGE_UNAVAILABLE, claude_usage_contradicts, claude_usage_note};
+
 /// `AccountProviderId`, with what each group shows and says.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
@@ -419,7 +423,7 @@ pub fn claude_status(account: &Value, usage: Option<&Value>, signing_in: bool, p
     if signing_in {
         return (AccountTone::Waiting, with_plan("waiting for browser"));
     }
-    match Readiness::of(account, usage) {
+    match Readiness::of_provider(Provider::Claude, account, usage) {
         Readiness::SignedOut => return (AccountTone::SignedOut, with_plan("signed out")),
         Readiness::Unconfirmed => return (AccountTone::Unknown, "Could not check sign-in".into()),
         Readiness::Ready => {}

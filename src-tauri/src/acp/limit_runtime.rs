@@ -1,8 +1,7 @@
 //! Shared pieces of the Claude, Codex and Antigravity limit supervisors: the
 //! turn clock, the set of accounts that just reached a limit, the roomiest
-//! account for a new chat, the resume time clients send, and moving one chat
-//! onto a new agent. Each supervisor keeps its own schedule and its own
-//! decision.
+//! account for a new chat, and moving one chat onto a new agent. Each
+//! supervisor keeps its own schedule and its own decision.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -93,37 +92,6 @@ pub(crate) fn roomiest_account(
     first_with_room(&rank_alternatives(candidates), limited_until, now).cloned()
 }
 
-/// The `at` of a `set_*_resume` request: epoch milliseconds as an integer or
-/// as a whole-number float (`1.8e12`), or `null`. Use with `#[serde(default)]`
-/// so a missing field stays `None`.
-pub(crate) fn resume_at<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<u64>, D::Error> {
-    use serde::de::{Error, Unexpected};
-    use serde::Deserialize;
-
-    let Some(number) = Option::<serde_json::Number>::deserialize(deserializer)? else {
-        return Ok(None);
-    };
-    if let Some(at) = number.as_u64() {
-        return Ok(Some(at));
-    }
-    let unexpected = if let Some(negative) = number.as_i64() {
-        Unexpected::Signed(negative)
-    } else {
-        let at = number.as_f64().unwrap_or(f64::NAN);
-        // 2^64 is the first float past `u64::MAX`.
-        if at.fract() == 0.0 && (0.0..18_446_744_073_709_551_616.0).contains(&at) {
-            return Ok(Some(at as u64));
-        }
-        Unexpected::Float(at)
-    };
-    Err(D::Error::invalid_value(
-        unexpected,
-        &"a whole number of milliseconds",
-    ))
-}
-
 pub(crate) enum Relaunch {
     /// The chat runs on this new agent.
     Done(AgentId),
@@ -171,9 +139,12 @@ pub(crate) async fn relaunch(
     old_agent: Option<&AgentId>,
     label: &str,
 ) -> Result<Relaunch, String> {
-    let mut recipe = acp
-        .launch_recipe(session_id)
-        .ok_or_else(|| "the host has no launch recipe for this chat".to_string())?;
+    let Some(mut recipe) = acp.launch_recipe(session_id) else {
+        if old_agent.is_none() {
+            return crate::acp::limit_recovery::reopen(acp, moving, session_id, label).await;
+        }
+        return Err("the host has no launch recipe for this chat".to_string());
+    };
     // A crew chat moves into its member's home, or its parked folder once
     // the member was let go: the folder it launched in has moved away.
     let crew = crate::crew::reopen_home(&session_id.0, &recipe.cwd).await?;

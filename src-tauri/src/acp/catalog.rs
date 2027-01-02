@@ -53,6 +53,7 @@ use crate::acp_registry_snapshot::{
     self, AcpRegistrySnapshot, ResolvedSnapshot, SnapshotFetchOutcome,
 };
 
+pub(crate) mod claude;
 mod overlay;
 
 // ---------------------------------------------------------------------------
@@ -925,7 +926,9 @@ impl AcpCatalogService {
         // `buildSupportedAcpAgents` sort).
         agents.sort_by(|a, b| a.name.cmp(&b.name));
 
-        Ok(AcpCatalog { host, agents })
+        let mut catalog = AcpCatalog { host, agents };
+        claude::sync_reason(&mut catalog);
+        Ok(catalog)
     }
 }
 
@@ -1073,13 +1076,7 @@ fn compute_catalog_agent(
     let (runtime_reqs, status) = if has_npx {
         // npx is the preferred distribution.
         if agent.id == "claude-acp" {
-            // Single policy source (see `claude_agent::claude_status`).
-            let (status, _) = crate::acp::claude_agent::claude_status(
-                &host.runtimes,
-                SupportedAcpAgentStatus::InstallRequired,
-            );
-            let requirements = vec!["node".to_string(), "npm".to_string(), "claude".to_string()];
-            (requirements, status)
+            claude::resolve(&host.runtimes, dist, platform_arch)
         } else {
             (
                 vec!["npx".to_string()],
@@ -1257,8 +1254,8 @@ pub(crate) fn apply_external_antigravity_binary(catalog: &mut AcpCatalog, binary
 /// Overlay host-installed state onto a resolved catalog. For each catalog
 /// agent whose `id` matches an entry in `installed`, populate `installed` with
 /// the host-resolved `command`/`args` from the install manifest. Installed
-/// agents become `ready`, except Claude ACP which must still pass its Node/npm
-/// and external Claude CLI preflight. This makes the host the single source of truth for
+/// agents become `ready`, except an npm install of Claude ACP which must still
+/// pass its Node/npm preflight. This makes the host the single source of truth for
 /// "is this agent installed" — desktop and web both see installed agents as
 /// `ready` (the web has no renderer persistence, so without this overlay it
 /// could not reuse a host install). Idempotent; call after `list_catalog`.
@@ -1299,13 +1296,7 @@ pub fn overlay_installed(
                 );
             }
             if agent.id == "claude-acp" {
-                // Single policy source (see `claude_agent::claude_status`) —
-                // installed agents still pass the Node/npm + CLI preflight.
-                let (status, _) = crate::acp::claude_agent::claude_status(
-                    &catalog.host.runtimes,
-                    SupportedAcpAgentStatus::Ready,
-                );
-                agent.status = status;
+                agent.status = claude::installed_status(&catalog.host.runtimes, &inst.command);
             } else {
                 agent.status = SupportedAcpAgentStatus::Ready;
             }
@@ -1316,6 +1307,7 @@ pub fn overlay_installed(
             });
         }
     }
+    claude::sync_reason(catalog);
 }
 
 /// Epoch-millis timestamp.

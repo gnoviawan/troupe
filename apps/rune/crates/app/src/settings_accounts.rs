@@ -232,8 +232,7 @@ pub enum AccountsCall {
     Default(Target, Vec<String>),
     AutoSwitch(Provider),
     Rename(Target),
-    /// `remove_*_account` and the follower projects captured before it.
-    Remove(Target, Vec<String>),
+    Remove(Target),
     Add(Provider),
     /// `start_*_account_login` for the target and the attempt's number.
     LoginStart(Target, u64),
@@ -563,11 +562,11 @@ impl State {
         }
         log::info!("[settings.Accounts] {} remove", target.provider.id());
         self.accounts_ui.remove_busy = true;
-        let followers = self.followers_of_removed(&target);
+        self.account_removal_begins(&target);
         self.call(
             kind(target.provider, Act::Remove),
             json!({ "accountId": target.id }),
-            Pending::Accounts(AccountsCall::Remove(target, followers)),
+            Pending::Accounts(AccountsCall::Remove(target)),
         );
     }
 
@@ -619,6 +618,7 @@ impl State {
                         self.accounts_sign_in_listed(p, seq, false);
                     }
                 }
+                self.account_list_settled(p);
             }
             AccountsCall::Usage(p) => {
                 let now = self.now;
@@ -742,12 +742,12 @@ impl State {
                     Err(e) => self.accounts_ui.rename_error = Some(e.message),
                 }
             }
-            AccountsCall::Remove(target, followers) => {
+            AccountsCall::Remove(target) => {
                 self.accounts_ui.remove_busy = false;
                 match result {
                     Ok(reply) => {
-                        self.accounts_removed(&target, followers, reply.as_ref());
                         self.accounts_ui.removing = None;
+                        self.account_removed(&target, reply.as_ref());
                         self.accounts_reload(target.provider);
                         self.toasts.push(
                             self.now,
@@ -1093,8 +1093,9 @@ fn claude_body(
                     ),
             );
         }
-        Some("unavailable") => {
-            return out.child(small(t, "This login has no plan limits to show.".into()));
+        Some("unavailable" | "signed_out") => {
+            let note = rules::claude_usage_note(u).unwrap_or_default();
+            return out.child(small(t, note).key("usage-unavailable"));
         }
         _ => {}
     }
@@ -1187,7 +1188,7 @@ fn account_row(
         .is_some_and(|snap| snap["defaultAccountId"] == json!(id));
     let projects = s.projects_by_account(p).remove(&id).unwrap_or_default();
     let signing = s.accounts_signing_in(&id);
-    let readiness = Readiness::of(account, usage);
+    let readiness = Readiness::of_provider(p, account, usage);
     let (tone, meta) = match p {
         Provider::Claude => rules::claude_status(account, usage, signing, projects.len()),
         _ => rules::other_status(account, usage, &projects),
@@ -1294,12 +1295,12 @@ fn account_row(
     out
 }
 
+#[path = "settings_accounts_live.rs"]
+pub(crate) mod live;
+
 #[path = "settings_accounts_usage.rs"]
 mod usage;
 pub use usage::page;
-
-#[path = "settings_accounts_remove.rs"]
-mod remove;
 
 #[cfg(test)]
 #[path = "settings_accounts_tests.rs"]

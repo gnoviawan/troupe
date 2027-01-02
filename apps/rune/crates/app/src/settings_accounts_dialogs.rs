@@ -8,7 +8,7 @@ use model::settings::accounts::{self as rules, Provider, Readiness};
 use rune::{El, TextEdit, Tx, col, row, text};
 use serde_json::{Value, json};
 use theme::Tokens;
-use troupe_protocol::ws::{WsError, WsRequestType};
+use troupe_protocol::ws::{WsError, WsErrorCode, WsRequestType};
 use ui::overlay::Dialog;
 use ui::settings::{Tone, toned_notice};
 use ui::type_::{MONO_XS, TEXT_SM, TEXT_XS, TEXT_XS_MEDIUM, TEXT_XS_RELAXED, TEXT_XS_SEMIBOLD, TITLE};
@@ -371,6 +371,7 @@ impl State {
                         let p = flow.provider;
                         self.accounts_reload(p);
                         self.accounts_usage(p, true);
+                        self.claude_signed_in(&id);
                     }
                     Err(e) => {
                         log::warn!(
@@ -392,14 +393,15 @@ impl State {
                         let p = flow.provider;
                         self.accounts_reload(p);
                         self.accounts_usage(p, true);
+                        self.claude_signed_in(&id);
                     }
-                    Err(e) if e.code == "CLAUDE_LOGIN_CODE_INCOMPLETE" => {
+                    Err(e) if e.code == WsErrorCode::ClaudeLoginCodeIncomplete.as_str() => {
                         flow.step = Step::Signing(Link::Awaiting {
                             url,
                             error: Some(e.message),
                         })
                     }
-                    Err(e) if e.code == "CLAUDE_LOGIN_BUSY" => {
+                    Err(e) if e.code == WsErrorCode::ClaudeLoginBusy.as_str() => {
                         flow.step = Step::Signing(Link::Awaiting { url, error: Some("Still checking the last code. Wait a moment, then finish sign-in again.".into()) });
                     }
                     Err(e) => {
@@ -791,7 +793,7 @@ fn add_dialog(s: &State, t: &'static Tokens, flow: &AddFlow, layer: &mut Vec<El>
                 .and_then(|v| v["accounts"].as_array())
                 .is_some_and(|a| {
                     a.iter().any(|x| {
-                        Readiness::of(x, g.usage.get(x["id"].as_str().unwrap_or_default()))
+                        Readiness::of_provider(flow.provider, x, g.usage.get(x["id"].as_str().unwrap_or_default()))
                             == Readiness::Ready
                     })
                 });

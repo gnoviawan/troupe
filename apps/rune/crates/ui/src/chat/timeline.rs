@@ -70,7 +70,7 @@ pub fn parent_turn(rows: &[Row], messages: &[ChatMessage], at: usize) -> ParentT
             RowKind::User(i) if messages.get(*i).is_some_and(is_steered) => {}
             // A switch or worktree row flushes the turn like a user message.
             RowKind::User(_) | RowKind::Switch(_) | RowKind::Worktree => return ParentTurn::Superseded,
-            RowKind::Reply { .. } => {}
+            RowKind::Reply { .. } | RowKind::Trace(_) => {}
         }
     }
     ParentTurn::Superseded
@@ -107,6 +107,9 @@ pub enum RowKind {
     /// An agent switch marker, by its index in the session's switches: a row of its own
     /// between turns.
     Switch(usize),
+    /// A notice or a compaction (`model::acp::tool_extras`), by its index in the session's
+    /// tool calls: a row of its own beside the turn's work.
+    Trace(usize),
     /// The `WorktreeCreationCard` of a chat launched into a new worktree, right after the
     /// first user message.
     Worktree,
@@ -367,6 +370,7 @@ impl Grouper<'_> {
         if user.is_none() && turn.is_empty() && !active {
             return;
         }
+        let traces = self.take_traces(turn);
         let mut final_text = None;
         if !active {
             for (i, item) in turn.iter().enumerate().rev() {
@@ -399,6 +403,12 @@ impl Grouper<'_> {
         if let Some(i) = user_index {
             self.out.push(Row { key: self.messages[i].id.clone(), kind: RowKind::User(i) });
         }
+        // Traces from before the reply stand above the work; later ones below the reply.
+        let split = if active { traces.len() } else { traces.partition_point(|&(at, _)| visible.first().is_some_and(|&first| at <= first)) };
+        let mut trace_rows: Vec<Row> = traces.iter().map(|&(_, i)| Row { key: format!("trace:{}", tool_id(&self.tools[i])), kind: RowKind::Trace(i) }).collect();
+        let below = trace_rows.split_off(split);
+        let above = trace_rows;
+        self.out.extend(above);
         if !activity.is_empty() || active {
             let started = user_index.map(|i| self.messages[i].timestamp).filter(|&t| t > 0.0);
             let ended = turn.iter().filter_map(|item| self.timestamp(item)).reduce(f64::max);
@@ -438,7 +448,25 @@ impl Grouper<'_> {
             let turn_agents = if is_tail { agents.clone() } else { Vec::new() };
             self.out.push(Row { key: self.messages[index].id.clone(), kind: RowKind::Reply { index, tail: is_tail, turn: turn_agents } });
         }
+        self.out.extend(below);
         turn.clear();
         *turn_index += 1;
+    }
+
+    /// Take the traces out of `turn`, each with the place it had among the items left.
+    fn take_traces(&self, turn: &mut Vec<Item>) -> Vec<(usize, usize)> {
+        let mut traces = Vec::new();
+        let mut left = 0;
+        turn.retain(|item| {
+            if let Item::Tool(i) = item
+                && model::acp::tool_extras::is_trace(&self.tools[*i])
+            {
+                traces.push((left, *i));
+                return false;
+            }
+            left += 1;
+            true
+        });
+        traces
     }
 }

@@ -6,25 +6,18 @@ separate Claude Code CLI.
 
 ## Prerequisites
 
-- Node.js 22 or newer, with npm available on `PATH`.
-- Claude Code CLI installed from Anthropic and available as `claude`.
-- Either an existing Claude Code login or an Anthropic API key.
+- Node.js 22 or newer with npm on `PATH`, or a macOS or Linux host that the
+  standalone executable supports.
+- Either a Claude Code login or an Anthropic API key.
 
-Troupe checks Node's major version, npm, and the external CLI before install.
-If Node is older than 22, upgrade it and restart Troupe. If the CLI is missing,
-install it using Anthropic's official instructions.
+See [Runtime and credentials](#runtime-and-credentials).
 
 ## Desktop setup
 
-The desktop app uses the default Claude Code login. Sign in once from any
-terminal:
-
-```sh
-claude auth login
-```
-
-Then start a Claude Agent chat and choose **Install** when prompted. Troupe
-installs the exact catalog version into its managed host cache.
+The desktop app uses the default Claude Code login. Start a Claude Agent chat
+and choose **Install** when prompted. Troupe installs the exact catalog version
+into its managed host cache. Then sign in from Settings → Accounts, or run
+`claude auth login` in a terminal.
 
 The API-key method is available on headless hosts only (see below).
 
@@ -92,7 +85,7 @@ folder (`~/.claude`, or `CLAUDE_CONFIG_DIR` when the host sets it). See
 Every other Account has its own folder at `<state dir>/claude-accounts/<id>`.
 Troupe starts the Claude agent of that Account with `CLAUDE_CONFIG_DIR` set to
 it. The login and `.claude.json` stay in that folder; `projects`, `skills`,
-`plugins`, `rules`, `plans`, `file-history`, `agents`, `commands`,
+`plugins`, `rules`, `plans`, `file-history`, `agents`, `commands`, `output-styles`, `workflows`,
 `settings.json` and `CLAUDE.md` are links back to the shared folder, so session
 history, settings and skills are the same on every Account. Troupe never reads
 or refreshes the login tokens; Claude Code keeps them in its own credential
@@ -154,6 +147,14 @@ During a turn, the Claude ACP adapter also attaches the live rate-limit state
 with no overage in use) travels only as `limitReached`, so a client from before
 the host switch never runs its own account switch on it.
 
+When Claude Code reports that plan limits apply but returns no limits, the read is an error and the host keeps the last good read. Per-model weekly windows come from the SDK's `model_scoped` list.
+
+A running Claude agent also pushes `quota/status_update`. The host merges these windows into the cached usage of the agent's Account and tells clients with `acp:claude_usage_update`. A push does not delay the next probe. When `auth/status_update` reports that the login is gone, the host drops the cached usage and clients read it again. The host keeps only the login state, its kind and the plan name.
+
+A turn refused before its first usage reports the limit only in the prompt error (`-32003`, or `-32603` from older adapters). The host sends that limit as `limitReached` on a `usage_update` with 0 tokens, before the error. The reset time is that of the blocking plan window that resets last. The Rune client keeps the later reset when both reports arrive, in either order.
+
+If the SDK reports no plan limits and no plan, Troupe asks `claude auth status --json`. A login without a plan (a token, a cloud provider, a Console key) reads as `unavailable`. In Rune, a confirmed sign-in takes priority over a signed-out usage read.
+
 ### At the limit
 
 The host acts on a blocking limit itself, with or without a client connected.
@@ -182,6 +183,10 @@ and clients follow it. While the host moves a chat, a client that reopens it
 waits for the move and then finds it on the new agent. The launch recipe stays
 in memory only, and the host forgets it when the chat closes or its agent stops,
 unless the chat waits for a scheduled resume.
+
+Accounts with known usage rank before accounts with unknown usage. The host waits until the latest exhausted window resets. When the chat's model is known, windows of other models do not count. If a newer turn starts while the host checks the accounts, the host leaves the chat alone. After a failed switch, the next limit can try again.
+
+After a host restart, a due resume reopens the chat from its saved session and continues.
 
 ### Worker chats
 
@@ -273,11 +278,79 @@ overrides a linked Account, without logging the path.
 Changing a project's env gives the next chat a fresh agent. The previous agent
 keeps serving its open chats and running work until the idle reaper stops it.
 
+## Runtime and credentials
+
+Troupe uses the Claude CLI that comes with the installed adapter. A separate Claude Code install is not necessary. `CLAUDE_CODE_EXECUTABLE` selects another CLI. Troupe installs the pinned npm package when Node.js 22 or newer and npm are available; that install can take up to 10 minutes. Otherwise, on macOS and Linux, Troupe installs the standalone executable from the registry and verifies its sha256. The standalone executable cannot read account usage.
+
+In Claude Code mode Troupe removes `ANTHROPIC_API_KEY`. For linked Accounts it also removes other tokens, `CLAUDE_SECURESTORAGE_CONFIG_DIR` and cloud switches such as `CLAUDE_CODE_USE_BEDROCK`. If such a variable drives auth for the default Account, Troupe does not switch Accounts for that chat. The login check expands `$VAR` references and uses the project's auth variables and `CLAUDE_CODE_EXECUTABLE`. A check that gets no answer is reported as unknown, not as signed out.
+
+In API-key mode Troupe drops client variables that could redirect or capture the key, such as `ANTHROPIC_BASE_URL`, `NODE_OPTIONS`, `PATH` and proxy settings, and starts `node` from the host's PATH. Other project variables stay. No agent inherits the server's own secrets, such as `TROUPE_WEB_AUTH_TOKEN`.
+
+One-shot sessions load no settings files. Troupe carries over only the credential helpers and the auth and provider variables from the user's `settings.json`.
+
+## Account changes in Rune
+
+- When a Claude Account is signed out, the stopped chat and the picker's setup step offer **Sign in** for that Account.
+- Clients restart the chats of a removed Account. The host stops agents still on it after they are idle for 10 seconds.
+- A chat opened right after Rune starts waits up to 10 seconds for the Account list, so its first agent runs on the chat's Account.
+- The host keeps the env of client spawns per agent and project. An agent the host starts gets that project's env and never another's. `spawn_agent` accepts optional `agentEnv` and `projectEnv`. A subagent on its caller's agent uses the caller's launch config.
+
+## Session behavior
+
+- A steer that arrives after its turn ended is sent as a new prompt.
+- Slash commands, custom commands and skills work with attachments or a Crew role. `/plugin`, `/remote-control`, `/mcp` and `/usage` run without them.
+- If Claude Code stops, Troupe releases the chat and reopens it. Rune resends a message that never ran.
+- A reopened chat keeps its saved mode when that mode is stricter. Plan returns only over Auto or Bypass.
+- A reopened chat and automation runs start with their saved model and options.
+- **Settings → Preferences → Composer → Show prompt suggestions** is on by default. Turning it off hides suggestions at once, and agents started later stop predicting.
+
+## Subagents
+
+Troupe advertises `clientCapabilities.subagents` to Claude Agent ACP, so each subagent runs in its own session inside the chat.
+
+Claude can end the chat's turn while a background subagent still works. A permission request or question from a working subagent stays open after a normal turn end. The host marks it with `subagentId`. It ends when the user answers, when the subagent stops, when the user cancels the chat or stops the subagent, when a turn fails, or when the chat closes. The host then sends `acp:permission_resolved`, `acp:question_cancelled` or `acp:elicitation_cancelled`. Both clients keep these requests.
+
+A Claude agent that Troupe starts as a subagent (`subagent_start`) does not get the capability. Claude then ends that run's turn only after its own subagents end. When a run's profile allows every tool, the subagents inside that run follow the same policy.
+
+The first message a parent sends to a subagent is saved as the subagent's task. Claude reports no token usage for a subagent, so the record has `caps.usage: false`.
+
+## Fork a chat
+
+**Fork chat** in the chat menu copies a Claude chat into a new chat. **Edit from here** on an earlier user message makes a copy that ends before that message and puts its text in the new chat's composer. The original chat does not change. **Edit** still copies the text into the same chat.
+
+The host starts a short-lived adapter process for each fork (`src-tauri/src/acp/session_fork/`). For a fork at a message, it reads the cursors with `_session/read` and matches them to Troupe's saved messages. Then it calls `session/fork`. The new chat has the same project, folder, worktree, Claude account, model and MCP servers, and a copy of the saved history. It opens like any saved chat.
+
+The feature needs an adapter that advertises `sessionCapabilities.fork`. A fork at a message also needs `_session/read`. You cannot fork before the first message, before a message sent into a running reply, or before a command that Claude did not keep. A fork of the whole chat waits until the reply ends. Crew chats cannot be forked.
+
+## Notices, compaction and retries
+
+Troupe asks Claude for notices and compaction updates. Notices show apart from replies. Compaction and API retries show in the status line, and each compaction leaves a divider with its token counts. Work Claude starts on its own ends when Claude reports the result. Rune shows the full output of background commands and keeps large images in tool results.
+
+## Folder trust
+
+If `.claude/settings*.json` has hooks, credential helpers, MCP auto-approval or risky env, Troupe asks once before a new Claude chat. Grants are in `claude-trusted-folders.json` in the sessions folder. Troupe does not ask for quick chats, folders Claude Code trusts, worktrees of trusted repos, or folders with earlier Claude chats.
+
+Only clients that can ask take part (`askFolderTrust` on `create_session`, which Rune sends). Other clients open chats as before. Once such a client has used the host, sessions the host starts in an untrusted folder load only user settings.
+
+## Tool cards and attachments in Rune
+
+- An approval for a tool with no command or explanation, such as an MCP tool, shows the tool's arguments as JSON, up to 2000 characters.
+- When Claude asks to leave plan mode, Rune shows the full plan as Markdown with every choice Claude offers. After the answer, the transcript row shows the plan's first line and opens to the full plan. A reopened chat keeps the row but not the plan text.
+- Diffs show the line numbers of the file, and opening a diff goes to the changed line.
+- Rune sends PNG, JPEG, GIF and WebP images inline. It sends SVG as text and refuses other image types.
+- Rune accepts PDF files, up to 5 MB in total per message. This needs claude-agent-acp 0.99.0 or later.
+- A reopened chat shows its last context usage and plan. The reported cost stays shown when a later usage update has no cost.
+
+## Contract tests
+
+`scripts/ci/claude-asks-first/contract.mjs` checks the adapter behavior Troupe relies on against the real adapter. CI runs it on the pinned version for pull requests and on the newest version each week.
+
 ## Startup failures
 
-- **Node.js 22 or newer required:** upgrade Node and restart Troupe.
-- **Claude Code CLI missing:** install Anthropic's CLI separately, then run
-  `claude auth login`.
+- **Node.js 22 or newer required:** upgrade Node and restart Troupe. On macOS
+  and Linux a new install uses the standalone executable instead.
+- **Claude Code CLI missing:** install Claude Agent ACP again, or set
+  `CLAUDE_CODE_EXECUTABLE`.
 - **API-key mode selected but no key is saved:** run the headless
   `api-key set` command.
 - **OS keychain unavailable:** `claude-code` mode still launches and
