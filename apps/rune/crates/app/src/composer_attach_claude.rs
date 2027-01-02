@@ -47,6 +47,8 @@ impl State {
         match host {
             Host::Chat(id) => self.armed_config(id).or_else(|| self.chat_config_id(id)),
             Host::Launcher(_) => self.shown_agent(host).map(|a| a.id.clone()),
+            // Who reads the files is not known while they wait.
+            Host::Group(_) | Host::Today => None,
         }
     }
 

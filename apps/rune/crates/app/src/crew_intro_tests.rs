@@ -434,6 +434,23 @@ fn a_file_the_teammates_ai_cannot_take_stays_on_today_with_the_words() {
     assert!(s.crew_ui.intro.ask_failed);
 }
 
+/// Claude refuses the whole message over a drawing sent as a picture, so it gets the text of it,
+/// as from the box of the chat.
+#[test]
+fn a_drawing_added_on_today_reaches_claude_as_text() {
+    let mut s = today();
+    s.crew.last_member = Some("sari".into());
+    s.crew_ui.intro.ask = TextEdit::new("Check this");
+    let drawing = "<svg/>";
+    s.attach_files(&Host::Today, vec![ReadFile { mime: Some("image/svg+xml".into()), ..read_file("logo.svg", drawing) }]);
+    s.send_today_ask();
+    s.session.chat.acp.agents.insert("agent-1".into(), json!({ "capabilities": { "promptCapabilities": { "image": true, "embeddedContext": true } } }));
+    chat_loaded(&mut s);
+    s.session.composer.namespaces.insert("crew-sari".into(), format!("config:{}", model::settings::account_chip::CLAUDE_CONFIG_ID));
+    s.crew_intro_tick();
+    assert_eq!(prompts(&s)[0]["content"][1]["resource"]["text"], drawing);
+}
+
 /// A file says enough by itself, and nothing at all is not sent.
 #[test]
 fn a_file_alone_can_be_sent_from_today() {

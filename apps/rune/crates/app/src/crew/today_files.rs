@@ -29,13 +29,15 @@ impl State {
         if files.is_empty() {
             return Ok(Event::SendPrompt(chat.to_owned(), words.to_owned()));
         }
-        let takes = self.attach_caps(&Host::Chat(chat.to_owned()));
+        let host = Host::Chat(chat.to_owned());
+        let takes = self.attach_caps(&host);
         if !takes.image && files.iter().any(|file| matches!(file, Attachment::Image { .. })) {
             return Err(format!("{name}'s AI can't look at pictures"));
         }
         if !takes.embed && files.iter().any(|file| matches!(file, Attachment::FileEmbed { .. })) {
             return Err(format!("{name}'s AI can't take files from this device"));
         }
+        let files = self.attachments_for_send(&host, files)?;
         let words = (!words.is_empty()).then(|| json!({ "type": "text", "text": words }));
         Ok(Event::SendPromptBlocks(chat.to_owned(), words.into_iter().chain(files.iter().map(Attachment::block)).collect(), None))
     }
