@@ -158,6 +158,8 @@ pub enum TraceKind {
     Warning,
     Error,
     Compaction,
+    /// A chat went on in a new session of its agent.
+    Handoff,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -177,6 +179,9 @@ fn kind(call: &Object) -> Option<TraceKind> {
         id = spliced.split_once(':')?.1;
     }
     let rest = id.strip_prefix(PREFIX)?;
+    if rest.starts_with(super::opencode_sessions::HANDOFF_TRACE) {
+        return Some(TraceKind::Handoff);
+    }
     match rest.split(':').next()? {
         "info" => Some(TraceKind::Info),
         "warning" => Some(TraceKind::Warning),

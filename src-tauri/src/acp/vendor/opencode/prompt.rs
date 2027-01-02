@@ -109,7 +109,8 @@ impl Stage for Prompt {
                 Some(reason) if !matches!(reason, "cancelled" | "refusal") => {
                     let digest = briefed::digest(&note);
                     if let Some(store) = &ctx.launch.store {
-                        briefed::remember(store.root(), &asked.session, &digest);
+                        let id = super::relink::session_of(store, &asked.session);
+                        briefed::remember(store.root(), &id, &digest);
                     }
                     kept.note_read = Some(digest);
                 }
@@ -163,7 +164,7 @@ impl Prompt {
                     .launch
                     .store
                     .as_ref()
-                    .is_some_and(|store| briefed::knows(store.root(), session, &digest));
+                    .is_some_and(|store| briefed::knows(store.root(), &super::relink::session_of(store, session), &digest));
             if read {
                 log::info!("[acp-opencode] session {chat_id} has read Troupe's note already");
                 kept.note_read = Some(digest);

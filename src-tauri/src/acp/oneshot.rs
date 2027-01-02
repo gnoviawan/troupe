@@ -301,6 +301,7 @@ impl OneShotSession {
     /// Stop the agent and wait (bounded) for its driver to exit.
     pub async fn dispose(self) {
         let AgentLease { manager, agent_id } = &self.agent;
+        manager.drop_oneshot_session(agent_id, &self.session_id).await;
         if let Err(error) = manager.kill(agent_id).await {
             log::warn!("[acp-oneshot] agent {agent_id} dispose failed: {error}");
         }

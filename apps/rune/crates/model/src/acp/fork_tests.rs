@@ -84,3 +84,20 @@ fn the_draft_takes_the_text_of_notes_along() {
     let context = |text: &str| Pill::Context { text: text.into(), language: None };
     assert_eq!(pills, [&context("quoted\n\nwhy"), &context("gone")]);
 }
+
+#[test]
+fn an_opencode_chat_forks_whole() {
+    let mut state = state(&["turn:1", "turn:2"]);
+    let whole = Some(ForkSupport { at_message: false });
+    for config in ["acp-registry:opencode", "acp-registry:opencode-v2"] {
+        assert_eq!(state.fork_support("s", Some(config)), whole);
+        assert_eq!(state.fork_support("unopened", Some(config)), whole);
+    }
+    state.agent_configs = vec![json!({ "id": "mine", "command": "/bin/opencode", "args": ["acp"] }).as_object().unwrap().clone()];
+    assert_eq!(state.fork_support("s", Some("mine")), whole);
+    // An OpenCode 1, or a host without the adapter, offers none.
+    state.agents.insert("a".into(), json!({ "capabilities": {} }));
+    assert_eq!(state.fork_support("s", Some("acp-registry:opencode")), None);
+    advertise(&mut state, "a", false);
+    assert_eq!(state.fork_support("s", Some("acp-registry:opencode")), whole);
+}

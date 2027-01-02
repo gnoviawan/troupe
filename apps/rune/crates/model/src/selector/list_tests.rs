@@ -40,6 +40,7 @@ fn ready(id: &str, name: &str) -> SupportedEntry {
         runtime_launcher: None,
         unavailable_reason: None,
         installed_version: None,
+        external_version: None,
     }
 }
 

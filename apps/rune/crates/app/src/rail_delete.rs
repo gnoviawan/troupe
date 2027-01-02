@@ -66,6 +66,7 @@ impl State {
             self.cancel_launch("rail.delete");
         }
         log::info!("[rail] deleting a chat of {} session(s)", ids.len());
+        self.choose_opencode_delete(session_id, &ids);
         for id in &ids {
             *self.rail.deleting.entry(id.clone()).or_default() += 1;
             self.acp_step(model::acp::Event::DeleteHistorySession(id.clone()));

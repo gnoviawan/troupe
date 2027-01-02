@@ -19,7 +19,13 @@ const FORK_META_KEY: &str = "troupe/fork";
 /// Note on `capabilities` what the raw `initialize` result offers for forking.
 pub(super) fn note_fork_support(capabilities: &mut AgentCapabilities, initialized: &Value) {
     let support = ForkSupport::of(initialized);
-    if !support.fork {
+    // Only an OpenCode behind the host's adapter.
+    let adapted = crate::acp::vendor::opencode::adapted(capabilities);
+    let opencode = initialized
+        .pointer("/agentInfo/name")
+        .and_then(Value::as_str)
+        .is_some_and(|name| name.eq_ignore_ascii_case("opencode"));
+    if !support.fork || (opencode && !adapted) {
         return;
     }
     capabilities.meta.get_or_insert_with(Meta::new).insert(
@@ -44,6 +50,13 @@ pub(crate) struct ForkLaunch {
     pub(crate) project_id: Option<String>,
     pub(crate) init_timeout: Duration,
     pub(crate) open_timeout: Duration,
+}
+
+impl ForkLaunch {
+    pub(crate) fn is_opencode(&self) -> bool {
+        !is_claude_agent_acp(&self.config)
+            && crate::acp::vendor::opencode::is_opencode(&self.config)
+    }
 }
 
 impl AcpManager {
@@ -145,7 +158,7 @@ impl AcpManager {
             )));
         }
         let (mut config, launch) = self.fork_config(chat, owner).ok_or(NoForkLaunch::Unknown)?;
-        if !is_claude_agent_acp(&config) {
+        if !is_claude_agent_acp(&config) && !crate::acp::vendor::opencode::is_opencode(&config) {
             return Err(NoForkLaunch::NotClaude);
         }
         let project_id = match &launch {

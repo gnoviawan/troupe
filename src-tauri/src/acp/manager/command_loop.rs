@@ -1715,6 +1715,7 @@ pub(super) async fn run_command_loop(
                     // release their session-side resources, but never let a
                     // stale or wedged `session/close` prevent local cleanup. The
                     // short bound keeps disposal responsive.
+                    super::opencode_sessions::drop_temporary(&close_cx, &dispose_state, &session_id).await;
                     if supports_session_close {
                         let close_timeout = CANCEL_GRACE;
                         match tokio::time::timeout(

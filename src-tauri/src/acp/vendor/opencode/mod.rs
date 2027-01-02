@@ -255,6 +255,7 @@ pub(super) struct OpenCode {
     stages: Vec<Box<dyn Stage>>,
     /// Replies the adapter holds back, by id.
     held: HashMap<String, Asked>,
+    pub(super) relink: Option<relink::Relink>,
 }
 
 /// Set `name` in the launch env, whatever it was.
@@ -281,6 +282,7 @@ impl OpenCode {
             args.clone_from(&stdio.args);
         }
         let live = live::register(&launch);
+        let relink = relink::Relink::new(&launch, &live);
         Self {
             ctx: Ctx {
                 launch,
@@ -310,6 +312,7 @@ impl OpenCode {
                 Box::new(asks::Asks::default()),
             ],
             held: HashMap::new(),
+            relink,
         }
     }
 
@@ -650,6 +653,8 @@ fn mode_in(value: &Value) -> Option<String> {
         })
         .map(str::to_string)
 }
+
+pub(crate) use sessions::{is_gone_choice, is_missing, relink, CHILD_META, NOT_FOUND};
 
 #[cfg(test)]
 mod tests;

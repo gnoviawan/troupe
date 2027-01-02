@@ -192,6 +192,7 @@ impl AcpManager {
         saved: Saved,
         outcome: &mut SessionReopenOutcome,
     ) {
+        self.settle_fresh_session(agent_id, chat, outcome).await;
         let Some(restoring) = saved.restoring else {
             return;
         };

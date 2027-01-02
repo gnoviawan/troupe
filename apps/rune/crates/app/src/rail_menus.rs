@@ -828,14 +828,16 @@ fn confirms(s: &State, t: &Tokens, layer: &mut Vec<El>) {
         let id = chat.session_id.clone();
         let scope = crate::rail_delete::delete_scope(chat, s.rail.delete_from_recents);
         let (title, message) = crate::rail_delete::delete_copy(chat, scope);
-        ConfirmDialog::new(DELETE_CHAT, title, message)
+        crate::opencode_delete::offer(s, t, ConfirmDialog::new(DELETE_CHAT, title, message), chat, scope)
             .variant(ConfirmVariant::Danger)
             .confirm_label("Delete")
             .open(true)
             .on_cancel(|s: &mut State| s.close(DELETE_CHAT))
             .on_confirm(move |s: &mut State| {
-                s.close(DELETE_CHAT);
-                s.delete_chat(&id, scope);
+                s.confirm_opencode_choice(&id, |s| {
+                    s.close(DELETE_CHAT);
+                    s.delete_chat(&id, scope);
+                });
             })
             .build(t, layer);
     }

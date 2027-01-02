@@ -1,5 +1,5 @@
 //! Fork a Claude chat into a new chat, at its end or before one of its user
-//! messages.
+//! messages. An OpenCode chat forks at its end only.
 //!
 //! A short-lived process of the chat's adapter does the work, so the agent
 //! that holds the chat is left alone and a stopped chat forks too. It reads
@@ -10,6 +10,7 @@
 mod adapter;
 mod cursors;
 mod history;
+mod opencode;
 
 use std::collections::HashSet;
 use std::sync::{Arc, LazyLock};
@@ -17,6 +18,7 @@ use std::sync::{Arc, LazyLock};
 use parking_lot::Mutex;
 
 pub(crate) use adapter::ForkSupport;
+pub use opencode::delete_stored_session;
 
 use adapter::Adapter;
 use cursors::{cursor_before, saved_turns, NoCursor, SavedTurn};
@@ -30,7 +32,7 @@ use crate::acp::session_persistence::{
 use crate::acp::SessionId;
 use crate::logging::redact_session_id;
 
-const ONLY_CLAUDE: &str = "Only Claude chats can be forked.";
+const ONLY_CLAUDE: &str = "Only Claude and OpenCode chats can be forked.";
 const NO_FORK: &str =
     "This version of Claude cannot fork chats. Update the Claude agent and try again.";
 const NO_CURSOR: &str =
@@ -258,9 +260,31 @@ async fn run(
             NoForkLaunch::NotClaude => ForkError::Refused(ONLY_CLAUDE),
             NoForkLaunch::Failed(error) => ForkError::Agent(error),
         })?;
+    let is_opencode = launch.is_opencode();
+    let (no_fork, no_cursor) = if is_opencode {
+        (opencode::NO_FORK, opencode::NO_CURSOR)
+    } else {
+        (NO_FORK, NO_CURSOR)
+    };
     if owner.as_ref().is_some_and(|owner| acp.refuses_fork(owner)) {
-        return Err(ForkError::Refused(NO_FORK));
+        return Err(ForkError::Refused(no_fork));
     }
+    // The session the agent knows the chat by.
+    let stored = if is_opencode {
+        use crate::acp::vendor::opencode::relink;
+        if !whole {
+            return Err(ForkError::Refused(no_cursor));
+        }
+        let link = relink::link_of(persistence, &chat.0);
+        if link.as_ref().is_some_and(|link| link.summary.is_some()) {
+            return Err(ForkError::Refused(
+                "Send a message in this chat first, then fork it.",
+            ));
+        }
+        link.map_or_else(|| chat.0.clone(), |link| link.session)
+    } else {
+        chat.0.clone()
+    };
     let controls = acp
         .controls_of(&chat)
         .await
@@ -271,12 +295,12 @@ async fn run(
     let mut adapter = Adapter::start(&launch).await?;
     let made = async {
         if !adapter.support.fork {
-            return Err(ForkError::Refused(NO_FORK));
+            return Err(ForkError::Refused(no_fork));
         }
         let cursor = match target {
             Some(target) => {
                 if !adapter.support.at_message {
-                    return Err(ForkError::Refused(NO_CURSOR));
+                    return Err(ForkError::Refused(no_cursor));
                 }
                 let replayed = adapter.read(&chat.0, &source.cwd).await?;
                 Some(cursor_before(&turns, &replayed, target).map_err(|no| {
@@ -290,7 +314,7 @@ async fn run(
             }
             None => None,
         };
-        adapter.fork(&chat.0, &source.cwd, cursor.as_deref()).await
+        adapter.fork(&stored, &source.cwd, cursor.as_deref()).await
     }
     .await;
     let fork = match made {
@@ -345,6 +369,9 @@ fn keep_profile(
     source: &str,
     fork: &str,
 ) -> Result<(), ForkError> {
+    if launch.is_opencode() {
+        return Ok(());
+    }
     acp.claude_agent()
         .fork_chat_profile(
             launch.project_id.as_deref().unwrap_or_default(),

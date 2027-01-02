@@ -500,6 +500,9 @@ pub(super) async fn handle_deliver_auth_redirect(
 struct AgentSessionPayload {
     agent_id: crate::acp::AgentId,
     session_id: crate::acp::SessionId,
+    /// The user chose to delete a stopped chat's session in OpenCode too.
+    #[serde(default)]
+    stored: bool,
 }
 
 pub(super) async fn handle_delete_agent_session(
@@ -517,10 +520,13 @@ pub(super) async fn handle_delete_agent_session(
             );
         }
     };
-    match acp
-        .delete_agent_session(&parsed.agent_id, parsed.session_id)
-        .await
-    {
+    let deleted = if parsed.stored {
+        crate::acp::session_fork::delete_stored_session(acp, &parsed.session_id.0).await
+    } else {
+        acp.delete_agent_session(&parsed.agent_id, parsed.session_id)
+            .await
+    };
+    match deleted {
         Ok(()) => WsReply::ok(id, Some(json!({}))),
         Err(error) => {
             warn!("[acp] session/delete failed: {error}");

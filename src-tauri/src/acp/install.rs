@@ -72,6 +72,7 @@ use crate::acp::AcpCatalogService;
 use crate::acp_registry_snapshot::is_safe_agent_id;
 
 mod claude;
+mod opencode;
 
 // ---------------------------------------------------------------------------
 // Wire types (camelCase serde, byte-identical to the TS shapes)
