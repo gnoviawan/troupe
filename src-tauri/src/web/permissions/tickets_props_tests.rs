@@ -7,7 +7,7 @@
 //! over. Requests are answered, answered elsewhere, or dropped as turns, chats and agents end.
 //! The test keeps one flat list of every request ever made and marks those that are over:
 //! - what a reconnecting client gets is every request of the chat that isn't, in order;
-//! - only the first of them can be answered, and only with one of its own options;
+//! - each of them can be answered, and only with one of its own options;
 //! - a request that is over says so, and who answered it, and never comes back.
 
 use proptest::prelude::*;
@@ -159,7 +159,6 @@ proptest! {
                 Step::Answer(open, at, reply, named) => {
                     let Some(i) = story.pick(open, &at) else { continue };
                     let Request { id, chat, agent, over, .. } = &story.requests[i];
-                    let first = story.waiting(*chat).first().is_some_and(|r| r.id == *id);
                     let by = named.then(|| format!("client {n}"));
                     let option = match reply {
                         Reply::Own(option) => Some(format!("{option} {id}")),
@@ -173,8 +172,6 @@ proptest! {
                     let has = |option: &String| option.ends_with(&format!(" {id}"));
                     let expected = if *over {
                         Err(RespondError::AlreadyResolved)
-                    } else if !first {
-                        Err(RespondError::NotFound)
                     } else if !option.as_ref().is_none_or(has) {
                         Err(RespondError::InvalidOption)
                     } else {
@@ -233,17 +230,14 @@ proptest! {
                 let waiting = story.waiting(chat);
                 let expected: Vec<Value> = waiting.iter().map(|r| r.payload.clone()).collect();
                 prop_assert_eq!(host.pending_requests(name), expected, "{} after {:?}", name, step);
-                for (place, request) in waiting.iter().enumerate() {
-                    let first = place == 0;
+                for request in waiting {
                     let chat = host.session_for_request(&request.id);
-                    prop_assert_eq!(chat, first.then(|| (*name).to_owned()));
+                    prop_assert_eq!(chat, Some((*name).to_owned()));
                     let agent = host.agent_for_request(&request.id);
-                    prop_assert_eq!(agent, first.then(|| agent_id(request.agent)));
-                    prop_assert_eq!(host.is_queued(&request.id), !first);
+                    prop_assert_eq!(agent, Some(agent_id(request.agent)));
                 }
             }
             for request in story.requests.iter().filter(|r| r.over) {
-                prop_assert!(!host.is_queued(&request.id));
                 prop_assert_eq!(host.session_for_request(&request.id), None);
                 prop_assert_eq!(host.resolved_by(&request.id), request.answered_by.clone());
             }

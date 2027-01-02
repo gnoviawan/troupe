@@ -2,8 +2,6 @@
 //! (`crate::acp::session::child_requests`). The driver announces the end of
 //! each one, so a turn end leaves them.
 
-use serde_json::Value;
-
 use super::{PermissionRendezvous, State};
 use crate::acp::session::child_requests::outlives_turn;
 use crate::acp::AgentId;
@@ -16,30 +14,9 @@ impl State {
         session_id: &str,
         agent_id: Option<&AgentId>,
     ) -> Vec<String> {
-        let Some(queue) = self.sessions.get_mut(session_id) else {
-            return Vec::new();
-        };
-        let ends = |agent: &AgentId, request: &Value| {
-            agent_id.is_none_or(|id| id == agent) && !outlives_turn(request)
-        };
-        let mut ids = Vec::new();
-        queue.queued.retain(|ticket| {
-            let ended = ends(&ticket.agent_id, &ticket.request);
-            if ended {
-                ids.push(ticket.request_id.clone());
-            }
-            !ended
-        });
-        let outstanding = queue.outstanding.clone();
-        if self
-            .tickets
-            .get(&outstanding)
-            .is_some_and(|ticket| ends(&ticket.agent_id, &ticket.request))
-        {
-            self.settle(&outstanding);
-            ids.push(outstanding);
-        }
-        ids
+        self.release(session_id, |ticket| {
+            agent_id.is_none_or(|id| *id == ticket.agent_id) && !outlives_turn(&ticket.request)
+        })
     }
 }
 
@@ -59,14 +36,9 @@ impl PermissionRendezvous {
     /// any other is settled by whoever answered it.
     pub fn withdraw(&self, request_id: &str) {
         let mut state = self.state.lock();
-        let child = match state.tickets.get(request_id) {
-            Some(ticket) => outlives_turn(&ticket.request),
-            None => state
-                .sessions
-                .values()
-                .flat_map(|queue| queue.queued.iter())
-                .any(|ticket| ticket.request_id == request_id && outlives_turn(&ticket.request)),
-        };
+        let child = state
+            .ticket(request_id)
+            .is_some_and(|(_, ticket)| outlives_turn(&ticket.request));
         if child && state.settle(request_id) {
             self.resolved.lock().record(request_id);
         }

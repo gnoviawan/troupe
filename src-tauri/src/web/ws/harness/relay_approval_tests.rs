@@ -249,16 +249,15 @@ async fn closing_an_idle_chat_releases_a_sub_agents_prompt() {
     assert!(!question_outstanding(&host, "q-sub"));
 }
 
-/// The first answer wins across connections, and the answered ticket promotes
-/// the session's next approval; neither waits on a timer.
+/// The first answer wins across connections, and the session's next approval
+/// waits for its own; neither has a timer.
 #[tokio::test(start_paused = true)]
-async fn an_answer_promotes_the_next_approval_after_a_long_wait() {
+async fn an_answer_ends_its_own_approval_after_a_long_wait() {
     let host = host();
     permission_request(&host, "perm-1", TICKET_AGENT, SESSION);
     permission_request(&host, "perm-2", TICKET_AGENT, SESSION);
     tokio::time::sleep(LONG_WAIT).await;
-    assert!(outstanding(&host, "perm-1"), "one approval stays outstanding for the whole wait");
-    assert!(!outstanding(&host, "perm-2"));
+    assert!(outstanding(&host, "perm-1") && outstanding(&host, "perm-2"));
 
     let mut a = host.connect();
     a.authenticate().await;
@@ -269,9 +268,10 @@ async fn an_answer_promotes_the_next_approval_after_a_long_wait() {
     let lost = respond(&mut b, "b1", "perm-1").await;
     assert_eq!(lost["err"]["code"], "already_resolved", "{lost}");
 
-    assert!(outstanding(&host, "perm-2"), "the answer promoted the queued approval");
     tokio::time::sleep(LONG_WAIT).await;
     assert!(outstanding(&host, "perm-2"));
+    let next = respond(&mut b, "b2", "perm-2").await;
+    assert_eq!(next["ok"], true, "{next}");
 }
 
 /// The manager releases tickets itself on a turn cancel and on a kill, without
@@ -283,7 +283,7 @@ async fn a_turn_cancel_and_a_kill_release_their_tickets() {
     let mut conn = host.connect();
     conn.authenticate().await;
     permission_request(&host, "perm-1", TICKET_AGENT, SESSION);
-    permission_request(&host, "perm-queued", TICKET_AGENT, SESSION);
+    permission_request(&host, "perm-second", TICKET_AGENT, SESSION);
     question_request(&host, "q-1", TICKET_AGENT, SESSION);
     permission_request(&host, "perm-other", TICKET_AGENT, "sess-other");
 
@@ -295,8 +295,8 @@ async fn a_turn_cancel_and_a_kill_release_their_tickets() {
     assert!(!question_outstanding(&host, "q-1"));
     let late = respond(&mut conn, "r1", "perm-1").await;
     assert_eq!(late["err"]["code"], "already_resolved", "{late}");
-    let late_queued = respond(&mut conn, "r2", "perm-queued").await;
-    assert_eq!(late_queued["err"]["code"], "already_resolved", "{late_queued}");
+    let late_second = respond(&mut conn, "r2", "perm-second").await;
+    assert_eq!(late_second["err"]["code"], "already_resolved", "{late_second}");
     assert!(outstanding(&host, "perm-other"), "another session keeps its ticket");
 
     let killed = conn.request("k1", "kill_agent", json!({"agentId": TICKET_AGENT})).await;
@@ -339,7 +339,7 @@ const CHILD_AGENT: &str = "child-1";
 /// A chat's turn ending or being cancelled releases the chat's own approvals
 /// only: the subagent's stays outstanding and answerable while its run waits
 /// on it. The subagent's agent going (every settle of its run kills it)
-/// releases its approval and promotes the chat's next one.
+/// releases its approval and no other.
 #[tokio::test(start_paused = true)]
 async fn a_subagent_approval_outlives_the_chat_turn_and_ends_with_its_agent() {
     let host = host_with(|acp, sessions| {
@@ -378,8 +378,8 @@ async fn a_subagent_approval_outlives_the_chat_turn_and_ends_with_its_agent() {
         .request("c1", "cancel_prompt", json!({"agentId": TICKET_AGENT, "sessionId": SESSION}))
         .await;
     assert_eq!(cancelled["ok"], true, "{cancelled}");
-    let late_queued = respond(&mut conn, "r2", "perm-chat-2").await;
-    assert_eq!(late_queued["err"]["code"], "already_resolved", "{late_queued}");
+    let late_second = respond(&mut conn, "r2", "perm-chat-2").await;
+    assert_eq!(late_second["err"]["code"], "already_resolved", "{late_second}");
     assert!(
         outstanding(&host, "perm-child"),
         "a stop of the chat's turn keeps the subagent's approval"
@@ -390,7 +390,7 @@ async fn a_subagent_approval_outlives_the_chat_turn_and_ends_with_its_agent() {
     assert_eq!(killed["ok"], true, "{killed}");
     let late_child = respond(&mut conn, "r3", "perm-child").await;
     assert_eq!(late_child["err"]["code"], "already_resolved", "{late_child}");
-    assert!(outstanding(&host, "perm-chat-3"), "the chat's queued approval is promoted");
+    assert!(outstanding(&host, "perm-chat-3"), "the chat's own approval stays");
 }
 
 /// A question, an elicitation and an MCP install card from `agent` in the

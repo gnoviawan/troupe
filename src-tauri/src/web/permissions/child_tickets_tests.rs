@@ -51,6 +51,27 @@ fn a_turn_end_leaves_child_tickets() {
     }
 }
 
+/// A sub-agent's request stays open over the end of its chat's turn. What the
+/// chat itself asks for in its next turn can be answered all the same, and first.
+#[tokio::test]
+async fn an_open_child_request_keeps_no_answer_from_the_next_turn() {
+    let permissions = PermissionRendezvous::default();
+    permissions.register_event(&request("kid", true));
+    permissions.release_turn("s", "t1", Some(&AgentId("a".into())));
+    let mut own = request("own", false);
+    own["turnId"] = json!("t2");
+    permissions.register_event(&own);
+    // So does an orchestrated sub-agent, which asks as its own agent.
+    let mut other = request("other", false);
+    other["agentId"] = json!("b");
+    permissions.register_event(&other);
+
+    for id in ["other", "own", "kid"] {
+        let answer = permissions.try_respond(ClientId::new(), id, None).await;
+        assert_eq!(answer, Ok(RespondOutcome::Resolved), "{id}");
+    }
+}
+
 #[test]
 fn a_cancel_releases_child_tickets_and_a_withdrawal_spares_others() {
     let permissions = PermissionRendezvous::default();

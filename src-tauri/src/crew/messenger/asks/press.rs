@@ -119,7 +119,7 @@ impl Asks<'_> {
         Ok(match ready {
             Ok(ready) => Means::Counts(ready),
             Err(NotNow::NeedsScreen) => Means::Not(words::OPEN_TROUPE),
-            Err(NotNow::NotAttached | NotNow::Queued) => Means::Not(words::ANSWER_IN_TROUPE),
+            Err(NotNow::NotAttached) => Means::Not(words::ANSWER_IN_TROUPE),
         })
     }
 

@@ -5,6 +5,7 @@ use serde_json::{Map, Value};
 use troupe_crew_words::request_words::{Missing, Verb, Words as CardWords};
 
 use super::{file_change, Ask, Asks, Card, Cut, Wait};
+use crate::acp::session::child_requests::CHILD_REQUEST_KEY;
 use crate::crew::addresses::is_unseen;
 use crate::crew::approvals::{fired_guard, runs_commands};
 use crate::crew::check::{
@@ -21,15 +22,20 @@ use crate::web::answer_outside::policy_refusal;
 const MOST_PEOPLE: usize = 10;
 
 impl Asks<'_> {
-    /// `None` when another request of the chat comes before it, or nobody can
-    /// answer it yet.
+    /// `None` when nobody can answer it yet, or the same asker asked for
+    /// something before it in this chat: of those the phone tells one at a time.
+    /// What a sub-agent asked before is no reason to wait.
     pub(super) fn request(&self, wait: &Wait, card: &Card) -> Option<Ask> {
         let tickets = self.rooms.screens().rendezvous()?;
-        if tickets.is_queued(&wait.id) {
+        let waiting = tickets.pending_requests(&wait.chat);
+        let payload = waiting
+            .iter()
+            .find(|one| one["requestId"] == wait.id.as_str())?;
+        let asker = |one: &Value| ["agentId", CHILD_REQUEST_KEY].map(|key| one[key].clone());
+        let first = waiting.iter().find(|one| asker(one) == asker(payload))?;
+        if first["requestId"] != payload["requestId"] {
             return None;
         }
-        let mut waiting = tickets.pending_requests(&wait.chat).into_iter();
-        let payload = waiting.find(|one| one["requestId"] == wait.id.as_str())?;
         let call = call_of(payload);
         let card_words = card.words(&wait.member.name, Some(&call));
         if holds_secret(card, &card_words, &call) {

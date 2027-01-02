@@ -4,8 +4,8 @@
 //! The ACP `Responder<RequestPermissionResponse>` lives on the per-agent
 //! driver thread inside [`crate::acp::manager::AcpManager`] (it is `!Send` and
 //! must not cross threads). This module holds ONLY `Send + Sync` relay-side
-//! ticket metadata + the rendezvous policy (at-most-one, first-response-wins,
-//! TOCTOU re-validation). It never touches the `Responder` directly — it
+//! ticket metadata + the rendezvous policy (first-response-wins, TOCTOU
+//! re-validation). It never touches the `Responder` directly — it
 //! forwards resolution decisions back through [`AcpManager::respond_permission`],
 //! which resolves the `Responder` on the driver thread via the existing
 //! `AcpCommand` mpsc channel.
@@ -42,14 +42,13 @@
 //! same lock that registration takes: a request of an ended turn is dropped
 //! (and remembered as resolved) instead of becoming a ticket nothing releases.
 //!
-//! At most one ticket per session is outstanding; the rest wait in a FIFO
-//! queue. Every answer promotes the next queued ticket. A lifecycle release
-//! drops the tickets whose responders the driver already cancelled: a turn
-//! end, a turn cancel or an agent death drops the tickets of that agent and
-//! promotes another agent's, and a session close drops the whole queue. Two
-//! agents share a session queue when an orchestrated subagent raises its
-//! approvals under its chat: those end with the subagent's run, not with
-//! the chat's turn.
+//! Every ticket of a session can be answered at any time and in any order: the
+//! agent waits for each of its requests by id, and each screen picks by rules of
+//! its own which of them it shows. A lifecycle release drops the tickets whose
+//! responders the driver already cancelled: a turn end, a turn cancel or an
+//! agent death drops the tickets of that agent, and a session close drops them
+//! all. An orchestrated subagent raises its approvals under its chat, as its own
+//! agent: those end with the subagent's run, not with the chat's turn.
 //!
 //! # Wiring
 //!
@@ -106,11 +105,10 @@ use tombstones::Tombstones;
 /// A single outstanding permission ticket — relay-side metadata only (never
 /// holds the ACP `Responder`).
 struct PermissionTicket {
+    request_id: String,
     /// Which agent owns the responder (forwarded to
     /// `AcpManager::respond_permission`).
     agent_id: AgentId,
-    /// The session the permission belongs to (for lifecycle release + ownership).
-    session_id: String,
     /// The immutable args snapshot — `options` array from the original
     /// `PermissionRequestEvent` payload. Used for TOCTOU re-validation.
     options: Value,
@@ -140,24 +138,6 @@ impl PermissionTicket {
     }
 }
 
-/// Per-session queue state for the at-most-one-outstanding rule (FR14).
-struct SessionQueue {
-    /// The currently-outstanding `request_id` for this session. Further
-    /// `permission_request` events are queued until this resolves.
-    outstanding: String,
-    /// FIFO of pending tickets waiting for the outstanding slot.
-    queued: VecDeque<QueuedTicket>,
-}
-
-/// A ticket held in a session queue (not yet outstanding).
-struct QueuedTicket {
-    request_id: String,
-    agent_id: AgentId,
-    options: Value,
-    request: Value,
-    raised_at: u64,
-}
-
 /// The payloads of `waiting`.
 fn requests(waiting: Vec<(u64, Value)>) -> Vec<Value> {
     waiting.into_iter().map(|(_, request)| request).collect()
@@ -167,68 +147,56 @@ fn requests(waiting: Vec<(u64, Value)>) -> Vec<Value> {
 /// the turn that just ended, so a short memory is enough.
 const ENDED_TURNS_PER_SESSION: usize = 4;
 
-/// The ticket table and the per-session queues. One lock covers both, so the
-/// outstanding slot and its ticket never disagree.
 #[derive(Default)]
 struct State {
-    /// `request_id → ticket` for outstanding tickets (one per session).
-    tickets: HashMap<String, PermissionTicket>,
-    /// `session_id → at-most-one queue`. A session has an entry only while it
-    /// has an outstanding ticket.
-    sessions: HashMap<String, SessionQueue>,
+    /// `session_id → its outstanding tickets`, oldest first. A session has an
+    /// entry only while it has a ticket.
+    sessions: HashMap<String, Vec<PermissionTicket>>,
     /// `session_id → the latest turn ids released by a turn end`, newest
     /// last. A request of one of these turns is never registered.
     ended_turns: HashMap<String, VecDeque<String>>,
 }
 
 impl State {
-    /// Make `request_id` of `session_id` the outstanding ticket.
-    fn open_ticket(&mut self, session_id: &str, ticket: QueuedTicket) {
-        self.tickets.insert(
-            ticket.request_id,
-            PermissionTicket {
-                agent_id: ticket.agent_id,
-                session_id: session_id.to_string(),
-                options: ticket.options,
-                request: ticket.request,
-                raised_at: ticket.raised_at,
-                resolved_by: None,
-            },
-        );
+    /// The ticket `request_id` and the session it belongs to.
+    fn ticket(&self, request_id: &str) -> Option<(&str, &PermissionTicket)> {
+        self.sessions.iter().find_map(|(session_id, tickets)| {
+            let ticket = tickets.iter().find(|one| one.request_id == request_id)?;
+            Some((session_id.as_str(), ticket))
+        })
     }
 
-    /// Forget `request_id` everywhere. When it held its session's outstanding
-    /// slot, the next queued ticket is promoted in the same step, so a
-    /// concurrent `register` never sees a free slot. Returns whether the id
-    /// was known (outstanding or queued).
-    fn settle(&mut self, request_id: &str) -> bool {
-        let owner = match self.tickets.remove(request_id) {
-            Some(ticket) => Some(ticket.session_id),
-            None => self
-                .sessions
-                .iter()
-                .find(|(_, queue)| queue.queued.iter().any(|t| t.request_id == request_id))
-                .map(|(session_id, _)| session_id.clone()),
+    /// Drop the tickets of `session_id` that `ends` names. Returns their ids.
+    fn release(
+        &mut self,
+        session_id: &str,
+        ends: impl Fn(&PermissionTicket) -> bool,
+    ) -> Vec<String> {
+        let Some(tickets) = self.sessions.get_mut(session_id) else {
+            return Vec::new();
         };
-        let Some(session_id) = owner else {
+        let mut ids = Vec::new();
+        tickets.retain(|ticket| {
+            let ended = ends(ticket);
+            if ended {
+                ids.push(ticket.request_id.clone());
+            }
+            !ended
+        });
+        if tickets.is_empty() {
+            self.sessions.remove(session_id);
+        }
+        ids
+    }
+
+    /// Forget `request_id`. Returns whether the id was known.
+    fn settle(&mut self, request_id: &str) -> bool {
+        let Some((session_id, _)) = self.ticket(request_id) else {
             return false;
         };
-        let Some(queue) = self.sessions.get_mut(&session_id) else {
-            return true;
-        };
-        queue.queued.retain(|t| t.request_id != request_id);
-        if queue.outstanding == request_id {
-            match queue.queued.pop_front() {
-                Some(next) => {
-                    queue.outstanding.clone_from(&next.request_id);
-                    self.open_ticket(&session_id, next);
-                }
-                None => {
-                    self.sessions.remove(&session_id);
-                }
-            }
-        }
-        true
+        let session_id = session_id.to_string();
+        let ids = self.release(&session_id, |ticket| ticket.request_id == request_id);
+        !ids.is_empty()
     }
 
     /// Record that `turn_id` of `session_id` ended.
@@ -249,54 +217,12 @@ impl State {
             .get(session_id)
             .is_some_and(|ended| ended.iter().any(|id| id == turn_id))
     }
-
-    /// Drop a whole session queue (outstanding + queued). Returns the ids.
-    fn release_session(&mut self, session_id: &str) -> Vec<String> {
-        let Some(queue) = self.sessions.remove(session_id) else {
-            return Vec::new();
-        };
-        let mut ids: Vec<String> = queue.queued.into_iter().map(|t| t.request_id).collect();
-        ids.push(queue.outstanding);
-        for id in &ids {
-            self.tickets.remove(id);
-        }
-        ids
-    }
-
-    /// Drop the tickets `agent_id` raised in `session_id` (queued and
-    /// outstanding) and promote the next one of another agent. Returns the
-    /// ids.
-    fn release_agent_session(&mut self, session_id: &str, agent_id: &AgentId) -> Vec<String> {
-        let Some(queue) = self.sessions.get_mut(session_id) else {
-            return Vec::new();
-        };
-        let mut ids = Vec::new();
-        queue.queued.retain(|ticket| {
-            let theirs = ticket.agent_id == *agent_id;
-            if theirs {
-                ids.push(ticket.request_id.clone());
-            }
-            !theirs
-        });
-        let outstanding = queue.outstanding.clone();
-        if self
-            .tickets
-            .get(&outstanding)
-            .is_some_and(|ticket| ticket.agent_id == *agent_id)
-        {
-            self.settle(&outstanding);
-            ids.push(outstanding);
-        }
-        ids
-    }
-
 }
 
 /// Server-side permission rendezvous (Story 1.7).
 ///
 /// Holds the relay-side ticket table keyed by `request_id` (globally unique —
-/// safe across agents) + per-session at-most-one queueing. The same
-/// rendezvous serves the desktop host, the shared-live host, `termul-server`
+/// safe across agents). The same rendezvous serves the desktop host, the shared-live host, `termul-server`
 /// and the browser client.
 pub struct PermissionRendezvous {
     state: Mutex<State>,
@@ -376,22 +302,10 @@ impl PermissionRendezvous {
     /// be subscribed to several sessions; the permission belongs to one).
     #[must_use]
     pub fn session_for_request(&self, request_id: &str) -> Option<String> {
-        self.state
-            .lock()
-            .tickets
-            .get(request_id)
-            .map(|t| t.session_id.clone())
-    }
-
-    /// Whether `request_id` waits behind another permission of its session and
-    /// cannot be answered yet.
-    #[must_use]
-    pub fn is_queued(&self, request_id: &str) -> bool {
-        self.state
-            .lock()
-            .sessions
-            .values()
-            .any(|queue| queue.queued.iter().any(|ticket| ticket.request_id == request_id))
+        let state = self.state.lock();
+        state
+            .ticket(request_id)
+            .map(|(session_id, _)| session_id.to_string())
     }
 
     /// The agent id a pending `request_id` belongs to, or `None` if there is no
@@ -400,28 +314,16 @@ impl PermissionRendezvous {
     /// depth — a client cannot resolve another agent's permission).
     #[must_use]
     pub fn agent_for_request(&self, request_id: &str) -> Option<AgentId> {
-        self.state
-            .lock()
-            .tickets
-            .get(request_id)
-            .map(|t| t.agent_id.clone())
+        let state = self.state.lock();
+        state
+            .ticket(request_id)
+            .map(|(_, ticket)| ticket.agent_id.clone())
     }
 
     /// Whether a `request_id` is currently outstanding (test helper).
     #[cfg(test)]
     pub(crate) fn is_outstanding(&self, request_id: &str) -> bool {
-        self.state.lock().tickets.contains_key(request_id)
-    }
-
-    /// The number of queued (not-yet-outstanding) permissions for a session
-    /// (test helper for the at-most-one rule).
-    #[cfg(test)]
-    pub(crate) fn queued_count_for_session(&self, session_id: &str) -> usize {
-        self.state
-            .lock()
-            .sessions
-            .get(session_id)
-            .map_or(0, |q| q.queued.len())
+        self.state.lock().ticket(request_id).is_some()
     }
 
     /// Snapshot a `permission_request` event payload into a ticket.
@@ -449,18 +351,18 @@ impl PermissionRendezvous {
             field("turnId")
                 .filter(|turn_id| !turn_id.is_empty())
                 .filter(|_| !crate::acp::session::child_requests::outlives_turn(payload)),
-            QueuedTicket {
+            PermissionTicket {
                 request_id: request_id.to_string(),
                 agent_id: AgentId(field("agentId").unwrap_or("unknown").to_string()),
                 options: payload.get("options").cloned().unwrap_or(Value::Array(vec![])),
                 request: payload.clone(),
                 raised_at: unix_ms(),
+                resolved_by: None,
             },
         );
     }
 
-    /// Register a ticket from its fields (FR14: at-most-one outstanding per
-    /// session; the rest are queued). `options` is the `Value` of the event's
+    /// Register a ticket from its fields. `options` is the `Value` of the event's
     /// `options` field (array of `{optionId, …}`) — the immutable-args snapshot
     /// for TOCTOU re-validation. The kept request payload is built from the
     /// same fields.
@@ -480,17 +382,18 @@ impl PermissionRendezvous {
         self.insert(
             session_id,
             None,
-            QueuedTicket {
+            PermissionTicket {
                 request_id,
                 agent_id,
                 options,
                 request,
                 raised_at: unix_ms(),
+                resolved_by: None,
             },
         );
     }
 
-    fn insert(&self, session_id: String, turn_id: Option<&str>, ticket: QueuedTicket) {
+    fn insert(&self, session_id: String, turn_id: Option<&str>, ticket: PermissionTicket) {
         if is_host_ticket_id(&ticket.request_id) {
             return;
         }
@@ -503,23 +406,11 @@ impl PermissionRendezvous {
             self.resolved.lock().record(&ticket.request_id);
             return;
         }
-        if let Some(queue) = state.sessions.get_mut(&session_id) {
-            queue.queued.push_back(ticket);
-            return;
-        }
-        state.sessions.insert(
-            session_id.clone(),
-            SessionQueue {
-                outstanding: ticket.request_id.clone(),
-                queued: VecDeque::new(),
-            },
-        );
-        state.open_ticket(&session_id, ticket);
+        state.sessions.entry(session_id).or_default().push(ticket);
     }
 
     /// The `permission_request` payloads of a session that still wait for an
-    /// answer: the outstanding one first, then the queued ones in FIFO order.
-    /// An outstanding ticket whose answer is already being forwarded to the
+    /// answer, oldest first. A ticket whose answer is already being forwarded to the
     /// agent is not pending any more and is left out. A subscribing client
     /// installs this list as the session's pending approvals.
     #[must_use]
@@ -531,19 +422,11 @@ impl PermissionRendezvous {
     #[must_use]
     pub fn waiting(&self, session_id: &str) -> Vec<(u64, Value)> {
         let state = self.state.lock();
-        let Some(queue) = state.sessions.get(session_id) else {
-            return Vec::new();
-        };
-        let outstanding = state
-            .tickets
-            .get(&queue.outstanding)
+        let tickets = state.sessions.get(session_id).into_iter().flatten();
+        tickets
             .filter(|ticket| ticket.resolved_by.is_none())
-            .map(|ticket| (ticket.raised_at, ticket.request.clone()));
-        let queued = queue
-            .queued
-            .iter()
-            .map(|ticket| (ticket.raised_at, ticket.request.clone()));
-        outstanding.into_iter().chain(queued).collect()
+            .map(|ticket| (ticket.raised_at, ticket.request.clone()))
+            .collect()
     }
 
     /// The rejection for a `request_id` with no outstanding ticket: a recently
@@ -612,8 +495,8 @@ impl PermissionRendezvous {
         //    one that does not count takes nothing from the next one.
         let may_be_yes = {
             let state = self.state.lock();
-            let ticket = state.tickets.get(request_id);
-            ticket.is_some_and(|ticket| {
+            let ticket = state.ticket(request_id);
+            ticket.is_some_and(|(_, ticket)| {
                 ticket.refusal(client_id, option_id).is_none()
                     && may_allow(&ticket.options, option_id)
             })
@@ -626,7 +509,13 @@ impl PermissionRendezvous {
         //    re-check, first-wins and duplicate detection.
         let (agent_id, session_id) = {
             let mut state = self.state.lock();
-            let Some(ticket) = state.tickets.get_mut(request_id) else {
+            let found = state.sessions.iter_mut().find_map(|(session_id, tickets)| {
+                let ticket = tickets
+                    .iter_mut()
+                    .find(|one| one.request_id == request_id)?;
+                Some((session_id, ticket))
+            });
+            let Some((session_id, ticket)) = found else {
                 drop(state);
                 return Err(self.missing_ticket_error(request_id));
             };
@@ -634,7 +523,7 @@ impl PermissionRendezvous {
                 return Err(refusal);
             }
             ticket.resolved_by = Some(client_id);
-            (ticket.agent_id.clone(), ticket.session_id.clone())
+            (ticket.agent_id.clone(), session_id.clone())
         };
 
         // 2. Forward to the agent (resolves the `Responder` on the driver thread).
@@ -673,7 +562,7 @@ impl PermissionRendezvous {
         }
 
         // 3. Evict the resolved ticket (remembering it, so a later answer reads
-        //    `already_resolved`) + promote the next queued permission.
+        //    `already_resolved`).
         self.settle_with_by(request_id, answered_by);
         Ok((agent_id, session_id))
     }
@@ -685,21 +574,20 @@ impl PermissionRendezvous {
         }
     }
 
-    /// Mark a permission as resolved elsewhere: drop its ticket, remember its
-    /// id so a later answer reads `already_resolved`, and promote the next
-    /// queued permission of its session. Idempotent; an id the rendezvous
+    /// Mark a permission as resolved elsewhere: drop its ticket and remember
+    /// its id so a later answer reads `already_resolved`. Idempotent; an id the rendezvous
     /// never saw is ignored.
     pub fn settle(&self, request_id: &str) {
         self.settle_with_by(request_id, None);
     }
 
-    /// Drop every ticket of a session whose turn ended or that closed (the
-    /// outstanding one and the queued ones). The driver already cancelled the
+    /// Drop every ticket of a session whose turn ended or that closed. The
+    /// driver already cancelled the
     /// parked responders; later answers read `already_resolved`. Returns how
     /// many tickets were released.
     pub fn release_session(&self, session_id: &str) -> usize {
         let mut state = self.state.lock();
-        let released = state.release_session(session_id);
+        let released = state.release(session_id, |_| true);
         let mut resolved = self.resolved.lock();
         for id in &released {
             resolved.record(id);
@@ -714,7 +602,7 @@ impl PermissionRendezvous {
     /// Returns how many tickets were released.
     pub fn release_agent_session(&self, session_id: &str, agent_id: &AgentId) -> usize {
         let mut state = self.state.lock();
-        let released = state.release_agent_session(session_id, agent_id);
+        let released = state.release(session_id, |ticket| ticket.agent_id == *agent_id);
         let mut resolved = self.resolved.lock();
         for id in &released {
             resolved.record(id);
@@ -752,27 +640,15 @@ impl PermissionRendezvous {
     }
 
     /// Drop every ticket of an agent that disconnected, crashed or was killed,
-    /// and only its own: another agent's ticket queued in the same session
-    /// (a chat and its orchestrated subagent) is promoted instead. Returns
-    /// how many tickets were released.
+    /// and only its own: those of another agent in the same session (a chat and
+    /// its orchestrated subagent) stay. Returns how many tickets were released.
     pub fn release_agent(&self, agent_id: &AgentId) -> usize {
         let mut state = self.state.lock();
-        let sessions: Vec<String> = state
-            .sessions
-            .iter()
-            .filter(|(_, queue)| {
-                queue.queued.iter().any(|ticket| ticket.agent_id == *agent_id)
-                    || state
-                        .tickets
-                        .get(&queue.outstanding)
-                        .is_some_and(|ticket| ticket.agent_id == *agent_id)
-            })
-            .map(|(session_id, _)| session_id.clone())
-            .collect();
+        let sessions: Vec<String> = state.sessions.keys().cloned().collect();
         let mut resolved = self.resolved.lock();
         let mut count = 0;
         for session_id in sessions {
-            let released = state.release_agent_session(&session_id, agent_id);
+            let released = state.release(&session_id, |ticket| ticket.agent_id == *agent_id);
             for id in &released {
                 resolved.record(id);
             }

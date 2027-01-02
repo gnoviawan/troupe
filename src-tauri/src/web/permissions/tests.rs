@@ -70,7 +70,7 @@ fn turn_claim_completion_records_stale_watermark() {
 // (at-most-one, first-wins, stale/duplicate, TOCTOU) WITHOUT a real agent. The
 // `AcpManager` is a no-op (`AcpManager::new(vec![])` — `respond_permission`
 // returns an "unknown agent" `Err` which the rendezvous logs-and-continues).
-// Assertions target the ticket state (outstanding/queued/resolved/evicted) + the
+// Assertions target the ticket state (outstanding/resolved/evicted) + the
 // `try_respond` outcome/error — the agent-side `Responder` resolution is
 // covered by the `#[ignore]` e2e test in `acp/tests.rs`. Lifecycle release and
 // the no-timer rule are in `durable_tests.rs`.
@@ -212,41 +212,23 @@ fn cancel_option_none_resolves_and_evicts() {
     });
 }
 
-/// Story 1.7 AC3: at-most-one outstanding per session — a second
-/// `permission_request` on the same session while one is outstanding is
-/// QUEUED (not surfaced/armed), and is promoted only after the first resolves.
+/// The agent asks for several things at once, and the newest is answered first.
 #[test]
-fn at_most_one_outstanding_per_session_queues_the_rest() {
+fn every_request_of_a_session_can_be_answered_at_once() {
     let rdz = test_rendezvous();
-    let client = ClientId::new();
     block_on(async {
-        // First permission → outstanding.
-        rdz.register(
-            "perm-q1".to_string(),
-            AgentId("a1".to_string()),
-            "sess-q".to_string(),
-            options_value(&["allow"]),
-        );
-        assert!(rdz.is_outstanding("perm-q1"));
-        // Second permission on the SAME session → queued, NOT outstanding.
-        rdz.register(
-            "perm-q2".to_string(),
-            AgentId("a1".to_string()),
-            "sess-q".to_string(),
-            options_value(&["allow"]),
-        );
-        assert!(
-            !rdz.is_outstanding("perm-q2"),
-            "second permission is queued, not outstanding"
-        );
-        assert_eq!(rdz.queued_count_for_session("sess-q"), 1);
-        // Resolving the first promotes the second.
-        let _ = rdz.try_respond(client, "perm-q1", Some("allow")).await;
-        assert!(
-            rdz.is_outstanding("perm-q2"),
-            "queued permission promoted after the first resolves"
-        );
-        assert_eq!(rdz.queued_count_for_session("sess-q"), 0);
+        for id in ["perm-q1", "perm-q2"] {
+            rdz.register(
+                id.to_string(),
+                AgentId("a1".to_string()),
+                "sess-q".to_string(),
+                options_value(&["allow"]),
+            );
+        }
+        for id in ["perm-q2", "perm-q1"] {
+            let answer = rdz.try_respond(ClientId::new(), id, Some("allow")).await;
+            assert_eq!(answer, Ok(RespondOutcome::Resolved), "{id}");
+        }
     });
 }
 
