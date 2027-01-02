@@ -163,6 +163,7 @@ impl State {
         by: LauncherCaller,
         fx: &mut Vec<Effect>,
     ) {
+        let picks = picks.map(|picks| self.opencode_picks(&session_id, picks));
         if let Some(picks) = &picks {
             let mut patch = json!({ "modelId": picks.model_id, "modeId": picks.mode_id, "configValues": picks.config_values });
             // Effort and the like also belong to the model, whose own saved values would win.

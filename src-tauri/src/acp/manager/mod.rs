@@ -175,6 +175,8 @@ mod agent_tools_loop_tests;
 #[cfg(test)]
 mod vendor_loop_tests;
 #[cfg(test)]
+mod opencode_composer_loop_tests;
+#[cfg(test)]
 mod claude_wire_loop_tests;
 #[cfg(test)]
 mod background_commands_tests;

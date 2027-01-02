@@ -52,6 +52,9 @@ pub(super) fn mode_menu<S: 'static>(
         .placement(placement)
         .open(view.open)
         .on_close(move |s: &mut S| close(s, ControlAct::ModeMenu(false)));
+    if view.opencode {
+        return super::opencode_modes::fill(menu, view, on).build(t, layer, trigger);
+    }
     for (n, (risk, modes)) in groups.iter().enumerate() {
         menu = match heading(*risk, view.agent_name.as_deref()) {
             Some(heading) if groups.len() > 1 => menu.label(heading),

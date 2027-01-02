@@ -224,6 +224,7 @@ pub(super) fn draw(t: &'static Tokens, icons: &AgentIcons, key: &str, name: &str
             modes: vec![mode("default", "Default"), mode("bypassPermissions", "Bypass Permissions")],
             agent_name: None,
             open: false,
+            opencode: false,
             disabled: matches!(name, "read-only" | "launcher, starting"),
         }),
         usage: (bypass || context).then_some(UsageView {

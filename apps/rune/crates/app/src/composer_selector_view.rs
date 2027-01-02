@@ -366,8 +366,7 @@ impl State {
         let updates = BTreeSet::new();
         let other_catalog = other.and_then(known);
         let other_error = other.filter(|_| other_catalog.is_none()).and_then(|id| self.other_prepare_error(ctx, id));
-        project(
-            &PanelInputs {
+        let inputs = &PanelInputs {
                 ui,
                 is_draft: ctx.is_draft,
                 current_config_id: ctx.current.as_deref(),
@@ -388,8 +387,8 @@ impl State {
                 update_agent_ids: &updates,
                 known_catalog: &known,
                 cached_options_of: &cached,
-            },
-        )
+            };
+        self.opencode_projection(ctx, project(inputs), inputs)
     }
 
     /// The chat's switch gate (`useSwitchGate`): (blocked, a turn alone blocks).
@@ -509,6 +508,7 @@ impl State {
             (None, Some(model)) => model.clone(),
             (None, None) => agent_name.clone().unwrap_or_else(|| "Agent".to_owned()),
         };
+        let label = self.opencode_pill(ctx, label);
         let agent_aria = match (&armed_name, &agent_name) {
             (Some(armed), _) => format!("Agent and model. Switching to {armed} on the next send"),
             (None, Some(name)) => format!("Agent and model. Currently {name}"),

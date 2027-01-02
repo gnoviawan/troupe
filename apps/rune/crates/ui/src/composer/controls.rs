@@ -56,6 +56,8 @@ pub struct ModeView {
     pub open: bool,
     /// The mode cannot change now: a read-only chat, or one that is starting.
     pub disabled: bool,
+    /// The modes are OpenCode's agents (`opencode_modes`).
+    pub opencode: bool,
 }
 
 /// The context window the agent reports (`SessionUsage`).
@@ -131,6 +133,9 @@ pub(super) fn chevron(ink: rune::Color) -> El {
 /// The words of the mode chip, and whether the mode asks for nothing.
 pub(super) fn mode_words(view: &ModeView) -> (String, bool) {
     let name = view.modes.iter().find(|m| m.id == view.current).map_or("Agent", |m| m.name.as_str());
+    if view.opencode {
+        return (super::opencode_modes::name(&view.current, name), false);
+    }
     (chip_label(&view.current, name), mode_kind(&view.current).0 == Risk::Danger)
 }
 
@@ -145,7 +150,7 @@ pub(super) fn warning_width(view: &ModeView) -> f32 {
 pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, named: bool, placement: Placement, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let name = view.modes.iter().find(|m| m.id == view.current).map_or("Agent", |m| m.name.as_str());
-    let (_, glyph) = mode_kind(&view.current);
+    let glyph = if view.opencode { super::opencode_modes::glyph(&view.current) } else { mode_kind(&view.current).1 };
     let (words, danger) = mode_words(view);
     let toggle = on.clone();
     let open = view.open;
@@ -163,7 +168,9 @@ pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, nam
         .shrink()
         .min_w(0.0);
     chip = if view.disabled { off(chip) } else { chip.on_press(move |s: &mut S| toggle(s, ControlAct::ModeMenu(!open))) };
-    if !named {
+    if view.opencode && view.modes.len() > 1 {
+        chip = chip.help(format!("{words} (Shift+Tab to switch)"));
+    } else if !named {
         chip = chip.help(format!("Mode: {words}"));
     }
     if danger {

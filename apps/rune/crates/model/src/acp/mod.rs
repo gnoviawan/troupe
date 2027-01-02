@@ -103,6 +103,7 @@ mod oneshot;
 mod oneshot_reply;
 #[cfg(test)]
 mod oneshot_tests;
+pub mod opencode_controls;
 mod picks;
 mod picks_on_the_way;
 mod plan;

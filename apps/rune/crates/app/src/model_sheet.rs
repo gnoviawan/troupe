@@ -135,6 +135,11 @@ impl State {
     /// The chat's modes as an option, named as the desktop's mode chip names them.
     fn sheet_mode(&self, host: &Host) -> Option<ChoiceSection> {
         let mode = self.mode_view(host).filter(|m| !m.modes.is_empty())?;
+        if mode.opencode {
+            use ui::composer::opencode_modes as oc;
+            let choices = mode.modes.iter().map(|m| OptionChoice { value: m.id.clone(), name: oc::name(&m.id, &m.name), description: oc::description(&m.id, m.description.as_deref()), unavailable: false }).collect();
+            return Some(ChoiceSection::Radio { id: "mode".into(), option_id: MODE_OPTION.into(), label: "OpenCode agent".into(), value: Some(mode.current), choices });
+        }
         Some(ChoiceSection::Radio {
             id: "mode".into(),
             option_id: MODE_OPTION.into(),

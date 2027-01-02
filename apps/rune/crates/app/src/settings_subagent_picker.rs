@@ -238,6 +238,7 @@ pub(crate) fn mode_field(s: &State, t: &'static Tokens, p: &Object, agent_name: 
                     .collect(),
                 agent_name: Some(agent_name.to_owned()),
                 open: s.subagents_ui.mode_menu.as_deref() == Some(id.as_str()),
+                opencode: false,
                 disabled: false,
             };
             let on: OnControl<State> = Rc::new(move |s: &mut State, act| s.subagents_mode_act(&id, act));

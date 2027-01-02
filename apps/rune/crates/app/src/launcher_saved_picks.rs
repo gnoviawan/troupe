@@ -72,6 +72,8 @@ impl State {
     /// and its first prompt with it.
     pub(crate) fn apply_launch_picks(&mut self, request: u64, saved: Option<&Value>, pending: Option<Value>) {
         let Some(session_id) = self.session.composer.launch_holds.get(&request).map(|h| h.session_id.clone()) else { return };
+        let migrated = saved.filter(|_| self.session.chat.acp.is_opencode(&session_id)).map(model::acp::opencode_controls::migrate);
+        let saved = migrated.as_ref().or(saved);
         let starts_with = merge_picks(saved.unwrap_or(&Value::Null), pending.as_ref().unwrap_or(&Value::Null));
         self.acp_step(Event::ChatStartsWith(session_id.clone(), starts_with));
         let pending = pending.and_then(|picks| {

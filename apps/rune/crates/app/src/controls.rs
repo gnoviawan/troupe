@@ -35,10 +35,11 @@ impl State {
     /// `persistComposerOptions`: merge `patch` into the config's saved picks and write them,
     /// reading the record first the first time.
     pub(crate) fn save_picks(&mut self, config_id: String, patch: Value) {
+        let opencode = self.session.chat.acp.opencode_runs(&config_id);
         match self.session.chat.saved_picks.get_mut(&config_id) {
             Some(SavedPicks::Reading(queued)) => queued.push(patch),
             Some(SavedPicks::Read(saved)) => {
-                let merged = merge_picks(saved, &patch);
+                let merged = if opencode { crate::composer_opencode_controls::merge_saved(saved, &patch) } else { merge_picks(saved, &patch) };
                 *saved = merged.clone();
                 log::info!("[chat] saving the composer picks of {config_id}");
                 self.write(&composer_options_key(&config_id), merged, Pending::Write(composer_options_key(&config_id)));
@@ -83,9 +84,10 @@ impl State {
                 return;
             }
         };
-        let merged = queued.iter().fold(saved.clone(), |acc, patch| merge_picks(&acc, patch));
+        let (saved, migrated) = self.migrated_picks(&config_id, saved);
+        let merged = queued.iter().fold(saved.clone(), |acc, patch| self.merged_picks(&config_id, &acc, patch));
         self.session.chat.saved_picks.insert(config_id.clone(), SavedPicks::Read(merged.clone()));
-        if !queued.is_empty() {
+        if !queued.is_empty() || migrated {
             log::info!("[chat] saving the composer picks of {config_id}");
             self.write(&composer_options_key(&config_id), merged, Pending::Write(composer_options_key(&config_id)));
         }
@@ -218,6 +220,7 @@ impl State {
             agent_name: self.shown_agent_name(host),
             open: self.draft(host).is_some_and(|d| d.mode_open),
             disabled: false,
+            opencode: self.opencode_host(host),
         })
     }
 

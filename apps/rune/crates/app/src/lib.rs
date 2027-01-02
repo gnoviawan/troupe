@@ -195,6 +195,7 @@ mod composer_sheet;
 mod composer_sheet_tests;
 mod composer_opencode;
 mod composer_skills;
+mod composer_opencode_controls;
 mod composer_slash;
 #[cfg(test)]
 mod composer_slash_tests;

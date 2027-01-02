@@ -588,6 +588,7 @@ impl State {
         else {
             return;
         };
+        let saved = self.opencode_heal_record(&session_id, &config_id, saved, fx);
         let saved = self.book.own_options.read(&session_id, &saved);
         if self.heal_gives_way(run, &session_id, fx) {
             return;
