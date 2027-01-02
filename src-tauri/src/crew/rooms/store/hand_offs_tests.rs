@@ -766,7 +766,8 @@ fn whatever_ends_a_turn_it_ends_after_all_that_ended_before_it() {
     store.tell_nobody(&eve.id).unwrap();
     times.push(store.claim(&replies.id, 11).unwrap().unwrap().finished_at);
 
-    // Two more are of Eve and Ben, before the last.
-    let expected = [0, 1, 2, 3, 4, 5, 8].map(|after| Some(LATE + after));
+    // The messages to Ana and to Eve have a time of their own between these, and so
+    // have the ends of Eve and Ben.
+    let expected = [0, 2, 3, 4, 5, 6, 10].map(|after| Some(LATE + after));
     assert_eq!(times, expected);
 }

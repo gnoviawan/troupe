@@ -29,8 +29,9 @@ fn runs(store: &RoomStore, text: &str, member: &str, chat: &str, at: i64) -> Tur
     store.accepted(&id, chat).unwrap().unwrap()
 }
 
+/// The same with an answer at `at`, which comes after the message.
 fn answered(store: &RoomStore, text: &str, member: &str, at: i64) -> Turn {
-    let turn = runs(store, text, member, "a-chat", at);
+    let turn = runs(store, text, member, "a-chat", at - 1);
     let end = End::Done(Some(format!("{text} Yes.")));
     let done = store.finish(&turn.id, TurnState::Running, end, at);
     done.unwrap().unwrap()
@@ -172,8 +173,8 @@ fn a_turn_that_never_began_is_not_found() {
 #[test]
 fn a_look_can_break_off_and_go_on_from_there() {
     let (store, _dir) = store();
-    for at in 1..=5 {
-        answered(&store, "Go", "ana", at);
+    for nth in 1..=5 {
+        answered(&store, "Go", "ana", 2 * nth);
     }
     let look = ana("ana-home", None);
     let mut seen = Vec::new();
@@ -190,10 +191,10 @@ fn a_look_can_break_off_and_go_on_from_there() {
         };
         store.look_back(look, before, |_| true, &mut add).unwrap()
     };
-    assert_eq!(take_two(i64::MAX), Some(4));
-    assert_eq!(take_two(4), Some(2));
-    assert_eq!(take_two(2), None);
-    assert_eq!(seen, [5, 4, 3, 2, 1]);
+    assert_eq!(take_two(i64::MAX), Some(8));
+    assert_eq!(take_two(8), Some(4));
+    assert_eq!(take_two(4), None);
+    assert_eq!(seen, [10, 8, 6, 4, 2]);
 }
 
 /// The queue and every open group wait for the store. Whoever looks reads long
@@ -202,20 +203,21 @@ fn a_look_can_break_off_and_go_on_from_there() {
 fn a_look_through_many_entries_leaves_the_store_to_others_in_between() {
     let (store, _dir) = store();
     let many = i64::try_from(2 * BATCH).unwrap() + 1;
-    for at in 1..=many {
-        answered(&store, "Go", "ana", at);
+    for nth in 1..=many {
+        answered(&store, "Go", "ana", 2 * nth);
     }
     let mut seen = Vec::new();
     let look = |piece: Piece| {
         assert!(!store.db.is_locked());
         // Others go on meanwhile.
-        answered(&store, "New", "ana", many + 1);
+        answered(&store, "New", "ana", 2 * many + 1);
         seen.push(piece.at);
         ControlFlow::Continue(())
     };
-    let reached = store.look_back(ana("ana-home", None), many + 1, |_| true, look);
+    let reached = store.look_back(ana("ana-home", None), 2 * many + 1, |_| true, look);
     assert_eq!(reached.unwrap(), None);
-    assert_eq!(seen, (1..=many).rev().collect::<Vec<_>>());
+    let all = (1..=many).rev().map(|nth| 2 * nth);
+    assert_eq!(seen, all.collect::<Vec<_>>());
 }
 
 #[test]

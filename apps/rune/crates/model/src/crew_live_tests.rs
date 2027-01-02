@@ -81,3 +81,45 @@ fn words_that_were_taken_back_stay_while_they_stand_still() {
     live.changed(&piece(0, ""));
     assert_eq!((live.of("t"), live.came("t")), (Some("Let me see. "), false));
 }
+
+fn said_by(turn: &str, text: &str) -> Value {
+    json!({"live": [{"turnId": turn, "from": 0, "text": text}]})
+}
+
+/// The host takes the words back at each tool, and sends the next ones from the start.
+#[test]
+fn who_writes_again_after_a_tool_begins_anew() {
+    let mut live = Live::default();
+    live.changed(&said_by("a", "Let me see. "));
+    live.changed(&said_by("a", ""));
+    live.changed(&said_by("c", "It is done. "));
+    live.changed(&said_by("a", "I saw it. "));
+    assert!(live.began("c") < live.began("a"));
+    // All at once, when the piece without words was not sent apart.
+    live.changed(&said_by("c", "And one more. "));
+    assert!(live.began("a") < live.began("c"));
+    live.changed(&json!({"live": [{"turnId": "a", "from": 10, "text": "All of it. "}]}));
+    assert!(live.began("a") < live.began("c"), "more words are no new ones");
+}
+
+#[test]
+fn a_new_state_keeps_the_order_in_which_they_began() {
+    let mut live = Live::default();
+    live.changed(&said_by("c", "It is "));
+    live.changed(&said_by("a", "I saw "));
+    live.newest(&json!({"live": [{"turnId": "a", "text": "I saw it. "}, {"turnId": "c", "text": "It is done. "}]}));
+    assert!(live.began("c") < live.began("a"));
+}
+
+#[test]
+fn nobody_changes_places_while_the_words_stand_still() {
+    let mut live = Live::default();
+    live.changed(&said_by("a", "Let me see. "));
+    live.changed(&said_by("c", "It is done. "));
+    live.stand_still(true);
+    live.changed(&said_by("a", ""));
+    live.changed(&said_by("a", "I saw it. "));
+    assert!(live.began("a") < live.began("c"));
+    live.stand_still(false);
+    assert!(live.began("c") < live.began("a"));
+}
