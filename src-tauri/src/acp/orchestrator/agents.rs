@@ -2,6 +2,8 @@
 //! them: the listing, start-time resolution, and the move of switches an
 //! older host saved under bare ids.
 
+use super::aliases;
+use crate::acp::agent_aliases::canonical_agent_id;
 use crate::acp::config::AgentConfig;
 use crate::acp::orchestrator::engine::OrchestratorEngine;
 use crate::acp::orchestrator::profiles::{
@@ -86,13 +88,14 @@ impl OrchestratorEngine {
                 })
                 .collect();
         }
+        aliases::merge(&mut agents);
         if let Some(installed) = &self.installed {
             for agent in installed.installed_agents() {
-                let key = format!("{REGISTRY_PREFIX}{}", agent.agent_id);
-                if !agents.iter().any(|known| known.key == key) {
+                let key = aliases::install_key(&agent.agent_id);
+                if aliases::listed(&agents, &key).is_none() {
                     agents.push(LaunchableAgent {
                         key,
-                        name: agent.agent_id,
+                        name: canonical_agent_id(&agent.agent_id).to_string(),
                     });
                 }
             }
@@ -135,10 +138,10 @@ impl OrchestratorEngine {
     pub(crate) fn canonical_agent(&self, agent: &str) -> String {
         self.registry.reload();
         let installed = self.installed.as_ref().is_some_and(|installed| {
-            installed
-                .installed_agents()
-                .iter()
-                .any(|known| known.agent_id == agent)
+            installed.installed_agents().iter().any(|known| {
+                known.agent_id == agent
+                    || canonical_agent_id(&known.agent_id) == canonical_agent_id(agent)
+            })
         });
         if installed
             && !self
@@ -147,10 +150,20 @@ impl OrchestratorEngine {
                 .iter()
                 .any(|known| known.key == agent)
         {
-            format!("{REGISTRY_PREFIX}{agent}")
+            let key = aliases::install_key(agent);
+            self.listed_key(key)
         } else {
-            agent.to_string()
+            self.listed_key(agent.to_string())
         }
+    }
+
+    /// The key `key`'s agent is listed under, when that agent has aliases.
+    fn listed_key(&self, key: String) -> String {
+        if !aliases::has_aliases(&key) {
+            return key;
+        }
+        let launchable = self.launchable();
+        aliases::listed(&launchable.agents, &key).map_or(key, |known| known.key.clone())
     }
 
     /// The launch config of `agent` for a chat started outside a parent
@@ -180,12 +193,16 @@ impl OrchestratorEngine {
         // The spawn path records launch configs into the automation
         // service's registry; read the file it writes, not a startup copy.
         self.registry.reload();
-        if !self
-            .launchable()
-            .agents
-            .iter()
-            .any(|known| known.key == agent)
-        {
+        let launchable = self.launchable();
+        if aliases::has_aliases(agent) {
+            return aliases::listed(&launchable.agents, agent)
+                .and_then(|known| self.resolve_aliased(&known.key, project_id))
+                .ok_or_else(|| StartError::UnknownAgent {
+                    agent: agent.to_string(),
+                    allowed: Vec::new(),
+                });
+        }
+        if !launchable.agents.iter().any(|known| known.key == agent) {
             return Err(StartError::UnknownAgent {
                 agent: agent.to_string(),
                 allowed: Vec::new(),

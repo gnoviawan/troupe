@@ -496,6 +496,8 @@ mod settings_token_usage;
 #[cfg(target_arch = "wasm32")]
 mod settings_agent_icon_web;
 mod settings_agents;
+#[cfg(test)]
+mod opencode_install_tests;
 mod settings_agents_custom;
 mod settings_browser;
 #[cfg(test)]

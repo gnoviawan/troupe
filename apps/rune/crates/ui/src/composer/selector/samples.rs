@@ -182,6 +182,7 @@ fn entry(id: &str, name: &str, status: AgentStatus) -> SupportedEntry {
         runtime_launcher: Some("npx".to_owned()),
         unavailable_reason: None,
         installed_version: None,
+        external_version: None,
     }
 }
 
