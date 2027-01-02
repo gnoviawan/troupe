@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::super::bundled::tests::{executable, npm_cli_path, standalone};
+use super::super::bundled::tests::{executable, standalone};
 use super::super::{ClaudeRuntimeProbe, ClaudeUsageProbe, InMemoryClaudeCredentialStore};
 use super::*;
 use crate::acp::claude_accounts::usage::ClaudeUsageStatus;
@@ -272,7 +272,8 @@ echo '{"loggedIn":false,"authMethod":"none","apiProvider":"firstParty"}'; exit 1
 async fn the_system_probe_uses_the_bundled_cli_and_the_scope() {
     let h = Host::new(&[]);
     let installs = h.installs();
-    let cli = executable(&npm_cli_path(&bundled::agent_dir(&installs)), FAKE_CLI);
+    let path = super::super::bundled::tests::npm_cli_path(&bundled::agent_dir(&installs));
+    let cli = executable(&path, FAKE_CLI);
     let probe = super::super::SystemClaudeRuntimeProbe {
         install_root: Some(installs.clone()),
     };
