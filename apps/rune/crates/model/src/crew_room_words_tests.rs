@@ -198,6 +198,36 @@ fn a_waiting_turn_says_that_a_change_to_the_apps_waits() {
     assert_eq!(waits(here(), false, false), "Waiting, Raka is still on something here.");
 }
 
+/// The line under a group's talk has room for a few words. What follows the name there.
+#[test]
+fn a_waiting_line_says_why_in_a_few_words() {
+    let group = |id: &str| (id == "shop-team").then_some("Shop team");
+    let place = |place| Some(WaitsFor::Place(place));
+    let in_group = |id: &str| place(Some(CrewPlace::Group { id: id.into() }));
+    let said = |waiting, waits_for, member| {
+        let turn = Turn { state: TurnState::Queued, waiting, waits_for, group_id: Some("launch".into()), ..turn() };
+        waiting_short(&turn, group, member)
+    };
+    let member = |needs_you| Waiter { paused: false, needs_you };
+    for (waits_for, works, needs) in [
+        (in_group("shop-team"), "busy in Shop team", "needs your answer in Shop team first"),
+        (in_group("launch"), "still on something here", "needs your answer here first"),
+        (in_group("gone"), "busy in another chat", "needs your answer in another chat first"),
+        (place(None), "busy in another chat", "needs your answer in another chat first"),
+        (place(Some(CrewPlace::Personal)), "busy in the chat with you", "needs your answer in the chat with you first"),
+        (place(Some(CrewPlace::Teammates)), "busy for a teammate", "needs your answer in another chat first"),
+        (place(Some(CrewPlace::Initiative)), "busy with an idea", "needs your answer in another chat first"),
+        (Some(WaitsFor::Host), "waits for another job to end", "waits for another job to end"),
+        (None, "on another job", "on another job"),
+    ] {
+        assert_eq!(said(Some(Waiting::Busy), waits_for.clone(), member(false)), works);
+        assert_eq!(said(Some(Waiting::Busy), waits_for, member(true)), needs);
+    }
+    assert_eq!(said(None, None, member(false)), "next");
+    assert_eq!(said(Some(Waiting::Paused), None, member(false)), "waits, the crew is paused");
+    assert_eq!(said(Some(Waiting::Paused), None, Waiter { paused: true, needs_you: false }), "paused");
+}
+
 #[test]
 fn the_header_says_for_whom() {
     let words = |cause, leads, detailed| cause_words(&Turn { cause, ..turn() }, leads, detailed);

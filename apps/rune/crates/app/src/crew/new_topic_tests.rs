@@ -8,7 +8,7 @@ use super::*;
 use crate::composer_accounts_tests::{calls, settle};
 use crate::crew::new_topic_scenes as scenes;
 use crate::crew_groups_tests::{says, tells};
-use crate::crew_rooms_tests::{rect, room_delta, update};
+use crate::crew_rooms_tests::{at_work, rect, room_delta, update};
 use crate::crew_routines_tests;
 use crate::sync::CLOSED;
 use crate::tests::{present, runtime_with, tap, tap_settled};
@@ -639,11 +639,10 @@ fn a_command_that_the_topic_ended_is_said_over_the_answer() {
                 });
                 json!({"groupId": GROUP, "entries": [bima], "live": live})
             };
-            let place = |rt: &Runtime<State>| rect(rt, "commands-stopped")[1] - rect(rt, "crew-group-turn-t-rain")[1];
             update(&mut rt, |s| s.crew_room_watched("group:shop-team", &running(None, 20), true));
-            let before = place(&rt);
+            assert!(present(&rt, "crew-group-works-t-rain") && !says(&rt, ENDED), "{size:?}: a line says who works");
             update(&mut rt, |s| s.crew_room_watched("group:shop-team", &running(Some("About"), 21), true));
-            assert!((place(&rt) - before).abs() < 0.5, "{size:?}: it stays when the first word comes");
+            assert!(rect(&rt, "commands-stopped")[1] > rect(&rt, "crew-group-turn-t-rain")[1], "{size:?}: it is over the answer");
         }
         assert!(!tells(&drawn(scenes::group_topics_scene, DESKTOP), "in the background"));
     }
@@ -658,9 +657,9 @@ fn a_topic_that_waits_says_for_what_under_its_line() {
     ] {
         for size in [DESKTOP, PHONE, SMALL] {
             let rt = drawn(of, size);
-            assert!(says(&rt, words) && present(&rt, "crew-group-skip-t-rain"), "{size:?}: {words}");
+            assert!(at_work(&rt, words) && present(&rt, "crew-group-skip-t-rain"), "{size:?}: {words}");
             let (old, line) = (rect(&rt, "crew-group-turn-t-photo"), rect(&rt, "crew-topic-m2"));
-            assert!(old[1] + old[3] <= line[1] + 0.5 && line[1] < rect(&rt, "crew-group-turn-t-rain")[1], "{size:?}");
+            assert!(old[1] + old[3] <= line[1] + 0.5 && line[1] < rect(&rt, "crew-group-waits-t-rain")[1], "{size:?}");
         }
     }
 }
@@ -672,7 +671,7 @@ fn the_row_of_a_topic_that_waits_stands_still_until_its_turn_begins() {
     for of in [scenes::group_waits_scene as Scene, scenes::code_group_waits_scene] {
         for size in [DESKTOP, PHONE] {
             let mut rt = drawn(of, size);
-            let row = |rt: &Runtime<State>| (rect(rt, "crew-group-turn-t-rain"), rect(rt, "crew-group-skip-t-rain"));
+            let row = |rt: &Runtime<State>| (rect(rt, "crew-group-waits-t-rain"), rect(rt, "crew-group-skip-t-rain"));
             let before = row(&rt);
             let send = |rt: &mut Runtime<State>, rev: i64, state: &str, started: Option<i64>| {
                 let waits = started.is_none().then(|| json!({"place": {"kind": "group", "id": GROUP}}));
@@ -684,10 +683,10 @@ fn the_row_of_a_topic_that_waits_stands_still_until_its_turn_begins() {
             };
             for rev in 30..33 {
                 send(&mut rt, rev, "queued", None);
-                assert!(says(&rt, WAITS) && row(&rt) == before, "{size:?}: {rev}");
+                assert!(at_work(&rt, WAITS) && row(&rt) == before, "{size:?}: {rev}");
             }
             send(&mut rt, 33, "running", Some(2));
-            assert!(!says(&rt, WAITS), "{size:?}: it began");
+            assert!(!at_work(&rt, WAITS), "{size:?}: it began");
         }
     }
 }
@@ -698,7 +697,7 @@ fn a_look_of_the_computer_moves_nothing_in_the_row_that_waits() {
     for of in [scenes::group_waits_scene as Scene, scenes::code_group_waits_scene] {
         for size in [PHONE, SMALL] {
             let mut rt = drawn(of, size);
-            let places = |rt: &Runtime<State>| ["crew-group-turn-t-photo", "crew-topic-m2", "crew-group-turn-t-rain", "crew-group-skip-t-rain"].map(|key| rect(rt, key));
+            let places = |rt: &Runtime<State>| ["crew-group-turn-t-photo", "crew-topic-m2", "crew-group-waits-t-rain", "crew-group-skip-t-rain"].map(|key| rect(rt, key));
             let before = places(&rt);
             for (rev, waits, words) in [(30, false, "Raka is next."), (31, true, "Waiting, Raka is still on something here.")] {
                 let place = waits.then(|| json!({"place": {"kind": "group", "id": GROUP}}));
@@ -707,7 +706,7 @@ fn a_look_of_the_computer_moves_nothing_in_the_row_that_waits() {
                     "cause": "message", "state": "queued", "waiting": waits.then_some("busy"), "waitsFor": place, "createdAt": 1,
                 });
                 update(&mut rt, |s| s.crew_room_watched("group:shop-team", &json!({"groupId": GROUP, "entries": [turn]}), true));
-                assert!(says(&rt, words), "{size:?}: {words}");
+                assert!(at_work(&rt, words), "{size:?}: {words}");
                 assert_eq!(places(&rt), before, "{size:?}: {words}");
             }
         }

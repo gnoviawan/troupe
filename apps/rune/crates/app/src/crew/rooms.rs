@@ -464,6 +464,7 @@ impl State {
             self.settle_take_back(id);
         }
         self.crew_ui.rooms.group_mut(id).let_files_go();
+        self.note_asks(id);
     }
 
     pub(crate) fn crew_room_refused(&mut self, scope: &str, error: &WsError) {
