@@ -54,6 +54,7 @@ pub use switch::strip_handoff_header;
 pub mod timeline;
 pub mod tool_call;
 mod tool_call_background;
+pub mod trace;
 pub mod tool_names;
 pub mod tool_results;
 pub mod tray_motion;
@@ -108,6 +109,8 @@ mod timeline_tests;
 mod visible_keys_tests;
 #[cfg(test)]
 mod tool_call_tests;
+#[cfg(test)]
+mod trace_tests;
 #[cfg(test)]
 mod tool_names_tests;
 #[cfg(test)]

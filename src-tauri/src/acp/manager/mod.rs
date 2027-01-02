@@ -126,6 +126,7 @@ mod turn;
 #[cfg(test)]
 mod race_turn_props_tests;
 mod update_gate;
+mod claude_signals;
 mod wire;
 mod worktree_branch;
 
@@ -151,6 +152,8 @@ pub(crate) use test_driver::{FakeAuth, FakeDriver, FakeTurn};
 mod agent_tools_loop_tests;
 #[cfg(test)]
 mod vendor_loop_tests;
+#[cfg(test)]
+mod claude_wire_loop_tests;
 #[cfg(test)]
 mod background_commands_tests;
 #[cfg(test)]

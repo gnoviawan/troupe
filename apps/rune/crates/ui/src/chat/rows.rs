@@ -49,6 +49,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
         RowKind::Worktree => (ctx.lenses.worktree_card)(s, ctx.t, &ctx.session),
+        RowKind::Trace(i) => ctx.tools(s).get(*i).and_then(model::acp::tool_extras::parse).map(|trace| super::trace::row_of(ctx, s, &r.key, &trace)),
     };
     // Rows pad inside rather than gap: virtual rows measure each row's own box.
     let mut out = col().w_full().child(body.unwrap_or_else(el));
@@ -615,7 +616,7 @@ pub(super) fn enter_ids_of(rows: &[Row], messages: &[model::acp::types::ChatMess
         match &row.kind {
             RowKind::User(i) | RowKind::Reply { index: i, .. } => out.extend(messages.get(*i).map(|m| m.id.clone())),
             RowKind::Activity(a) => out.extend(a.items.iter().filter_map(|item| item_id(messages, tools, item))),
-            RowKind::Switch(_) | RowKind::Worktree => {}
+            RowKind::Switch(_) | RowKind::Worktree | RowKind::Trace(_) => {}
         }
     }
     out

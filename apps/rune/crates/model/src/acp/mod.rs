@@ -142,6 +142,9 @@ mod switch_run;
 #[cfg(test)]
 mod switch_tests;
 mod tool_call;
+pub mod tool_extras;
+#[cfg(test)]
+mod tool_extras_tests;
 mod transcript;
 pub mod turn;
 pub mod types;

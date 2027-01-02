@@ -294,7 +294,8 @@ fn the_chats_own_call_keeps_its_masked_title_and_path_and_nothing_else() {
             "content": [diff("/w/a.ts"), diff("/w/b.ts")] }),
     );
     assert_eq!(patch["locations"], json!([{ "path": "/w/a.ts" }, { "path": "/w/b.ts" }]));
-    // Progress that names no kind must not replace the paths an edit claimed.
+    // Progress that names no kind keeps its path; the fold keeps it from
+    // replacing the paths an edit claimed (`tool_extras_tests`).
     let progress = kept(
         "tool_call_update",
         json!({ "toolCallId": "c3", "title": "Edit a.ts, b.ts",
@@ -302,7 +303,8 @@ fn the_chats_own_call_keeps_its_masked_title_and_path_and_nothing_else() {
     );
     assert_eq!(
         progress,
-        json!({ "toolCallId": "c3", "title": "Edit a.ts, b.ts" })
+        json!({ "toolCallId": "c3", "title": "Edit a.ts, b.ts",
+            "locations": [{ "path": "/w/a.ts" }] })
     );
 }
 

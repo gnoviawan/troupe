@@ -70,6 +70,7 @@ mod jsonl;
 mod mcp_list;
 mod model;
 mod normalize;
+pub(crate) mod tool_extras;
 mod open_work;
 mod progress;
 mod session_cache;
