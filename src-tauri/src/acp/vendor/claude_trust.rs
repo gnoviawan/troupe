@@ -22,7 +22,7 @@ const STORE_FILE: &str = "claude-trusted-folders.json";
 const CLAUDE_NAMESPACE: &str = "config:acp-registry:claude-acp";
 const MAX_CONFIG_BYTES: u64 = 64 * 1024 * 1024;
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Stored {
     trusted: BTreeSet<String>,
@@ -147,7 +147,7 @@ impl Gate {
         }
         let mut places = vec![cwd.clone()];
         places.extend(trust::main_checkout(&cwd).map(|main| canonical(&main)));
-        let stored = self.with_stored(false, |stored| std::mem::take(stored));
+        let stored = self.with_stored(false, |stored| stored.clone());
         if places.iter().any(|p| stored.trusted.contains(&plain(p))) {
             return false;
         }
