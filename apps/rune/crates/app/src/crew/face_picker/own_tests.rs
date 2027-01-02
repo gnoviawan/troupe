@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
 
 use super::*;
+use crate::chat_cards::CardIn;
 use crate::crew::face_picker::DROP;
 use crate::crew::group_composer::brings_only_a_file;
 use crate::crew::group_transcript::{hooks, portrait};
@@ -490,7 +491,7 @@ fn names_in_a_message_show_the_picture_and_are_drawn_again_when_it_changes() {
             wakes.recv_timeout(Duration::from_secs(30)).expect("the pixels");
         }
     };
-    let look = |s: &State| hooks(s, s.tokens(), "", ui::type_::sans(14.0, 400.0, 20.0)).mentions.expect("the names").key;
+    let look = |s: &State| hooks(s, s.tokens(), &CardIn::NoTalk, ui::type_::sans(14.0, 400.0, 20.0)).mentions.expect("the names").key;
     let side = |s: &State| portrait(s, &s.crew.members[0]).map(|pixels| pixels.size().0);
     wait(&s, &|s| s.crew.members.iter().all(|m| portrait(s, m).is_some()));
     let character = look(&s);
