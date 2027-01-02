@@ -687,7 +687,7 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
         clips,
         ring: reader.ring_of(&key, now),
     };
-    tool_call::card(ctx.t, &key, tool, shown, actions)
+    tool_call::card_in(ctx.t, &key, tool, shown, actions, Some(&ctx.hooks))
 }
 
 #[cfg(test)]

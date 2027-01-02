@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::types::{
     ChatMessage, Compaction, LogPoint, Object, OpencodeNotice, PlanEntry, Replaying, Role, Session,
-    SessionStatus, Usage, UsageCost, nullable,
+    SessionStatus, Usage, nullable,
 };
 use super::wire_display::wire_blocks_to_display_with_skills;
 use super::{Effect, Env, State, clamp, js, subagent};
@@ -414,7 +414,7 @@ impl State {
         // The echo carries the WIRE blocks; the display blocks are what the dedup below
         // compares and what the bubble draws as chips.
         let (display, wire_skills) = wire_blocks_to_display_with_skills(blocks);
-        let mut content: Vec<Value> = display.into_iter().map(clamp::content_block).collect();
+        let mut content: Vec<Value> = display.into_iter().map(super::pdf_block::prompt_block).collect();
         if let Some(first) = content
             .first()
             .filter(|first| is_text(first) && first.get("text").is_some_and(Value::is_string))
@@ -789,14 +789,7 @@ impl State {
                     Some(prev) if prev.used > 0.0 => prev.baseline_used,
                     _ => event.used,
                 };
-                let cost = event.cost.as_ref().and_then(|cost| {
-                    let amount = js::finite(cost.get("amount")).filter(|amount| *amount > 0.0)?;
-                    let currency = cost.get("currency")?.as_str().filter(|c| !c.is_empty())?;
-                    Some(UsageCost {
-                        amount,
-                        currency: currency.to_owned(),
-                    })
-                });
+                let cost = super::history_progress::cost_after(event.cost.as_ref(), prev);
                 Usage {
                     used: event.used,
                     size: event.size,

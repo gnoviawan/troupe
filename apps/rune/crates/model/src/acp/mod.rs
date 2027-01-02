@@ -53,6 +53,12 @@ mod mention_transcript_tests;
 mod history;
 mod history_owner;
 mod history_install;
+mod history_progress;
+#[cfg(test)]
+mod history_progress_tests;
+pub mod pdf_block;
+#[cfg(test)]
+mod pdf_block_tests;
 mod host_error;
 mod import;
 #[cfg(test)]

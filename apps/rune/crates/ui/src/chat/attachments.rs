@@ -36,9 +36,17 @@ fn file_glyph(mime: Option<&str>) -> &'static rune::Icon {
     }
 }
 
-/// `FileCard` in the grid: a muted square with the kind's 16 point glyph, named on hover.
+/// `FileCard` in the grid: a muted square with the kind's 16 point glyph, named on hover. A PDF
+/// shows its name under the glyph too, so several attached documents can be told apart.
 pub fn file_card(t: &Tokens, key: &str, name: &str, mime: Option<&str>) -> El {
     let shown = crate::composer::attach::humanize_name(name);
+    let glyph = icon(file_glyph(mime), 16.0).color(t.colors.muted_foreground).a11y_hidden();
+    let face = if mime == Some(model::acp::pdf_block::PDF_MIME) {
+        let words = text(shown.clone()).font(crate::type_::TEXT_XS).color(t.colors.muted_foreground).single_line().truncate().max_w(TILE - 16.0).a11y_hidden();
+        col().gap(8.0).items_center().child(glyph).child(words)
+    } else {
+        glyph
+    };
     el().key(key.to_owned())
         .size(TILE, TILE)
         .radius(8.0)
@@ -47,7 +55,7 @@ pub fn file_card(t: &Tokens, key: &str, name: &str, mime: Option<&str>) -> El {
         .center()
         .help(shown.clone())
         .label(shown)
-        .child(icon(file_glyph(mime), 16.0).color(t.colors.muted_foreground).a11y_hidden())
+        .child(face)
 }
 
 /// `ChatImageTile`: the picture filling a 96 point rounded square, a button that opens the

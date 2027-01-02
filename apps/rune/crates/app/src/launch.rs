@@ -133,7 +133,11 @@ impl State {
         let doc = field::doc_of(&draft.edit);
         // A skill pill keeps only its name in the field: its path comes from the skills list.
         let skills = self.skill_paths(host);
-        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &draft.attachments) {
+        let attachments = match self.attachments_for_send(host, &draft.attachments) {
+            Ok(attachments) => attachments,
+            Err(why) => return self.toast_error(why, ""),
+        };
+        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &attachments) {
             Ok(Some(send)) => send,
             Ok(None) => return,
             Err(e) => {
@@ -524,7 +528,7 @@ impl State {
         } else if sends_block(&launch.send, "resource") && !takes("embeddedContext") {
             Some(crate::composer_agents::NO_EMBED)
         } else {
-            None
+            ui::composer::attach_claude::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config"))
         };
         if let Some(refusal) = refusal {
             log::warn!("[launch] {agent_id} takes none of the draft's attachments; the draft stays");
@@ -604,7 +608,10 @@ impl State {
                 .and_then(Value::as_bool)
                 == Some(true)
         };
-        if (sends_block(&launch.send, "image") && !takes("image")) || (sends_block(&launch.send, "resource") && !takes("embeddedContext")) {
+        if (sends_block(&launch.send, "image") && !takes("image"))
+            || (sends_block(&launch.send, "resource") && !takes("embeddedContext"))
+            || ui::composer::attach_claude::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config")).is_some()
+        {
             log::info!("[launch] the warm agent {agent_id} takes none of the draft's attachments; starting another");
             return None;
         }
@@ -759,7 +766,8 @@ impl State {
         let doc = field::doc_of(&draft.edit);
         let chats = self.session.composer.launch_chats.as_ref();
         let skills = self.skill_paths(&host);
-        Ok(ui::composer::compose(&doc, &skills, chats, &draft.attachments).ok().flatten())
+        let attachments = self.attachments_for_send(&host, &draft.attachments).map_err(|_| ())?;
+        Ok(ui::composer::compose(&doc, &skills, chats, &attachments).ok().flatten())
     }
 }
 
