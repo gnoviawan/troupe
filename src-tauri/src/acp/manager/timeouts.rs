@@ -34,6 +34,10 @@ const ANTIGRAVITY_INIT_TIMEOUT: Duration = Duration::from_secs(120);
 /// 30s default and the chat could not start.
 pub(super) const CODEX_INIT_TIMEOUT: Duration = Duration::from_secs(90);
 
+/// `initialize` budget for Grok Build. Its first `npx` run downloads about
+/// 64 MB and unpacks 238 MB.
+const GROK_INIT_TIMEOUT: Duration = Duration::from_secs(120);
+
 /// How long to wait for `config`'s agent to answer `initialize`. Precedence:
 /// `TROUPE_ACP_INIT_TIMEOUT_SECS` (env, operator/diagnostic; seconds, must be
 /// > 0) → a per-agent default for slow-starting agents → [`INIT_TIMEOUT`].
@@ -51,6 +55,10 @@ pub(super) fn initialize_timeout(config: &AgentConfig) -> Duration {
                 == Some(crate::acp::codex_agent::CODEX_ACP_CONFIG_ID)
             {
                 CODEX_INIT_TIMEOUT
+            } else if crate::acp::vendor::Vendor::of(config)
+                == Some(crate::acp::vendor::Vendor::Grok)
+            {
+                GROK_INIT_TIMEOUT
             } else {
                 INIT_TIMEOUT
             }

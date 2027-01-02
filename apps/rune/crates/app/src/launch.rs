@@ -551,6 +551,9 @@ impl State {
         let reply = match result {
             Ok(reply) => reply.unwrap_or(Value::Null),
             Err(e) => {
+                if self.hold_launch_for_trust(&agent_id, &servers, &e) {
+                    return;
+                }
                 // The agent was spawned for this chat only: it does not stay running with none.
                 self.acp_step(Event::KillAgent(agent_id));
                 return self.launch_failed("creating the session", &e);

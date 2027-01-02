@@ -78,6 +78,7 @@ pub async fn list(
             }
             service.apply_external_opencode(&mut catalog).await;
             service.apply_external_antigravity(&mut catalog).await;
+            crate::acp::vendor::installed::apply_installed(&mut catalog).await;
             debug!(
                 target: "termul::web::catalog_api",
                 agents = catalog.agents.len(),

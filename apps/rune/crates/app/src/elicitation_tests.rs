@@ -236,3 +236,53 @@ fn a_question_card_leaves_focus_outside_the_chat_alone() {
     }
     assert_eq!(focused(&mut rt).as_deref(), Some("rail-search"));
 }
+
+fn review(choices: &[&str]) -> Value {
+    let options: Vec<Value> = choices.iter().map(|c| json!({ "value": c, "label": c })).collect();
+    json!({
+        "agentId": "agent-1", "sessionId": "chat-1", "requestId": "el-p", "mode": "form", "message": "Add sign-in",
+        "fields": [
+            { "name": "troupe_plan_review", "kind": "enum", "required": true, "title": "Plan", "description": "# Plan\n\n- one\n- two", "options": options },
+            { "name": "troupe_plan_feedback", "kind": "string", "required": false, "title": "Feedback", "options": [] },
+        ],
+    })
+}
+
+#[test]
+fn a_plan_review_sends_feedback_with_a_request_for_changes() {
+    for size in [(1280.0, 800.0), (390.0, 844.0)] {
+        let mut rt = chat_at(size);
+        ask(&mut rt, review(&["approve", "revise", "reject"]));
+        assert!(present(&rt, "plan-review-body"));
+        tap(&mut rt, "plan-review-feedback");
+        press(&mut rt, Key::Text("shorter".into()));
+        tap(&mut rt, "plan-review-revise");
+        let sent = sent(&rt.state);
+        assert_eq!(sent[0]["action"], "accept");
+        assert_eq!(sent[0]["content"], json!({ "troupe_plan_review": "revise", "troupe_plan_feedback": "shorter" }));
+    }
+}
+
+#[test]
+fn a_plan_review_approves_without_feedback() {
+    let mut rt = chat_at((1280.0, 800.0));
+    ask(&mut rt, review(&["approve", "reject"]));
+    assert!(!present(&rt, "plan-review-revise"));
+    tap(&mut rt, "plan-review-feedback");
+    press(&mut rt, Key::Text("hm".into()));
+    tap(&mut rt, "plan-review-approve");
+    assert_eq!(sent(&rt.state)[0]["content"], json!({ "troupe_plan_review": "approve" }));
+}
+
+#[test]
+fn a_folder_trust_card_starts_on_the_safe_answer() {
+    let mut rt = chat_at((1280.0, 800.0));
+    ask(&mut rt, json!({
+        "agentId": "agent-1", "sessionId": "chat-1", "requestId": "el-t", "mode": "form", "message": "Hooks can run code.",
+        "fields": [{ "name": "troupe_folder_trust", "kind": "enum", "required": true, "title": "Folder", "description": "/w",
+            "options": [{ "value": "trust", "label": "Trust folder" }, { "value": "reject", "label": "Don't trust" }] }],
+    }));
+    assert_eq!(focused(&mut rt).as_deref(), Some("folder-trust-no"));
+    tap(&mut rt, "folder-trust-yes");
+    assert_eq!(sent(&rt.state)[0]["content"], json!({ "troupe_folder_trust": "trust" }));
+}

@@ -35,6 +35,7 @@ const PROJECT_SKILL_DIRS: &[&str] = &[
     ".codex/skills",
     ".cursor/skills",
     ".gemini/skills",
+    ".grok/skills",
 ];
 
 /// Skill folders under the XDG config dir (`~/.config` by default).
@@ -47,6 +48,7 @@ const HOME_HARNESS_SKILL_DIRS: &[&str] = &[
     ".codex/skills",
     ".cursor/skills",
     ".gemini/skills",
+    ".grok/skills",
 ];
 
 /// Join a `/`-separated folder from the lists above one part at a time, so a

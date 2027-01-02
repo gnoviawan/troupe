@@ -1,6 +1,6 @@
 # ACP Agent Plan Compliance
 
-**Date:** 2026-07-17  
+**Date:** 2026-07-17 (Cursor and Grok Build updated 2027-01-02)  
 **Spec:** [Agent Plan](https://agentclientprotocol.com/protocol/v1/agent-plan)
 
 ## Troupe client behavior
@@ -25,7 +25,7 @@ ACP `session/update` `plan`, the host `plan` tool, and Codex `update_plan` all s
 | No current plan, or no shared entry with the current plan | A **new plan**. The list is replaced and the panel opens. |
 | Shares an entry (same `id`, or the same text when an id is missing on one side) | An **in-place update**. The stored list becomes the incoming full list. The panel keeps its open or closed state. |
 
-Claude Code `TodoWrite` and Cursor `updateTodos` / `update_todos` also send `merge`:
+Claude Code `TodoWrite` and Grok Build `todo_write` also send `merge`:
 
 | `merge` | Result |
 | --- | --- |
@@ -40,13 +40,23 @@ When a turn ends for any reason (`end_turn`, `cancelled`, `error`, `timeout`, `c
 
 The `termul-plan` fence on the assistant message is only the restore copy for the panel. It is stripped from the rendered reply and from copied text.
 
-A vendor **tool call** named above is folded into the same plan. A custom session extension that is not a tool call and not `sessionUpdate: "plan"` (for example Cursor `cursor/update_todos` when it is not delivered as `updateTodos`) still does not appear.
+A vendor **tool call** named above is folded into the same plan.
+
+## Cursor and Grok Build
+
+The host adapter in `src-tauri/src/acp/vendor/` translates the extension methods of these two agents into standard ACP.
+
+- **Cursor todos.** Cursor sends `cursor/update_todos` with `merge`. Its `updateTodos` tool call has no `merge` flag and uses `TODO_STATUS_*` values. During a turn the host removes the list from the tool call, applies `merge` itself and emits a full standard `plan` update. ACP has no `cancelled` status, so cancelled items are left out. In replayed history the host only normalizes the status values.
+- **Grok Build todos.** Grok Build sends a standard `plan` update after each `todo_write`.
+- **Plan review.** `cursor/create_plan` and `x.ai/exit_plan_mode` become an elicitation form with the fields `troupe_plan_review` (the decision, with the plan Markdown as its description) and `troupe_plan_feedback`. Rune shows this form as a plan review card. Cursor offers approve and reject. Grok Build also offers request changes. A headless one-shot run gets no review.
+
+Other custom session extensions that are not a tool call and not `sessionUpdate: "plan"` do not appear.
 
 Implementation:
 
 | Layer | Path |
 |-------|------|
-| Rust | `SessionUpdate::Plan` → `acp:plan_update` (`src-tauri/src/acp/client.rs`) |
+| Rust | `SessionUpdate::Plan` → `acp:plan_update` (`src-tauri/src/acp/client.rs`), vendor adapter (`src-tauri/src/acp/vendor/`) |
 | Store | `plans[sessionId]`, one list (`src/renderer/lib/plan-session.ts`, `src/renderer/stores/acp-store/`) |
 | UI | Sticky `PlanPanel` only (`src/renderer/components/chat/PlanPanel.tsx`) |
 
@@ -67,7 +77,8 @@ Status key:
 
 | Registry id | Status | Notes |
 |-------------|--------|-------|
-| `cursor` | `non_standard_extension` | Uses `cursor/update_todos`, not spec plan. PlanPanel empty until Cursor CLI emits standard plan. |
+| `cursor` | `non_standard_extension` | Uses `cursor/update_todos`. The host translates it into a standard plan (Cursor CLI 2026.12.29). |
+| `grok-build` | `standard` | Emits a standard plan after `todo_write` (verified with 1.0.124). |
 | `pi-acp` | `unsupported` | [pi-acp docs](https://github.com/victor-software-house/pi-acp): plan updates not emitted before tool execution. |
 
 ### Test targets (user environment)
@@ -78,7 +89,7 @@ Status key:
 
 ### All other bundled agents (`unknown`)
 
-`agoragentic-acp`, `amp-acp`, `auggie`, `autohand`, `claude-acp`, `cline`, `codebuddy-code`, `codex-acp`, `cortex-code`, `corust-agent`, `crow-cli`, `deepagents`, `devin`, `dimcode`, `dirac`, `factory-droid`, `fast-agent`, `gemini`, `github-copilot-cli`, `glm-acp-agent`, `goose`, `grok-build`, `junie`, `kilo`, `kimi`, `minion-code`, `mistral-vibe`, `nova`, `poolside`, `qoder`, `qwen-code`, `sigit`, `stakpak`, `vtcode`
+`agoragentic-acp`, `amp-acp`, `auggie`, `autohand`, `claude-acp`, `cline`, `codebuddy-code`, `codex-acp`, `cortex-code`, `corust-agent`, `crow-cli`, `deepagents`, `devin`, `dimcode`, `dirac`, `factory-droid`, `fast-agent`, `gemini`, `github-copilot-cli`, `glm-acp-agent`, `goose`, `junie`, `kilo`, `kimi`, `minion-code`, `mistral-vibe`, `nova`, `poolside`, `qoder`, `qwen-code`, `sigit`, `stakpak`, `vtcode`
 
 Update `KNOWN_COMPLIANCE` in `acp-plan-compliance.ts` when an agent is verified.
 

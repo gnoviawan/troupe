@@ -1,0 +1,626 @@
+//! Cursor and Grok Build speak ACP and add methods of their own. An
+//! [`Adapter`] sits on the wire between the host and such an agent and turns
+//! those methods into the standard ACP the host already handles: elicitations,
+//! subagent sessions, steering, plans, usage and modes. The driver and the
+//! clients need no knowledge of either vendor.
+//!
+//! The adapter does no I/O on the wire itself. `agent_process::vendor_link`
+//! feeds it frames and delivers what it returns.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
+
+use agent_client_protocol::v1::schema::{EnvVariable, McpServer};
+use serde_json::{json, Map, Value};
+
+mod ask;
+mod cursor;
+mod grok;
+mod grok_modes;
+mod grok_tools;
+pub(crate) mod installed;
+mod shared;
+pub(crate) mod trust;
+
+use crate::acp::config::AgentConfig;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Vendor {
+    Cursor,
+    Grok,
+}
+
+fn program_name(command: &str) -> String {
+    let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
+    let name = name.to_ascii_lowercase();
+    for suffix in [".exe", ".cmd", ".bat", ".ps1"] {
+        if let Some(stem) = name.strip_suffix(suffix) {
+            return stem.to_string();
+        }
+    }
+    name
+}
+
+impl Vendor {
+    pub(crate) fn of(config: &AgentConfig) -> Option<Self> {
+        match config.config_id.as_deref() {
+            Some("acp-registry:cursor") => return Some(Self::Cursor),
+            Some("acp-registry:grok-build") => return Some(Self::Grok),
+            _ => {}
+        }
+        let name = program_name(&config.command);
+        let has = |arg: &str| config.args.iter().any(|a| a == arg);
+        if name == "cursor-agent" && has("acp") {
+            return Some(Self::Cursor);
+        }
+        let grok = name == "grok"
+            || config
+                .args
+                .iter()
+                .any(|a| a == "@xai-official/grok" || a.starts_with("@xai-official/grok@"));
+        (grok && has("agent") && has("stdio")).then_some(Self::Grok)
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Cursor => "cursor",
+            Self::Grok => "grok",
+        }
+    }
+}
+
+/// What the host knows about one launch of a vendor's agent.
+pub struct Setup {
+    vendor: Vendor,
+    /// Nobody watches this agent's sessions (a one-shot run).
+    headless: bool,
+    /// Set while the adapter shows the sign-in page itself, so the browser
+    /// shim does not show it a second time.
+    quiet_shim: Arc<AtomicBool>,
+    shimmed: bool,
+}
+
+impl Setup {
+    pub(crate) fn of(config: &AgentConfig, headless: bool, shimmed: bool) -> Option<Self> {
+        let vendor = Vendor::of(config)?;
+        log::info!(
+            "[acp-vendor] {} adapter on (headless={headless})",
+            vendor.label()
+        );
+        Some(Self {
+            vendor,
+            headless,
+            quiet_shim: Arc::default(),
+            shimmed,
+        })
+    }
+
+    /// The sinks the browser shim reports to.
+    #[cfg(unix)]
+    pub(crate) fn shim_sinks(
+        &self,
+        sinks: &[Arc<dyn crate::web::EventSink>],
+    ) -> Vec<Arc<dyn crate::web::EventSink>> {
+        vec![Arc::new(QuietShim {
+            quiet: self.quiet_shim.clone(),
+            sinks: sinks.to_vec(),
+        })]
+    }
+
+    /// Adjust the launch environment and return the adapter.
+    pub(crate) fn start(self, server: &mut McpServer) -> Adapter {
+        let mut env = Env::default();
+        let mut args = Vec::new();
+        if let McpServer::Stdio(stdio) = server {
+            env = Env(stdio
+                .env
+                .iter()
+                .map(|var| (var.name.clone(), var.value.clone()))
+                .collect());
+            let mut set = |name: &str, value: &str| {
+                if !env.0.contains_key(name) {
+                    stdio.env.push(EnvVariable::new(name, value));
+                }
+            };
+            match self.vendor {
+                // Cursor refuses to open a browser in an SSH session. The shim
+                // only records the address, so that refusal helps nobody.
+                Vendor::Cursor if self.shimmed => set("CURSOR_AGENT_CLI_ASSUME_SSH", "0"),
+                Vendor::Cursor => {}
+                // The pinned `npx` package is Troupe's to update.
+                Vendor::Grok
+                    if stdio
+                        .args
+                        .iter()
+                        .any(|a| a.starts_with("@xai-official/grok")) =>
+                {
+                    set("GROK_DISABLE_AUTOUPDATER", "1");
+                }
+                Vendor::Grok => {}
+            }
+            if self.vendor == Vendor::Cursor && installed::is_managed(&stdio.command, &stdio.args) {
+                cursor::insert_flags(&mut stdio.args, &["--disable-auto-update".to_string()]);
+            }
+            args.clone_from(&stdio.args);
+        }
+        let side = match self.vendor {
+            Vendor::Cursor => Side::Cursor(Box::new(cursor::Cursor::new(&env, args))),
+            Vendor::Grok => Side::Grok(Box::new(grok::Grok::new(&env, &args, self.headless))),
+        };
+        Adapter {
+            core: Core {
+                headless: self.headless,
+                quiet_shim: self.quiet_shim,
+                ..Core::default()
+            },
+            side,
+        }
+    }
+}
+
+#[cfg(unix)]
+struct QuietShim {
+    quiet: Arc<AtomicBool>,
+    sinks: Vec<Arc<dyn crate::web::EventSink>>,
+}
+
+#[cfg(unix)]
+impl crate::web::EventSink for QuietShim {
+    fn emit(&self, event: &crate::web::sink::AcpEvent) {
+        if !self.quiet.load(std::sync::atomic::Ordering::Acquire) {
+            for sink in &self.sinks {
+                sink.emit(event);
+            }
+        }
+    }
+}
+
+/// The environment of the agent process.
+#[derive(Default)]
+struct Env(HashMap<String, String>);
+
+impl Env {
+    fn get(&self, name: &str) -> Option<String> {
+        self.0
+            .get(name)
+            .cloned()
+            .or_else(|| std::env::var(name).ok())
+            .filter(|value| !value.trim().is_empty())
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        self.get(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+            .map(PathBuf::from)
+    }
+}
+
+/// Start the agent again with other arguments.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Restart {
+    pub args: Vec<String>,
+}
+
+/// What one frame leads to.
+#[derive(Debug, Default)]
+pub(crate) struct Out {
+    pub host: Vec<Value>,
+    pub agent: Vec<Value>,
+    /// Do this before `agent` is written.
+    pub restart: Option<Restart>,
+}
+
+impl Out {
+    fn update(&mut self, session: &str, update: Value) {
+        self.host.push(note(
+            "session/update",
+            json!({ "sessionId": session, "update": update }),
+        ));
+    }
+}
+
+fn note(method: &str, params: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "method": method, "params": params })
+}
+
+fn call(id: Value, method: &str, params: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
+}
+
+fn reply(id: Value, result: Value) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "result": result })
+}
+
+fn fail(id: Value, code: i64, message: &str) -> Value {
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+}
+
+const INTERNAL: i64 = -32603;
+const METHOD_NOT_FOUND: i64 = -32601;
+const AUTH_REQUIRED: i64 = -32000;
+
+fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
+    value.get(key)?.as_str().filter(|s| !s.trim().is_empty())
+}
+
+fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
+    value
+        .get(key)
+        .and_then(Value::as_array)
+        .map_or(&[], Vec::as_slice)
+}
+
+/// `value[key]` as an object, made one when it is not.
+fn object<'a>(value: &'a mut Value, key: &str) -> &'a mut Map<String, Value> {
+    if !value.is_object() {
+        *value = json!({});
+    }
+    let slot = &mut value[key];
+    if !slot.is_object() {
+        *slot = json!({});
+    }
+    match slot {
+        Value::Object(map) => map,
+        _ => unreachable!("just made an object"),
+    }
+}
+
+fn text_content(text: &str) -> Value {
+    json!({ "type": "content", "content": { "type": "text", "text": text } })
+}
+
+/// A request of the host that waits for the agent.
+#[derive(Debug, Clone)]
+struct Sent {
+    method: String,
+    session: String,
+    /// Kept for the requests an adapter may need again.
+    params: Value,
+}
+
+#[derive(Default)]
+struct Session {
+    cwd: PathBuf,
+    turn: bool,
+    /// `session/load` replays history.
+    replaying: bool,
+    /// Slash commands the agent offers, with the skill file behind each.
+    commands: HashMap<String, Option<String>>,
+}
+
+/// Turns the host's answer to an elicitation into the agent's answer.
+type Answer = Box<dyn FnOnce(&ask::Answered) -> Result<Value, ()> + Send>;
+
+struct Asked {
+    id: Value,
+    session: String,
+    answer: Answer,
+    /// A folder trust question: unanswered, it is asked again.
+    again: Option<Value>,
+    /// The sign-in page: only a refusal goes to the agent, as this request.
+    refuse: Option<&'static str>,
+}
+
+const MAX_TRACKED_CALLS: usize = 4096;
+
+/// State both vendors share.
+#[derive(Default)]
+struct Core {
+    headless: bool,
+    quiet_shim: Arc<AtomicBool>,
+    next: u64,
+    sent: HashMap<String, Sent>,
+    asked: HashMap<String, Asked>,
+    sessions: HashMap<String, Session>,
+    /// Tool call id to its chat session.
+    calls: HashMap<String, String>,
+    /// Child session to its chat session.
+    children: HashMap<String, String>,
+    /// Trust questions that wait for a turn of their session.
+    parked: Vec<(String, Value, Value)>,
+}
+
+impl Core {
+    fn id(&mut self) -> Value {
+        self.next += 1;
+        json!(format!("troupe-vendor-{}", self.next))
+    }
+
+    fn root(&self, session: &str) -> String {
+        self.children
+            .get(session)
+            .cloned()
+            .unwrap_or_else(|| session.to_string())
+    }
+
+    fn bind(&mut self, call: &str, session: &str) {
+        if self.calls.len() >= MAX_TRACKED_CALLS {
+            self.calls.clear();
+        }
+        let root = self.root(session);
+        self.calls.insert(call.to_string(), root);
+    }
+
+    /// The chat a request without a session id belongs to.
+    fn session_of(&self, call: Option<&str>) -> Option<String> {
+        if let Some(session) = call.and_then(|call| self.calls.get(call)) {
+            return Some(session.clone());
+        }
+        let mut running = self.sessions.iter().filter(|(_, s)| s.turn);
+        match (running.next(), running.next()) {
+            (Some((id, _)), None) => Some(id.clone()),
+            (None, _) if self.sessions.len() == 1 => self.sessions.keys().next().cloned(),
+            _ => None,
+        }
+    }
+
+    fn in_turn(&self, session: &str) -> bool {
+        self.sessions.get(session).is_some_and(|s| s.turn)
+    }
+
+    fn replaying(&self, session: &str) -> bool {
+        self.sessions
+            .get(&self.root(session))
+            .is_some_and(|s| s.replaying)
+    }
+
+    fn cwd(&self, session: &str) -> PathBuf {
+        self.sessions
+            .get(&self.root(session))
+            .map(|s| s.cwd.clone())
+            .unwrap_or_default()
+    }
+
+    /// Show `form` in the chat of `session`.
+    fn ask(&mut self, out: &mut Out, id: Value, session: &str, mut form: Value, answer: Answer) {
+        let root = self.root(session);
+        form["sessionId"] = json!(session);
+        let key = self.id();
+        self.asked.insert(
+            key.to_string(),
+            Asked {
+                id,
+                session: root,
+                answer,
+                again: None,
+                refuse: None,
+            },
+        );
+        out.host.push(call(key, "elicitation/create", form));
+    }
+
+    fn answered(&mut self, out: &mut Out, asked: Asked, frame: &Value) {
+        let answered = ask::Answered::of(frame);
+        if let Some(method) = asked.refuse {
+            if answered.action != ask::Action::Accept {
+                out.agent.push(call(asked.id, method, json!({})));
+            }
+            return;
+        }
+        if let Some(params) = asked.again {
+            if answered.action == ask::Action::Cancel {
+                // The turn ended first. Ask in the next one.
+                self.parked.push((asked.session, asked.id, params));
+                return;
+            }
+        }
+        match (asked.answer)(&answered) {
+            Ok(result) => out.agent.push(reply(asked.id, result)),
+            Err(()) => out
+                .agent
+                .push(fail(asked.id, -32800, "The request was cancelled")),
+        }
+    }
+}
+
+enum Side {
+    Cursor(Box<cursor::Cursor>),
+    Grok(Box<grok::Grok>),
+}
+
+pub(crate) struct Adapter {
+    core: Core,
+    side: Side,
+}
+
+fn is_open(method: &str) -> bool {
+    matches!(method, "session/new" | "session/load" | "session/resume")
+}
+
+impl Adapter {
+    /// One frame from the host to the agent.
+    pub(crate) fn host_sent(&mut self, mut frame: Value) -> Out {
+        let mut out = Out::default();
+        let id = frame.get("id").cloned();
+        let Some(method) = frame
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
+            match id.and_then(|id| self.core.asked.remove(&id.to_string())) {
+                Some(asked) => self.core.answered(&mut out, asked, &frame),
+                None => out.agent.push(frame),
+            }
+            return out;
+        };
+        let session = text(&frame["params"], "sessionId")
+            .unwrap_or_default()
+            .to_string();
+        match method.as_str() {
+            m if is_open(m) => {
+                if !session.is_empty() {
+                    let entry = self.core.sessions.entry(session.clone()).or_default();
+                    entry.cwd = PathBuf::from(text(&frame["params"], "cwd").unwrap_or_default());
+                    entry.replaying = m == "session/load";
+                }
+            }
+            "session/prompt" => {
+                let entry = self.core.sessions.entry(session.clone()).or_default();
+                entry.turn = true;
+                let vendor = self.side.vendor();
+                shared::native_skills(vendor, &entry.commands, &mut frame["params"]);
+                let (now, later) = std::mem::take(&mut self.core.parked)
+                    .into_iter()
+                    .partition(|(s, ..)| *s == session);
+                self.core.parked = later;
+                for (_, id, params) in now {
+                    grok::ask_trust(&mut self.core, &mut out, id, params);
+                }
+            }
+            "session/close" => {
+                self.core.sessions.remove(&session);
+                self.core.parked.retain(|(s, ..)| *s != session);
+            }
+            _ => {}
+        }
+        if let Some(id) = &id {
+            let keep = is_open(&method)
+                || matches!(
+                    method.as_str(),
+                    "initialize"
+                        | "authenticate"
+                        | "session/set_mode"
+                        | "session/set_config_option"
+                );
+            self.core.sent.insert(
+                id.to_string(),
+                Sent {
+                    method: method.clone(),
+                    session: session.clone(),
+                    params: if keep {
+                        frame["params"].clone()
+                    } else {
+                        Value::Null
+                    },
+                },
+            );
+        }
+        match &mut self.side {
+            Side::Cursor(side) => side.host_sent(&mut self.core, &mut out, &method, frame),
+            Side::Grok(side) => side.host_sent(&mut self.core, &mut out, &method, frame),
+        }
+        out
+    }
+
+    /// One frame from the agent to the host.
+    pub(crate) fn agent_sent(&mut self, frame: Value) -> Out {
+        let mut out = Out::default();
+        let method = frame
+            .get("method")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let id = frame.get("id").filter(|id| !id.is_null()).cloned();
+        match (method, id) {
+            (None, Some(id)) => {
+                let Some(sent) = self.core.sent.remove(&id.to_string()) else {
+                    match &mut self.side {
+                        Side::Cursor(side) => side.own_reply(&mut self.core, &mut out, frame),
+                        Side::Grok(side) => side.own_reply(&mut self.core, &mut out, frame),
+                    }
+                    return out;
+                };
+                let ok = frame.get("error").is_none();
+                match sent.method.as_str() {
+                    "session/prompt" => {
+                        if let Some(s) = self.core.sessions.get_mut(&sent.session) {
+                            s.turn = false;
+                        }
+                    }
+                    m if is_open(m) => {
+                        let session = text(&frame["result"], "sessionId")
+                            .map_or_else(|| sent.session.clone(), str::to_string);
+                        if ok {
+                            let entry = self.core.sessions.entry(session).or_default();
+                            entry.cwd =
+                                PathBuf::from(text(&sent.params, "cwd").unwrap_or_default());
+                            entry.replaying = false;
+                        } else {
+                            self.core.sessions.remove(&session);
+                        }
+                    }
+                    _ => {}
+                }
+                match &mut self.side {
+                    Side::Cursor(side) => side.replied(&mut self.core, &mut out, sent, frame),
+                    Side::Grok(side) => side.replied(&mut self.core, &mut out, sent, frame),
+                }
+            }
+            (Some(method), None) if method == "session/update" => {
+                let session = text(&frame["params"], "sessionId")
+                    .unwrap_or_default()
+                    .to_string();
+                let update = &frame["params"]["update"];
+                match text(update, "sessionUpdate") {
+                    Some("tool_call" | "tool_call_update") => {
+                        if let Some(call) = text(update, "toolCallId") {
+                            self.core.bind(call, &session);
+                        }
+                    }
+                    Some("available_commands_update") => {
+                        let commands = list(update, "availableCommands")
+                            .iter()
+                            .filter_map(|c| {
+                                let path = text(&c["_meta"], "path").map(str::to_string);
+                                Some((text(c, "name")?.to_string(), path))
+                            })
+                            .collect();
+                        // They may come before the reply that names the session.
+                        if !self.core.children.contains_key(&session) {
+                            self.core
+                                .sessions
+                                .entry(session.clone())
+                                .or_default()
+                                .commands = commands;
+                        }
+                    }
+                    _ => {}
+                }
+                match &mut self.side {
+                    Side::Cursor(side) => side.update(&mut self.core, &mut out, &session, frame),
+                    Side::Grok(side) => side.update(&mut self.core, &mut out, &session, frame),
+                }
+            }
+            (Some(method), Some(id)) => {
+                if method == "session/request_permission" {
+                    let params = &frame["params"];
+                    if let (Some(call), Some(session)) = (
+                        text(&params["toolCall"], "toolCallId"),
+                        text(params, "sessionId"),
+                    ) {
+                        self.core.bind(call, session);
+                    }
+                }
+                match &mut self.side {
+                    Side::Cursor(side) => {
+                        side.request(&mut self.core, &mut out, &method, id, frame);
+                    }
+                    Side::Grok(side) => side.request(&mut self.core, &mut out, &method, id, frame),
+                }
+            }
+            (Some(method), None) => match &mut self.side {
+                Side::Cursor(_) => out.host.push(frame),
+                Side::Grok(side) => side.notified(&mut self.core, &mut out, &method, frame),
+            },
+            (None, None) => out.host.push(frame),
+        }
+        out
+    }
+}
+
+impl Side {
+    fn vendor(&self) -> Vendor {
+        match self {
+            Self::Cursor(_) => Vendor::Cursor,
+            Self::Grok(_) => Vendor::Grok,
+        }
+    }
+}
+
+/// `path` without the `\\?\` prefix Windows puts on canonical paths.
+fn plain(path: &Path) -> String {
+    crate::path_validation::strip_verbatim_prefix(&path.to_string_lossy()).into_owned()
+}
+
+#[cfg(test)]
+mod tests;

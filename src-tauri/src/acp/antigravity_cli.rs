@@ -131,7 +131,7 @@ fn agy_candidates() -> Vec<PathBuf> {
     out
 }
 
-fn read_version(path: &Path) -> Result<String, &'static str> {
+pub(crate) fn read_version(path: &Path) -> Result<String, &'static str> {
     let mut command = Command::new(path);
     crate::process_util::background_command_hygiene(&mut command);
     let mut child = command

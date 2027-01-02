@@ -38,6 +38,9 @@ impl State {
                 if !additional_directories.is_empty() {
                     payload["additionalDirectories"] = json!(additional_directories);
                 }
+                if std::mem::take(&mut self.agent_auth.trust.grant_next) {
+                    payload["trustWorkspace"] = json!(true);
+                }
                 (WsRequestType::CreateSession, payload)
             }
             Effect::KillAgent { agent_id, .. } => (WsRequestType::KillAgent, json!({ "agentId": agent_id })),
@@ -215,6 +218,11 @@ impl State {
 
     /// The host's answer to an agent, session or switch command.
     pub(crate) fn agent_command_settled(&mut self, effect: Effect, result: Result<Option<Value>, WsError>) {
+        if let Err(e) = &result
+            && self.hold_command_for_trust(&effect, e)
+        {
+            return;
+        }
         if let Effect::DisposeEphemeralSession { session_id, .. } = &effect {
             self.forget_oneshot_session(session_id);
         }
