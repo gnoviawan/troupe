@@ -128,9 +128,9 @@ async fn a_ticket_outlives_its_last_subscriber_and_is_answered_after_reconnect()
 
 /// A turn, session or agent ending releases its tickets: nothing can answer
 /// them any more, a later answer reads `already_resolved`, and the session's
-/// slot is free, so the next approval is outstanding at once.
+/// next approval is outstanding at once.
 #[tokio::test(start_paused = true)]
-async fn lifecycle_events_release_tickets_and_free_the_session_slot() {
+async fn lifecycle_events_release_tickets_and_take_the_next_one() {
     let events: [(&str, Option<&str>, Value); 4] = [
         ("acp:prompt_complete", Some(SESSION), json!({"sessionId": SESSION, "turnId": "turn-1"})),
         ("acp:session_closed", Some(SESSION), json!({"agentId": TICKET_AGENT, "sessionId": SESSION})),
@@ -145,7 +145,7 @@ async fn lifecycle_events_release_tickets_and_free_the_session_slot() {
         permission_request(&host, "perm-2", TICKET_AGENT, SESSION);
         question_request(&host, "q-1", TICKET_AGENT, SESSION);
         assert!(outstanding(&host, "perm-1"), "{type_}");
-        assert!(!outstanding(&host, "perm-2"), "{type_}: the second waits in the queue");
+        assert!(outstanding(&host, "perm-2"), "{type_}");
 
         tokio::time::sleep(LONG_WAIT).await;
         host.relay.emit(&AcpEvent {
@@ -154,7 +154,7 @@ async fn lifecycle_events_release_tickets_and_free_the_session_slot() {
             payload,
         });
 
-        assert!(!outstanding(&host, "perm-1"), "{type_}");
+        assert!(!outstanding(&host, "perm-1") && !outstanding(&host, "perm-2"), "{type_}");
         assert!(!question_outstanding(&host, "q-1"), "{type_}");
         for request_id in ["perm-1", "perm-2"] {
             let late = respond(&mut conn, request_id, request_id).await;
@@ -164,7 +164,7 @@ async fn lifecycle_events_release_tickets_and_free_the_session_slot() {
         assert_eq!(late["err"]["code"], "already_resolved", "{type_}: {late}");
 
         permission_request(&host, "perm-next", TICKET_AGENT, SESSION);
-        assert!(outstanding(&host, "perm-next"), "{type_}: the freed slot takes the next approval");
+        assert!(outstanding(&host, "perm-next"), "{type_}");
         let next = respond(&mut conn, "next", "perm-next").await;
         assert_eq!(next["ok"], true, "{type_}: {next}");
     }

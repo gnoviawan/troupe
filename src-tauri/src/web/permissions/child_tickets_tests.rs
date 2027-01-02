@@ -65,6 +65,7 @@ async fn an_open_child_request_keeps_no_answer_from_the_next_turn() {
     // So does an orchestrated sub-agent, which asks as its own agent.
     let mut other = request("other", false);
     other["agentId"] = json!("b");
+    other["turnId"] = json!("t3");
     permissions.register_event(&other);
 
     for id in ["other", "own", "kid"] {
