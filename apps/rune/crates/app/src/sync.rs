@@ -991,7 +991,7 @@ impl State {
             } => self.acp_step(model::acp::Event::AgentsWatchState(state)),
             Output::WatchDelta {
                 watch: WsWatchName::Agents,
-                mut delta,
+                delta,
                 ..
             } if crate::settings_accounts::live::is_usage_push(&delta) => self.usage_pushed(delta),
             Output::WatchDelta {
