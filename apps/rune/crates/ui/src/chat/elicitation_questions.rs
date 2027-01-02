@@ -17,7 +17,7 @@ use theme::icons as i;
 use super::Lenses;
 use super::elicitation::{Field, Form, Hooks};
 use super::prompt_card::{Weight, answer, panel, small};
-use super::question_card::{Choice, Mark, choice, choices, folded, footer, header, no_choices, own_answer, page_button, prompt, resume_button, send, window_button};
+use super::question_card::{Choice, Mark, choice, choices, folded, header, no_choices, own_answer, page_button, prompt, resume_button, send, window_button};
 use crate::base::diff_stat_counts::tabular;
 use crate::type_::{TEXT_BASE, TEXT_SM};
 
@@ -110,6 +110,9 @@ impl Form {
     pub fn question_skip(&mut self, shape: &Shape) -> Option<Map<String, Value>> {
         let total = shape.questions.len();
         let q = shape.questions.get(self.step.min(total.saturating_sub(1)))?;
+        if super::opencode_asks::must_answer(q) {
+            return None;
+        }
         self.skipped.insert(q.name.clone());
         if self.step + 1 >= total {
             return Some(answers(shape, self, Some(&q.name)));
@@ -239,6 +242,13 @@ fn on_key<S: 'static>(s: &mut S, key: &KeyEvent, tx: &mut Tx, cx: &Ctx<S>) -> bo
         return false;
     }
     if matches!(key.key, Key::Escape) {
+        if super::opencode_asks::stops(&cx.shape.questions) {
+            // Cancelling would end the turn, so Escape only folds the card.
+            log::info!("[chat] elicitation questions minimised");
+            (cx.hooks.form)(s, &cx.id).minimized = true;
+            tx.focus("elicitation-q-resume".to_owned(), true);
+            return true;
+        }
         log::info!("[chat] elicitation cancelled");
         (cx.lenses.step)(s, Event::RespondElicitation(cx.id.clone(), "cancel".into(), None));
         return true;
@@ -393,9 +403,17 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         tx.focus("elicitation-q-resume".to_owned(), true);
     }));
     let cancel = cx.clone();
-    controls.push(window_button(t, &i::X, "Cancel", phone).key("elicitation-q-cancel").on_press(move |s: &mut S| {
+    let stops = super::opencode_asks::stops(&cx.shape.questions);
+    let dismiss = if stops { answer(t, super::opencode_asks::DISMISS, Weight::Refuse, phone).build(t) } else { window_button(t, &i::X, "Cancel", phone) };
+    let dismiss = dismiss.key("elicitation-q-cancel").on_press(move |s: &mut S| {
         (cancel.lenses.step)(s, Event::RespondElicitation(cancel.id.clone(), "cancel".into(), None));
-    }));
+    });
+    let mut buttons = Vec::new();
+    if stops {
+        buttons.push(dismiss);
+    } else {
+        controls.push(dismiss);
+    }
 
     let notes: Vec<&str> = note.as_deref().into_iter().chain(multi.then_some("Select all that apply.")).collect();
     let asked = prompt(t, (title != heading).then_some(title.as_str()), text(heading.clone()).key("elicitation-q-heading"), &notes, phone);
@@ -451,7 +469,9 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         None
     };
     let skip = cx.clone();
-    let mut buttons = vec![answer(t, "Skip", Weight::Quiet, phone).build(t).key("elicitation-q-skip").on_press(move |s: &mut S| skip.skip(s))];
+    if !super::opencode_asks::must_answer(&q) {
+        buttons.push(answer(t, "Skip", Weight::Quiet, phone).build(t).key("elicitation-q-skip").on_press(move |s: &mut S| skip.skip(s)));
+    }
     if count > 0 {
         let label = if last { submit_label(&track) } else { "Next".to_owned() };
         let next = cx.clone();
@@ -461,7 +481,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     // With no options (a text answer only) Skip takes focus: the field would raise a phone's
     // keyboard unasked.
     let first = if q.options.is_empty() { "elicitation-q-skip".to_owned() } else { option_key(&q.name, 0) };
-    let card = shell.child(header(t, &marks, controls, phone)).child(body).child(footer(t, count, status, buttons, phone));
+    let card = shell.child(header(t, &marks, controls, phone)).child(body).child(super::question_card::footer_with(t, count, status, buttons, phone, if stops { "esc hide" } else { "esc close" }));
     let (acp, request) = (cx.lenses.acp, id.to_owned());
     let session = move |s: &S| acp(s).pending_elicitations.values().find(|e| e.request_id == request).map(|e| e.session_id.clone());
     panel(t, focus_on_appear(card, format!("elicitation-{id}"), session, first, cx.lenses))

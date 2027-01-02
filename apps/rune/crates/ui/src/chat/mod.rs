@@ -39,6 +39,8 @@ pub mod lifecycle;
 pub mod lightbox;
 mod marks;
 pub mod notice;
+pub mod opencode_asks;
+pub mod opencode_tools;
 pub mod plan;
 mod older_status;
 mod past_agents;

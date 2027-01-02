@@ -80,3 +80,19 @@ impl Live {
         state.roots.get(session).cloned()
     }
 }
+
+/// A running adapter of `agent_id` for tests outside the adapter.
+#[cfg(test)]
+pub(crate) fn live_for_test(agent_id: &str, sessions: &[&str]) -> Arc<Live> {
+    let live = register(&Launch { agent_id: agent_id.to_string(), ..Launch::default() });
+    live.set_version("2.7.0");
+    sessions.iter().for_each(|session| live.opened(session));
+    live
+}
+
+#[cfg(test)]
+impl Live {
+    pub(crate) fn adopt_for_test(&self, child: &str, root: &str) {
+        self.child(child, root);
+    }
+}

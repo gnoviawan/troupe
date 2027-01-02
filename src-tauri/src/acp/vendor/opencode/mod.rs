@@ -652,3 +652,6 @@ fn mode_in(value: &Value) -> Option<String> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use live::live_for_test;

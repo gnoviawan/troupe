@@ -668,10 +668,18 @@ impl State {
             (Caller::HistoryOpen(id), outcome) => self.on_history_agent(id, outcome, fx),
             (Caller::OneShot(id), outcome) => self.on_oneshot_agent(id, outcome, fx),
             (Caller::Prepare(id), outcome) => self.on_prepare_agent(id, outcome, fx),
-            (Caller::Switch(id), outcome) => self.on_switch_agent(id, outcome, fx),
+            (Caller::Switch(id), outcome) => {
+                let waiter = Waiter { caller: Caller::Switch(id), ..waiter };
+                if let Some((_, outcome)) = self.opencode_switch_agent(waiter, outcome, fx) {
+                    self.on_switch_agent(id, outcome, fx);
+                }
+            }
         }
     }
 }
+
+#[path = "opencode_switch.rs"]
+mod opencode_switch;
 
 #[cfg(test)]
 #[path = "ensure_tests.rs"]
