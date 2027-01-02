@@ -166,3 +166,20 @@ export function discussionSection({ reviews, comments, headSha }) {
     .filter((line, i, all) => line !== '' || all[i - 1] !== '')
     .join('\n')
 }
+
+// The first `max` characters of a diff that is too long for the prompt.
+export const truncateDiff = (text, max) =>
+  text.length > max ? `${text.slice(0, max)}\n…[truncated]\n` : text
+
+// The diff with the widest context that fits in `max`. A diff that is too long
+// even with the narrowest context is truncated here: GitHub refuses to serve
+// the diff of a PR with more than 300 files or 20,000 lines.
+// `diffWith(unified)` returns the diff with that many lines of context.
+export function fitDiff(diffWith, max) {
+  let text = ''
+  for (const unified of [15, 8, 3]) {
+    text = diffWith(unified)
+    if (text.length <= max) return { text, unified }
+  }
+  return { text: truncateDiff(text, max), unified: 3 }
+}

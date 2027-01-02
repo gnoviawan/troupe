@@ -33,11 +33,13 @@ import { fileURLToPath } from 'node:url'
 import { createSdkMcpServer, query, tool } from '@anthropic-ai/claude-agent-sdk'
 import { z } from 'zod'
 import {
+  fitDiff,
   hasBotReview,
   MARKER_PREFIX,
   REVIEWS_PER_PAGE,
   reviewOutcome,
-  shouldTryNextKey
+  shouldTryNextKey,
+  truncateDiff
 } from './reviews.mjs'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
@@ -154,8 +156,7 @@ async function loadDiff() {
   const response = await gh(`/repos/${repo}/pulls/${prNumber}`, {
     headers: { accept: 'application/vnd.github.diff' }
   })
-  const text = await response.text()
-  return text.length > MAX_DIFF_CHARS ? `${text.slice(0, MAX_DIFF_CHARS)}\n…[truncated]\n` : text
+  return truncateDiff(await response.text(), MAX_DIFF_CHARS)
 }
 
 const git = (...args) =>
@@ -166,10 +167,10 @@ async function loadContextDiff() {
   if (baseSha !== '') {
     try {
       const mergeBase = git('merge-base', baseSha, headSha).trim()
-      for (const unified of [15, 8, 3]) {
-        const text = git('diff', `-U${unified}`, '--no-color', mergeBase, headSha)
-        if (text.length <= MAX_DIFF_CHARS) return { text, unified }
-      }
+      return fitDiff(
+        (unified) => git('diff', `-U${unified}`, '--no-color', mergeBase, headSha),
+        MAX_DIFF_CHARS
+      )
     } catch (error) {
       console.log(
         `local diff unavailable (${String(error.message).split('\n')[0]}); using API diff`

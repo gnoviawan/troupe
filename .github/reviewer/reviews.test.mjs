@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
   discussionSection,
+  fitDiff,
   hasBotReview,
   MARKER_PREFIX,
   MAX_DISCUSSION_CHARS,
@@ -272,4 +273,14 @@ test('drops the oldest comments first when the section is too long', () => {
   assert.match(section, /29:x/)
   assert.doesNotMatch(section, />\n0:x/)
   assert.match(section, /older comments left out/)
+})
+
+test('a diff gets the widest context that fits', () => {
+  const diffWith = (unified) => 'x'.repeat(unified * 10)
+  assert.deepEqual(fitDiff(diffWith, 100), { text: 'x'.repeat(80), unified: 8 })
+})
+
+test('a diff too long for any context is truncated', () => {
+  const diffWith = (unified) => `${unified}`.repeat(100)
+  assert.deepEqual(fitDiff(diffWith, 5), { text: '33333\n…[truncated]\n', unified: 3 })
 })
