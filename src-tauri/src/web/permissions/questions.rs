@@ -336,6 +336,16 @@ impl QuestionRendezvous {
         self.release_where(|ticket| ticket.agent_id == *agent_id)
     }
 
+    /// Drop the tickets of `session_id` that end with a turn of `agent_id`
+    /// (of any agent without one). A native subagent's stay.
+    pub fn release_turn(&self, session_id: &str, agent_id: Option<&AgentId>) -> usize {
+        self.release_where(|ticket| {
+            ticket.session_id == session_id
+                && agent_id.is_none_or(|agent_id| ticket.agent_id == *agent_id)
+                && !crate::acp::session::child_requests::outlives_turn(&ticket.request)
+        })
+    }
+
     fn release_where(&self, matches: impl Fn(&QuestionTicket) -> bool) -> usize {
         let mut tickets = self.tickets.lock();
         let released: Vec<String> = tickets

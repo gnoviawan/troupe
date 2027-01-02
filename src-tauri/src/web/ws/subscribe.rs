@@ -38,8 +38,8 @@ pub(super) fn spawn_event_forwarder(mut stream: EventStream, out_tx: OutboundSen
 }
 
 /// Add the session's still-pending prompts to a subscribe or snapshot reply:
-/// `pendingPermissions` (queue order), `pendingQuestions`,
-/// `pendingElicitations`, `pendingMcpInstalls` (registration order) and
+/// `pendingPermissions`, `pendingQuestions`, `pendingElicitations`,
+/// `pendingMcpInstalls` (registration order) and
 /// `pendingConsents` (the host's own browser and Computer Use requests, a list
 /// of its own because older clients read `pendingPermissions` as the agent's
 /// approvals), each the request payloads as published. Read AFTER the subscription registered:

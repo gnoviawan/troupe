@@ -234,6 +234,18 @@ impl ToolPolicies {
         self.auto_approved.entry(session_id).or_default();
     }
 
+    pub(super) fn is_auto_approved(&self, session_id: &str) -> bool {
+        self.auto_approved.contains_key(session_id)
+    }
+
+    pub(super) fn any_auto_approved(&self) -> bool {
+        !self.auto_approved.is_empty()
+    }
+
+    pub(super) fn has_allowlist(&self, session_id: &str) -> bool {
+        self.sessions.contains_key(session_id)
+    }
+
     /// Record the kind an auto-approved session's tool call reported.
     pub(super) fn note_auto_call(
         &mut self,

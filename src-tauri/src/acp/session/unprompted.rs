@@ -6,7 +6,8 @@
 //! for this, so the host derives it from the updates themselves. A session is
 //! working from the first such update until no tool call it started outside a
 //! turn is still pending or in progress and no update arrived for
-//! [`UNPROMPTED_QUIET`].
+//! [`UNPROMPTED_QUIET`]. When the agent says that its turn ended (Claude's raw
+//! `result` message), the work ends then and the timer is only the fallback.
 //!
 //! Only real work counts: streamed message or thought text, or a tool call
 //! that is pending or in progress. State updates (commands, modes, usage,
@@ -38,17 +39,26 @@ pub(crate) const UNPROMPTED_QUIET: Duration = Duration::from_secs(30);
 /// last update. Claude Code sends a keep-alive every 30 s while a command runs.
 pub(crate) const UNPROMPTED_STALE: Duration = Duration::from_secs(10 * 60);
 
+/// How long work stays after the agent said its turn ended: the adapter may
+/// still send the last words of that turn.
+pub(crate) const UNPROMPTED_SETTLE: Duration = Duration::from_millis(500);
+
 /// One session's work outside a prompt turn.
 #[derive(Debug)]
 struct Work {
     /// Tool calls reported pending or in progress and not finished since.
     open_tool_calls: HashSet<String>,
     last_update: Instant,
+    /// The agent said its turn ended.
+    ended: Option<Instant>,
 }
 
 impl Work {
     /// When the session stops working unless another update arrives.
     fn deadline(&self) -> Instant {
+        if let Some(ended) = self.ended {
+            return ended + UNPROMPTED_SETTLE;
+        }
         let hold = if self.open_tool_calls.is_empty() {
             UNPROMPTED_QUIET
         } else {
@@ -140,6 +150,7 @@ impl UnpromptedWork {
                 Work {
                     open_tool_calls,
                     last_update: now,
+                    ended: None,
                 },
             );
             self.wake.notify_one();
@@ -149,6 +160,8 @@ impl UnpromptedWork {
             Effect::Activity => {}
             Effect::Opened(id) => {
                 work.open_tool_calls.insert(id);
+                // A new call is new work.
+                work.ended = None;
             }
             Effect::Closed(id) => {
                 // A finished call that was not open (a republished status) is
@@ -170,6 +183,16 @@ impl UnpromptedWork {
         }
         work.last_update = now;
         false
+    }
+
+    /// The agent said the turn it ran on its own in `session_id` ended. The
+    /// sweeper reports the end after [`UNPROMPTED_SETTLE`].
+    pub(crate) fn finish(&mut self, session_id: &str, now: Instant) {
+        if let Some(work) = self.sessions.get_mut(session_id) {
+            work.open_tool_calls.clear();
+            work.ended = Some(now);
+            self.wake.notify_one();
+        }
     }
 
     /// End `session_id`'s work: a prompt turn begins or the session closes.

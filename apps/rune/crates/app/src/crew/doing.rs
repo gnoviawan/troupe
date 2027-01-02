@@ -142,7 +142,10 @@ pub(super) fn has_begun(s: &State, chat: &str, turn: &str) -> bool {
     let acp = &s.session.chat.acp;
     let asked = acp.messages.get(chat).and_then(|messages| messages.iter().rfind(|m| m.role == Role::User));
     let Some(asked) = asked.filter(|m| crew_posts::turn_id(&m.id).as_deref() == Some(turn)) else { return false };
-    let made = |tool: &Object| tool.get("timestamp").and_then(Value::as_f64).is_some_and(|at| at >= asked.timestamp);
+    let made = |tool: &Object| {
+        let at = tool.get("timestamp").and_then(Value::as_f64);
+        at.is_some_and(|at| at >= asked.timestamp) && !model::acp::tool_extras::is_trace(tool)
+    };
     acp.tool_calls.get(chat).is_some_and(|tools| tools.iter().any(made))
 }
 

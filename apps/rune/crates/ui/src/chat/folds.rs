@@ -60,8 +60,8 @@ pub(super) fn fold(rows: Vec<Row>, messages: &[ChatMessage], runs: &[Vec<String>
                     continue;
                 }
             }
-            RowKind::Reply { .. } if run.is_some() => continue,
-            RowKind::Reply { .. } | RowKind::Fold { .. } | RowKind::Switch(_) | RowKind::Worktree => {}
+            RowKind::Reply { .. } | RowKind::Trace(_) if run.is_some() => continue,
+            RowKind::Reply { .. } | RowKind::Trace(_) | RowKind::Fold { .. } | RowKind::Switch(_) | RowKind::Worktree => {}
         }
         out.push(row);
     }

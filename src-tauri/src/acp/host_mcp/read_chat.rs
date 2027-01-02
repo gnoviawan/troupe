@@ -300,7 +300,13 @@ fn tool_lines(records: &[PersistedEventRecord]) -> Vec<(u64, u64, String)> {
         let text = |key: &str| tool.get(key).and_then(Value::as_str).map(str::to_string);
         call.kind = text("kind").or(call.kind.take());
         call.status = text("status").or(call.status.take());
-        if let Some(locations) = tool.get("locations").and_then(Value::as_array) {
+        let claimed = crate::acp::session_persistence::tool_extras::keeps_claimed_paths_of(
+            key == "update",
+            tool,
+            call.kind.as_deref(),
+            !call.paths.is_empty(),
+        );
+        if let Some(locations) = tool.get("locations").and_then(Value::as_array).filter(|_| !claimed) {
             call.paths = locations
                 .iter()
                 .filter_map(|location| location.get("path").and_then(Value::as_str))

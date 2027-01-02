@@ -119,6 +119,9 @@ export const cases = [
     rules: 'allButEdits',
     call: touch
   },
+  // The mode a person may choose together with the yes to a plan.
+  { name: 'a command in the mode that asks for nothing', mode: 'bypassPermissions', call: touch },
+  { name: 'an edit in the mode that asks for nothing', mode: 'bypassPermissions', call: write },
   {
     ...helper('', touch),
     name: 'a command of a sub-agent with an allow rule',

@@ -156,6 +156,7 @@ pub(crate) fn apply_rfd(
         return;
     };
     if let Some(usage) = usage {
+        record.caps.usage = true;
         let current = record.usage.get_or_insert_with(SubagentUsage::default);
         current.input_tokens = usage.input_tokens.or(current.input_tokens);
         current.output_tokens = usage.output_tokens.or(current.output_tokens);

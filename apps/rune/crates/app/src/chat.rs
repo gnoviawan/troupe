@@ -173,6 +173,8 @@ pub struct ChatUi {
     pub(crate) opens: crate::client_reports::ChatOpens,
     /// Restored tabs' opens, their failures and the stopped chats' automatic resumes.
     pub restore: crate::chat_restore::ChatRestore,
+    /// The fork the host is making.
+    pub(crate) fork: Option<crate::chat_fork::Forking>,
 }
 
 /// `ACP_EVENTS` to store action, for the session events the model handles.
@@ -195,6 +197,7 @@ fn action(kind: WsEventType) -> Option<&'static str> {
         WsEventType::QuestionRequest => "_onQuestionRequest",
         WsEventType::QuestionCancelled => "_onQuestionCancelled",
         WsEventType::ElicitationRequest => "_onElicitationRequest",
+        WsEventType::ElicitationCancelled => "_onElicitationCancelled",
         WsEventType::BrowserTicketClosed => "_onBrowserTicketClosed",
         WsEventType::PromptComplete => "_onPromptComplete",
         WsEventType::AgentWorking => "_onAgentWorking",
@@ -548,6 +551,7 @@ impl State {
 
     /// Applies one model event and runs its effects.
     pub fn acp_step(&mut self, event: Event) {
+        self.before_acp_step();
         let v2 = self.settings.get(model::settings::acp_v2::SETTING);
         if self.session.chat.acp.book.acp_v2_agents != *v2 {
             self.session.chat.acp.book.acp_v2_agents = v2.clone();
@@ -611,6 +615,7 @@ impl State {
                         notice.rejected = true;
                     }
                 }
+                Effect::ActionRejected { request: Some(0), .. } if self.handoff_covers_refusal() => {}
                 Effect::ActionRejected { message, request }
                     if self.accounts_ui.auth_rejection || self.agent_auth.response_rejection || self.mcp_rejected(&message) || self.resume_rejected(request) => {}
                 Effect::ActionRejected { message, .. } => {
@@ -658,6 +663,7 @@ impl State {
                 }
             }
         }
+        self.after_acp_step();
         self.settle_manual_catalog_refreshes();
         self.agent_auth_prune();
         self.arm_when_turn_cleared();

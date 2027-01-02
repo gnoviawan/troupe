@@ -16,7 +16,7 @@ use crate::automation::initiative::is_begun_alone;
 use crate::crew::follow_up::{request_of, EDIT_TURN};
 use crate::crew::from_phone::is_from_phone;
 use crate::crew::rooms::installed;
-use crate::crew::rooms::model::{chat_turn_id, turn_of_chat_turn, TurnState};
+use crate::crew::rooms::model::{turn_of_chat_turn, TurnState};
 use crate::crew::rooms::sink::goes_on;
 use crate::crew::rooms::steps::{steps, Step};
 use crate::crew::rooms::store::cut;
@@ -495,15 +495,16 @@ impl RoomsEngine {
             let questions = questions.as_ref();
             questions.is_some_and(|questions| !questions.pending_requests(chat).is_empty())
         };
+        let root = self.sink.open_root(chat);
         let entry = match late {
             Some(late) => late.entry.or_else(|| {
                 // Only a question makes the entry, not the end of one.
                 asks_now().then(|| self.late_entry(chat)).flatten()
             }),
-            None => self
-                .sink
-                .open_root(chat)
-                .and_then(|root| turn_of_chat_turn(&root).map(str::to_string)),
+            None => root
+                .as_deref()
+                .and_then(turn_of_chat_turn)
+                .map(str::to_string),
         };
         let Some(turn) = entry else {
             return;
@@ -518,7 +519,7 @@ impl RoomsEngine {
                 if is_late {
                     return questions.pending_requests(chat).into_iter().next();
                 }
-                questions.oldest_of_turn(chat, &chat_turn_id(&turn))
+                questions.oldest_of_turn(chat, root.as_deref()?)
             });
             self.show_question(&turn, waiting.as_ref().map(question))
         };

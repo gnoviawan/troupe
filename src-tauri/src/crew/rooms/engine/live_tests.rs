@@ -161,7 +161,11 @@ async fn only_the_members_own_words_since_its_last_tool_call_show() {
     let says = |text: &str| host.sends("ana", &chunk("agent_message_chunk", text));
 
     host.sends("ana", &chunk("agent_thought_chunk", "Hidden: a thought. "));
-    says("I will look. ");
+    says("I will ");
+    let notice = crate::acp::session_trace::id(crate::acp::session_trace::Kind::Warning, "1");
+    let notice = crate::acp::session_trace::carrier(&notice, "Hidden: a notice", "", false, false);
+    host.sends("ana", &notice);
+    says("look. ");
     reader.reads(&turn.id, "I will look. ").await;
 
     host.sends(

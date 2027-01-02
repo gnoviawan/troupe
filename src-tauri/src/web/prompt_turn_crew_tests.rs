@@ -63,6 +63,20 @@ async fn member_chat_told_to(
     role: &str,
     others: Vec<Arc<dyn EventSink>>,
 ) -> Env {
+    let env = nobodys_chat(&format!("agent-{member}"), chat, others).await;
+    let crew = crate::crew::installed_for_test();
+    let view = crew
+        .upsert_member(crate::crew::test_member(member), Some(role.to_string()))
+        .unwrap();
+    let hired_at = view.state.member(member).unwrap().created_at;
+    crew.set_member_chat(&MemberId::parse(member).unwrap(), hired_at, Some(chat))
+        .unwrap();
+    env
+}
+
+/// A chat `chat` that is no member's, on a fake agent that keeps every prompt it
+/// receives.
+async fn nobodys_chat(agent: &str, chat: &str, others: Vec<Arc<dyn EventSink>>) -> Env {
     let dir = tempfile::tempdir().unwrap();
     let cwd = dir.path().join("cwd");
     std::fs::create_dir_all(&cwd).unwrap();
@@ -81,16 +95,9 @@ async fn member_chat_told_to(
     let mut sinks: Vec<Arc<dyn EventSink>> = vec![relay.clone(), RoomsSink::new()];
     sinks.extend(others);
     let acp = Arc::new(AcpManager::new(sinks));
-    let agent = AgentId(format!("agent-{member}"));
+    let agent = AgentId(agent.to_string());
     let prompts =
         acp.install_test_agent_capturing_prompts(agent.clone(), HashSet::from([chat.to_string()]));
-    let crew = crate::crew::installed_for_test();
-    let view = crew
-        .upsert_member(crate::crew::test_member(member), Some(role.to_string()))
-        .unwrap();
-    let hired_at = view.state.member(member).unwrap().created_at;
-    crew.set_member_chat(&MemberId::parse(member).unwrap(), hired_at, Some(chat))
-        .unwrap();
     Env {
         acp,
         relay,
@@ -204,6 +211,35 @@ impl Env {
             })
             .collect()
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn only_the_users_own_command_is_one_for_the_agent_of_a_member() {
+    let env = member_chat("turns-ugo", "chat-turns-ugo", "Ugo buys tea.").await;
+    let command = "/plugin install tea";
+    env.user_turn(command).await.unwrap();
+    env.host_turn(command).await.unwrap();
+
+    let received = env.received(2).await;
+    assert_eq!(received[0][0], command);
+    assert_eq!(
+        received[1][0],
+        "Another chat sent this:\n/plugin install tea"
+    );
+    let recorded = env.recorded_prompts().await;
+    assert_eq!(recorded, vec![vec![command.to_string()]; 2]);
+}
+
+/// Every chat another AI may write to, not only one of a member.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_text_of_another_chat_is_a_command_of_an_agent() {
+    let env = nobodys_chat("agent-of-nobody", "chat-of-nobody", Vec::new()).await;
+    env.host_turn("/plugin install tea").await.unwrap();
+
+    assert_eq!(
+        env.received(1).await,
+        [["Another chat sent this:\n/plugin install tea"]]
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

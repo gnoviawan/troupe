@@ -129,13 +129,21 @@ pub(super) fn frame(t: &Tokens, key: &str, [w, h]: [f32; 2]) -> El {
         .fill(t.colors.foreground.alpha(GROUND))
 }
 
-/// A place with a glyph in the middle.
-pub(super) fn marked(t: &Tokens, key: &str, place: [f32; 2], glyph: &'static rune::Icon, name: String) -> El {
+/// A place with a glyph in the middle, and the words `under` it.
+pub(super) fn marked(t: &Tokens, key: &str, place: [f32; 2], glyph: &'static rune::Icon, name: String, under: Option<&str>) -> El {
+    let glyph = icon(glyph, 16.0).color(t.colors.muted_foreground).a11y_hidden();
+    let words = |words: &str| {
+        text(words.to_owned()).font(TEXT_XS).color(t.colors.muted_foreground).single_line().truncate().max_w(place[0] - 16.0).a11y_hidden()
+    };
+    let face = match under {
+        Some(under) => col().gap(8.0).items_center().child(glyph).child(words(under)),
+        None => glyph,
+    };
     frame(t, key, place)
         .center()
         .help(name.clone())
         .label(name)
-        .child(icon(glyph, 16.0).color(t.colors.muted_foreground).a11y_hidden())
+        .child(face)
         .child(hairline(t, CORNER))
 }
 
@@ -151,7 +159,7 @@ pub fn picture<S: 'static>(t: &Tokens, key: &str, set: &Rc<[ChatImage]>, at: usi
         if failed {
             return not_read(t, key, &name, source, from, alone);
         }
-        return marked(t, key, place(None, alone), &i::IMAGE_ICON, name);
+        return marked(t, key, place(None, alone), &i::IMAGE_ICON, name, None);
     };
     let place = place(Some(size), alone);
     let [x, y, w, h] = drawn(size, place);

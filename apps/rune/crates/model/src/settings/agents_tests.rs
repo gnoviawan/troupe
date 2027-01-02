@@ -373,3 +373,30 @@ fn failed_background_checks_back_off_and_a_success_throttles() {
     assert_eq!(background_check_allowed_at(None, Some(10.0), 40), 10.0 + MIN_CHECK_INTERVAL_S, "capped");
     assert_eq!(background_check_allowed_at(Some(0.0), Some(5000.0), 1), 5060.0, "a later failure backs off from itself");
 }
+
+#[test]
+fn a_standalone_claude_install_does_not_mention_npm() {
+    use crate::setup::agents::{Status, detail};
+    let catalog = |needs: Value| json!({
+        "host": { "os": "linux", "arch": "x86_64", "runtimes": { "claudeCli": false } },
+        "agents": [{ "id": "claude-acp", "name": "Claude Agent", "version": "1", "status": "install-required", "runtimeRequirements": needs,
+            "distribution": { "npx": { "package": "@x/claude@1" }, "binary": { "linux-x86_64": { "cmd": "./claude-agent-acp", "archive": "https://x/a.tar.gz" } } } }]
+    });
+    let standalone = catalog(json!([]));
+    let entry = &resolve_catalog_entries(Some(&standalone), &[])[0];
+    assert!(entry.installable);
+    assert_eq!(detail(entry, Status::Installable), "Troupe downloads and installs it");
+    assert_eq!(warning_line(entry, Some(&standalone)).as_deref(), Some("Open Agent Chat and choose Install before first use."));
+
+    let npm = catalog(json!(["node", "npm"]));
+    let entry = &resolve_catalog_entries(Some(&npm), &[])[0];
+    assert!(entry.installable, "no external Claude CLI is needed");
+    assert_eq!(detail(entry, Status::Installable), "Troupe installs it with npm");
+
+    let mut ready = standalone.clone();
+    ready["agents"][0]["status"] = json!("ready");
+    ready["agents"][0]["installed"] = json!({ "command": "/s/claude-acp/claude-agent-acp", "args": [], "version": "1" });
+    let config = resolve_catalog_entries(Some(&ready), &[])[0].config.clone().expect("a launch config");
+    assert_eq!(config.command, "/s/claude-acp/claude-agent-acp");
+    assert!(config.args.is_empty());
+}

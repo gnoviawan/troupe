@@ -249,6 +249,7 @@ export const WS_COMMAND_CLASSES: Readonly<
   list_sessions: ['read', null],
   register_discovered_session: ['command', 'payload'],
   import_agent_session: ['command', 'payload'],
+  fork_session: ['create', 'entity'],
   spawn_agent: ['create', 'entity'],
   list_claude_accounts: ['read', null],
   list_claude_usage: ['read', null],

@@ -203,8 +203,8 @@ fn the_card_comes_after_the_prompt_and_says_nothing_of_it() {
     }
 }
 
-/// In Crew the request with the AI's own answers has the teammate's head, and its no is not red. In
-/// Code it is the card every chat has.
+/// In Crew the request with the AI's own answers has the teammate's head, its no is not red, and it
+/// shows no JSON. In Code it is the card every chat has.
 #[test]
 fn a_request_with_the_ais_own_answers_is_the_teammates_in_crew() {
     let scenes = [(crew::own_answers_scene as fn(&mut State), true), (crew::code_own_answers_scene, false)];
@@ -220,6 +220,7 @@ fn a_request_with_the_ais_own_answers_is_the_teammates_in_crew() {
             let ink = said("Never allow").expect("the AI's own no").text_color;
             assert_eq!(ink == Some(red), !in_crew, "{size:?}");
             assert!(present(&rt, "permission-always-note"));
+            assert_eq!(present(&rt, "permission-arguments"), !in_crew, "the JSON of the call: {size:?}");
         }
     }
 }

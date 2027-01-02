@@ -10,6 +10,7 @@
 //! | 3 | Open the chat for the place, a new one when there is none, its session is gone or a new topic began ([`super::topic`]) | The crew record gets the chat before anybody writes in it | As 2. The next turn finds the chat, still empty, and opens another |
 //! | 4 | Write the texts and put the files in the member's home. They go by what this very chat holds | `ends_it` when they say that the member's reaction ends the matter | As 2 |
 //! | 5 | Prompt. The agent takes it | `chat_id`, `chat_turn_id`: from here on the chat has heard what was posted up to `start_rev` | As 2, and Try again says in the same chat that it is a second try |
+//! | 5 | The agent says that it had lost the chat before the prompt, and the chat has nothing of it ([`super::lost_session`]) | `chat_id` and `chat_turn_id` go; 2 to 5 once more, under another `chat_turn_id`, and no third time | As 2 |
 //! | 6 | The member works. It hands off, asks, and waits for answers | `worked` with its first tool, hand-offs, `question`; requests in their own ledger | As 2. What it asked is over |
 //! | 7 | The turn ends, also after the host moved the chat to another account | `done` and the last words, or `failed` or `stopped` | The answer is in the chat only; as 2 |
 //! | 8 | The chat goes on: a sub-agent reports, an edited draft goes out | An entry of its own ([`super::late`]), from its first words or question on | Fails that entry. An owed report comes again and gets a new one |
@@ -63,23 +64,44 @@ use crate::crew::skills::own_words;
 use crate::crew::MemberId;
 use crate::web::prompt_turn::complete_prompt_turn;
 
+/// What became of a turn that a chat got.
+pub(super) enum Went {
+    Over(Outcome),
+    /// See [`super::lost_session`].
+    NeverRan,
+}
+
 impl RoomsEngine {
     pub(super) async fn deliver(
         self: &Arc<Self>,
         turn: &Turn,
         cancel: &CancellationToken,
     ) -> Outcome {
-        let started = match self.post(turn, cancel).await {
+        let chat_turn = chat_turn_id(&turn.id);
+        match self.try_in_chat(turn, &chat_turn, cancel).await {
+            Went::Over(outcome) => outcome,
+            Went::NeverRan => self.once_more(turn, cancel).await,
+        }
+    }
+
+    /// Runs `turn` in the member's chat, which has it as `root`.
+    pub(super) async fn try_in_chat(
+        self: &Arc<Self>,
+        turn: &Turn,
+        root: &str,
+        cancel: &CancellationToken,
+    ) -> Went {
+        let started = match self.post(turn, root, cancel).await {
             Ok(started) => started,
-            Err(outcome) => return outcome,
+            Err(outcome) => return Went::Over(outcome),
         };
         let Some(running) = started.running else {
             log::warn!("[crew-rooms] the chat already had turn {}", turn.id);
-            return Outcome::Ended(End::Failed("turn_failed"));
+            return Went::Over(Outcome::Ended(End::Failed("turn_failed")));
         };
         let chat = &started.chat.0;
         self.keep_ran_on(turn, &started.agent, &started.chat).await;
-        match self.store.accepted(&turn.id, chat) {
+        match self.store.accepted_as(&turn.id, chat, root) {
             Ok(Some(turn)) => {
                 log_turn("started", &turn);
                 self.send_changes(&[turn]);
@@ -92,12 +114,11 @@ impl RoomsEngine {
                 );
                 // Saved with the end instead.
                 if let Some(active) = self.active.lock().get_mut(&turn.id) {
-                    active.unsaved_chat = Some(chat.clone());
+                    active.unsaved = Some((chat.clone(), root.to_string()));
                 }
             }
         }
-        let root = chat_turn_id(&turn.id);
-        let end = self.sink.end_of(chat, &root);
+        let end = self.sink.end_of(chat, root);
         // Detached: a turn that outlives the wait still ends and frees the
         // chat.
         let acp = Arc::clone(&self.acp);
@@ -107,10 +128,10 @@ impl RoomsEngine {
         let out_of_time = || {
             // The group still gets what the member says from now on.
             if turn.group_id.is_some() {
-                self.sink.outlives_its_turn(chat, &root);
+                self.sink.outlives_its_turn(chat, root);
             }
-            self.sink.lets_others_go(chat, &root);
-            Outcome::Ended(End::Failed(STILL_WORKING))
+            self.sink.lets_others_go(chat, root);
+            Went::Over(Outcome::Ended(End::Failed(STILL_WORKING)))
         };
         let mut asked_to_stop = false;
         let ended = loop {
@@ -121,31 +142,36 @@ impl RoomsEngine {
                 ended = &mut ending => break ended,
                 () = cancel.cancelled(), if !asked_to_stop => {
                     asked_to_stop = true;
-                    self.stop_chat(turn, &started.agent, &started.chat).await;
+                    self.stop_chat(root, &started.agent, &started.chat).await;
                 }
                 () = &mut time_limit => return out_of_time(),
             }
         };
+        if let Ok(Err(error)) = &ended {
+            if self.never_ran(turn, (chat, root), error, cancel).await {
+                return Went::NeverRan;
+            }
+        }
         let cut_off = !matches!(&ended, Ok(Ok(reason)) if *reason != StopReason::Cancelled);
         if cut_off && !self.is_shutting_down() {
             let moved = tokio::select! {
-                moved = self.after_move(&root, chat, end, cancel) => moved,
+                moved = self.after_move(root, chat, end, cancel) => moved,
                 () = &mut time_limit => return out_of_time(),
             };
             if let Some((end, _)) = moved {
-                return Outcome::Ended(end);
+                return Went::Over(Outcome::Ended(end));
             }
         }
-        Outcome::Ended(match ended {
+        Went::Over(Outcome::Ended(match ended {
             Ok(Ok(reason)) if reason != StopReason::Cancelled => {
-                End::Done(self.reply(chat, root).await)
+                End::Done(self.reply(chat, root.to_string()).await)
             }
             _ if self.is_shutting_down() => End::Failed("host_stopped"),
             // Someone stopped it, here or in the chat itself.
             Ok(Ok(_)) => End::Stopped,
             Ok(Err(error)) => in_circles(&error).map_or(End::Failed("turn_failed"), End::InCircles),
             Err(_) => End::Failed("turn_failed"),
-        })
+        }))
     }
 
     /// Keeps which AI and model give the answer. The member may get another one
@@ -162,10 +188,12 @@ impl RoomsEngine {
         }
     }
 
-    /// Hands the turn to the member's chat, with one try at a busy one.
+    /// Hands the turn to the member's chat as `chat_turn`, with one try at a busy
+    /// one.
     async fn post(
         self: &Arc<Self>,
         turn: &Turn,
+        chat_turn: &str,
         cancel: &CancellationToken,
     ) -> Result<Started, Outcome> {
         let failed = |reason| Outcome::Ended(End::Failed(reason));
@@ -241,7 +269,7 @@ impl RoomsEngine {
             content,
             pictures: files.pictures,
             record,
-            turn_id: chat_turn_id(&turn.id),
+            turn_id: chat_turn.to_string(),
             origin: turn.origin(),
             sent_for: Some(turn.sent_for()),
             said: self.said(turn),
@@ -317,16 +345,16 @@ impl RoomsEngine {
         }
     }
 
-    /// Cancels the turn in its chat, when that is what the chat runs. The
-    /// chat's driver compares the turn again as it cancels.
-    pub(super) async fn stop_chat(&self, turn: &Turn, agent: &AgentId, chat: &SessionId) {
-        if self.sink.running_turn(&chat.0) != Some(chat_turn_id(&turn.id)) {
+    /// Cancels the turn `chat_turn` in its chat, when that is what the chat runs.
+    /// The chat's driver compares the turn again as it cancels.
+    pub(super) async fn stop_chat(&self, chat_turn: &str, agent: &AgentId, chat: &SessionId) {
+        if self.sink.running_turn(&chat.0).as_deref() != Some(chat_turn) {
             return;
         }
-        let turn_id = chat_turn_id(&turn.id);
+        let turn_id = chat_turn.to_string();
         let cancelled = self.acp.cancel_turn(agent, chat.clone(), turn_id).await;
         if cancelled.is_err() {
-            log::warn!("[crew-rooms] turn {} did not take the cancel", turn.id);
+            log::warn!("[crew-rooms] {chat_turn} did not take the cancel");
         }
     }
 

@@ -1,6 +1,7 @@
 use super::exit::announced_reason;
 use super::*;
 use crate::acp::agent_process::TreeKillAgent;
+use crate::acp::session::child_requests::ChildRequestKind;
 use crate::acp::session::RequestElicitationRoute;
 use crate::acp::v2_bridge::wire::{find_program_of, Offer};
 
@@ -31,6 +32,7 @@ pub(super) fn run_agent(
     sessions: SubagentSessions,
 ) {
     warn_if_pidfd_reaper();
+    let _claude_status = super::claude_status::Attached::of(&agent_id);
     // True once `initialize` succeeded and the agent was surfaced to the
     // renderer via `acp:agent_spawned`. We only emit disconnect/error events
     // for agents the renderer actually saw (L4/F5).
@@ -317,7 +319,12 @@ fn v2_offer(
     if !profile.offers_v2 {
         return None;
     }
-    let initialize = host_initialize(allow_terminal, profile.native_subagents).ok()?;
+    let initialize = host_initialize(
+        allow_terminal,
+        profile.native_subagents,
+        super::prompt_suggestions::enabled(),
+    )
+    .ok()?;
     let Some(limit) = v2_offer_limit(profile.init_timeout, profile.exit_grace) else {
         log::warn!(
             "[acp-v2] the start timeout of {:?} leaves no time to offer ACP v2",
@@ -555,6 +562,7 @@ pub(super) async fn handle_session_notification(
         );
         return Ok(());
     }
+    super::claude_status::note_update(agent_id, &notification, |s| state.lock().is_turn_active(s));
     client::emit_session_update(sinks, agent_id, notification);
     Ok(())
 }
@@ -691,10 +699,14 @@ pub(super) async fn drive_connection(
     }
     // `TreeKillAgent` is `AcpAgent` on unix; on Windows it puts the agent in a
     // kill-on-close Job Object so killing it also reaps self-spawned workers.
+    let claude = super::claude_signals::adapter(&config, &agent_id, persistence.as_ref());
+    let signals = claude.is_some();
     let agent = TreeKillAgent::new(server)
         .with_exit_grace(profile.exit_grace)
+        .with_claude_oneshot_auth(profile.takes_ask_rules)
         .with_v2_offer(v2_offer)
         .with_vendor(vendor)
+        .with_filter(claude)
         .with_debug(
             move |line: &str, direction: LineDirection| match direction {
                 LineDirection::Stderr => {
@@ -746,6 +758,12 @@ pub(super) async fn drive_connection(
             host_plan_server.clone(),
             agent_id.clone(),
         )));
+    let _child_requests = profile
+        .native_subagents
+        .then(|| super::child_requests::watch(&driver_state, &sinks, &agent_id));
+    if super::gates::is_claude_agent_acp(&config) {
+        driver_state.lock().subagent_records().set_no_native_usage();
+    }
     let notif_plan_server = host_plan_server.clone();
     // AD-8: capture persistence into the notification closure so the host can
     // gate `session_info_update` fan-out on `title_source`. When a background
@@ -772,6 +790,7 @@ pub(super) async fn drive_connection(
     let elicit_state = driver_state.clone();
     let quota_sinks = sinks.clone();
     let quota_agent_id = agent_id.clone();
+    let auth_agent_id = agent_id.clone();
     let complete_sinks = sinks.clone();
     let complete_agent_id = agent_id.clone();
     let complete_state = driver_state.clone();
@@ -820,6 +839,9 @@ pub(super) async fn drive_connection(
                     &raw_agent_id,
                     &raw.0,
                 ) {
+                    return Ok(agent_client_protocol::Handled::Yes);
+                }
+                if signals && super::claude_signals::deliver(&raw_state, raw_persistence.as_ref(), &raw_sinks, &raw_agent_id, &raw.0).await? {
                     return Ok(agent_client_protocol::Handled::Yes);
                 }
                 raw_state.lock().note_crew_notification(&raw.0);
@@ -879,6 +901,14 @@ pub(super) async fn drive_connection(
         .on_receive_notification(
             async move |update: super::quota::QuotaStatusUpdate, _cx| {
                 super::quota::deliver_quota(&codex_agent, &quota_sinks, &quota_agent_id, &update);
+                super::claude_status::deliver_quota(&quota_agent_id, &update.0);
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_notification(
+            async move |update: super::claude_status::AuthStatusUpdate, _cx| {
+                super::claude_status::deliver_auth(&auth_agent_id, &update);
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),
@@ -1063,20 +1093,20 @@ pub(super) async fn drive_connection(
                     state.signal_idle(&session_string);
                     state.signal_idle(session_id.0.as_ref());
                 }
-                let (request_id, turn_id) = {
+                let (request_id, turn_id, owned) = {
                     let mut state = perm_state.lock();
                     state.bind_tool_call(
                         tool_call.tool_call_id.0.to_string(),
                         session_string.clone(),
                     );
-                    (
-                        state.register_permission(
-                            session_string.clone(),
-                            tool_call.tool_call_id.0.to_string(),
-                            responder,
-                        ),
-                        state.active_turn_id(&session_string),
-                    )
+                    let request_id = state.register_permission(
+                        session_string.clone(),
+                        tool_call.tool_call_id.0.to_string(),
+                        responder,
+                    );
+                    let asker = Some(session_id.0.as_ref());
+                    let owned = super::child_requests::own(&mut state, &request_id, asker, ChildRequestKind::Permission);
+                    (request_id, state.active_turn_id(&session_string), owned)
                 };
                 crew_request.request_id = request_id.clone();
                 crew_request.state = crate::crew::requests::RequestState::Pending;
@@ -1108,9 +1138,11 @@ pub(super) async fn drive_connection(
                     options,
                     turn_id,
                 };
-                events::fan_out(
+                super::child_requests::fan_out(
+                    &perm_state,
+                    owned,
                     &perm_sinks,
-                    Some(event.session_id.0.as_str()),
+                    event.session_id.0.as_str(),
                     events::EVENT_PERMISSION_REQUEST,
                     &event,
                 );
@@ -1154,9 +1186,11 @@ pub(super) async fn drive_connection(
                     state.signal_idle(&session_string);
                     state.signal_idle(&request.session_id);
                 }
-                let question_id = {
+                let (question_id, owned) = {
                     let mut state = question_state.lock();
-                    state.register_question(session_string.clone(), responder)
+                    let id = state.register_question(session_string.clone(), responder);
+                    let owned = super::child_requests::own(&mut state, &id, Some(&request.session_id), ChildRequestKind::Question);
+                    (id, owned)
                 };
                 let event = events::AskUserQuestionEvent {
                     agent_id: question_agent_id.clone(),
@@ -1176,9 +1210,11 @@ pub(super) async fn drive_connection(
                         })
                         .collect(),
                 };
-                events::fan_out(
+                super::child_requests::fan_out(
+                    &question_state,
+                    owned,
                     &question_sinks,
-                    Some(event.session_id.0.as_str()),
+                    event.session_id.0.as_str(),
                     events::EVENT_QUESTION_REQUEST,
                     &event,
                 );
@@ -1193,6 +1229,7 @@ pub(super) async fn drive_connection(
                 use agent_client_protocol::v1::schema::{
                     CreateElicitationResponse, ElicitationAction, ElicitationMode, ElicitationScope,
                 };
+                let asker = super::child_requests::asker(request.scope());
                 let session_string = match request.scope() {
                     ElicitationScope::Session(session) => {
                         elicit_state.lock().chat_session_for(session.session_id.0.as_ref())
@@ -1298,9 +1335,12 @@ pub(super) async fn drive_connection(
                     }
                 };
                 let message = request.message.clone();
-                let request_id = elicit_state
-                    .lock()
-                    .register_elicitation(session_string.clone(), responder);
+                let (request_id, owned) = {
+                    let mut state = elicit_state.lock();
+                    let id = state.register_elicitation(session_string.clone(), responder);
+                    let owned = super::child_requests::own(&mut state, &id, asker.as_deref(), ChildRequestKind::Elicitation);
+                    (id, owned)
+                };
                 // Boundary log: counts/kinds only — field names/values and the
                 // message text are user-visible payload, never logged.
                 let kinds: Vec<&str> = fields.iter().map(|field| field.kind.as_str()).collect();
@@ -1320,9 +1360,11 @@ pub(super) async fn drive_connection(
                     fields,
                     allow_other,
                 };
-                events::fan_out(
+                super::child_requests::fan_out(
+                    &elicit_state,
+                    owned,
                     &elicit_sinks,
-                    Some(event.session_id.0.as_str()),
+                    event.session_id.0.as_str(),
                     events::EVENT_ELICITATION_REQUEST,
                     &event,
                 );

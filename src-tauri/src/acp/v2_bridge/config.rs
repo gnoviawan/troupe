@@ -102,3 +102,20 @@ pub(super) fn commands_to_v1(commands: &Value) -> Value {
         })
         .collect()
 }
+
+/// v2 wants a `type` on each initial option of a setup request.
+pub(super) fn initial_to_v2(params: &mut Value) {
+    let options = params
+        .get_mut("configOptions")
+        .and_then(Value::as_array_mut);
+    for option in options.into_iter().flatten() {
+        if option.is_object() && option.get("type").is_none() {
+            let kind = if option["value"].is_boolean() {
+                "boolean"
+            } else {
+                "id"
+            };
+            option["type"] = json!(kind);
+        }
+    }
+}

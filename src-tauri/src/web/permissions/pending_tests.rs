@@ -28,18 +28,14 @@ fn ids(pending: &[Value]) -> Vec<&str> {
 }
 
 #[test]
-fn pending_requests_keep_the_whole_payload_in_queue_order() {
+fn pending_requests_keep_the_whole_payload_in_the_order_they_came() {
     let rdz = permissions();
     rdz.register_event(&request("perm-1", "sess-1"));
     rdz.register_event(&request("perm-2", "sess-1"));
     rdz.register_event(&request("perm-3", "sess-2"));
 
     let pending = rdz.pending_requests("sess-1");
-    assert_eq!(
-        ids(&pending),
-        vec!["perm-1", "perm-2"],
-        "outstanding first, then queued"
-    );
+    assert_eq!(ids(&pending), vec!["perm-1", "perm-2"], "oldest first");
     assert_eq!(
         pending[0],
         request("perm-1", "sess-1"),

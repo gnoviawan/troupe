@@ -620,7 +620,10 @@ async fn start_claimed_prompt(
     // Here, with the claim held: no other turn of the chat can be told the same.
     // One that goes on after an account limit is still the answer that the turn
     // before it began, which was told.
-    let news = match (ephemeral, after_limit) {
+    // A command may reach the agent without the blocks around it: the turn after
+    // it is told then.
+    let goes_bare = !after_limit && is_command(&content);
+    let news = match (ephemeral || goes_bare, after_limit) {
         (true, _) => None,
         (false, true) => news_of_cut_off(&session_id.0),
         (false, false) => news_for(&session_id.0),
@@ -629,7 +632,7 @@ async fn start_claimed_prompt(
     if let Some(knows) = knows {
         content.push(ContentBlock::Text(TextContent::new(knows.text.clone())));
     }
-    if origin == TurnOrigin::User && !ephemeral {
+    if origin == TurnOrigin::User && !ephemeral && !goes_bare {
         if let Some(job) = crate::crew::rooms::job_in(&session_id.0, turn_id.as_deref()) {
             content.push(ContentBlock::Text(TextContent::new(job)));
         }
@@ -748,7 +751,7 @@ fn is_command(content: &[ContentBlock]) -> bool {
     let Some(ContentBlock::Text(first)) = content.first() else {
         return false;
     };
-    first.text.trim_start().starts_with('/')
+    crate::acp::slash::is_command(&first.text)
 }
 
 /// Wait for the accepted turn and release its claim on ANY terminal outcome

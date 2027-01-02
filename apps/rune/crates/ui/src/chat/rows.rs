@@ -46,8 +46,9 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             let via = model::crew_via::of(m);
             let watched = super::watched::is_watched(ctx, s, &m.id);
             let quote = super::via::replied(ctx, s, m);
-            let inputs = ("user", stamp(ctx, s, *i), last, steered, via, watched, quote.as_ref().map(|quote| quote.1.clone()), Shown::of(ctx, s, &m.id));
-            cached_row(ctx, &r.key, inputs, || user(ctx, s, m, last, steered, via, quote.map(|quote| quote.0)))
+            let fork = super::fork::offered(ctx, s, *i, m);
+            let inputs = ("user", stamp(ctx, s, *i), last, steered, via, (watched, fork), quote.as_ref().map(|quote| quote.1.clone()), Shown::of(ctx, s, &m.id));
+            cached_row(ctx, &r.key, inputs, || user(ctx, s, m, last, steered, via, quote.map(|quote| quote.0), fork))
         }),
         RowKind::Reply { index, tail, turn } => messages.get(*index).map(|m| {
             scan_message(ctx, m);
@@ -79,6 +80,7 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             .map(|(m, folds)| (folds.line)(s, ctx.t, &m.id, *active, ctx.phone)),
         RowKind::Switch(i) => ctx.switches(s).get(*i).map(|record| super::switch::separator(ctx, s, &r.key, record)),
         RowKind::Worktree => (ctx.lenses.worktree_card)(s, ctx.t, &ctx.session),
+        RowKind::Trace(i) => ctx.tools(s).get(*i).and_then(model::acp::tool_extras::parse).map(|trace| super::trace::row_of(ctx, s, &r.key, &trace)),
     };
     // Rows pad inside rather than gap: virtual rows measure each row's own box.
     let speaker = ctx.hooks.speaker.as_ref().filter(|_| answers_first(&ctx.rows, n, || (ctx.lenses.acp)(s).history_complete(&ctx.session)));
@@ -210,8 +212,8 @@ pub const FLASH: f32 = 0.07;
 
 /// What a message row's second action does.
 pub(super) enum Second {
-    /// The user's message: Edit loads this text into the composer.
-    Edit(String),
+    /// The user's message: Edit loads this text into the composer, and the press beside it forks the chat.
+    Edit(String, Option<El>),
     /// A reply's tail: Retry sends the last user turn again.
     Retry,
     None,
@@ -224,17 +226,16 @@ pub(super) enum Second {
 pub(super) fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, beside: Option<El>, second: Second, pinned: bool, more: Option<MessageSheet>) -> El {
     let t = ctx.t;
     let size = if ctx.phone { IconActionSize::Default } else { IconActionSize::Sm };
-    let user = matches!(second, Second::Edit(_));
+    let user = matches!(second, Second::Edit(..));
     let mut buttons = vec![markdown::copy_button(t, size, &format!("copy:message:{}:{id}", ctx.session), text, &ctx.hooks, false)];
     buttons.extend(beside);
     let (lenses, session) = (ctx.lenses, ctx.session.clone());
     match second {
-        Second::Edit(typed) => buttons.push(
-            IconActionButton::new(&i::EDIT, "Edit")
-                .size(size)
-                .build(t)
-                .on_press(move |s: &mut S, tx: &mut rune::Tx| (lenses.edit_message)(s, &session, typed.clone(), tx)),
-        ),
+        Second::Edit(typed, fork) => {
+            let edit = move |s: &mut S, tx: &mut rune::Tx| (lenses.edit_message)(s, &session, typed.clone(), tx);
+            buttons.push(IconActionButton::new(&i::EDIT, "Edit").size(size).build(t).on_press(edit));
+            buttons.extend(fork);
+        }
         Second::Retry => buttons.push(
             IconActionButton::new(&i::ROTATE_CCW, "Retry")
                 .size(size)
@@ -315,12 +316,14 @@ pub(crate) fn is_steered(m: &model::acp::types::ChatMessage) -> bool {
 
 /// The user's turn: its attachments, then a tinted bubble at the end of the row,
 /// `max-w-[85%]`, with its actions. `quote` is what it answers, over the words that were typed.
-fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: bool, via: Option<&'static str>, quote: Option<El>) -> El {
+#[allow(clippy::too_many_arguments)]
+fn user<S: 'static>(ctx: &Ctx<S>, s: &S, m: &ChatMessage, last: bool, steered: bool, via: Option<&'static str>, quote: Option<El>, fork: Option<bool>) -> El {
     let id = m.id.as_str();
     let whole = &message_text(m);
     // Edit keeps the raw token text, so the composer re-seeds with its chips inline.
-    let edit = if whole.is_empty() { Second::None } else { Second::Edit(whole.to_owned()) };
     let words = if quote.is_some() { model::crew_via::split(whole).1 } else { whole.as_str() };
+    let fork = fork.filter(|_| !words.is_empty()).and_then(|busy| super::fork::button(ctx, s, id, busy));
+    let edit = if whole.is_empty() { Second::None } else { Second::Edit(whole.to_owned(), fork) };
     let copy = crate::composer::wire::copy_text(words);
     let drawn = super::user_chips::inline(ctx.t, words, &ctx.hooks);
     // A chip can say less than its words. What came from a phone is there to be read whole.
@@ -738,7 +741,7 @@ pub(super) fn enter_ids_of(rows: &[Row], messages: &[model::acp::types::ChatMess
         match &row.kind {
             RowKind::User(i) | RowKind::Reply { index: i, .. } | RowKind::Fold { index: i, .. } => out.extend(messages.get(*i).map(|m| m.id.clone())),
             RowKind::Activity(a) => out.extend(a.items.iter().filter_map(|item| item_id(messages, tools, item))),
-            RowKind::Switch(_) | RowKind::Worktree => {}
+            RowKind::Switch(_) | RowKind::Worktree | RowKind::Trace(_) => {}
         }
     }
     out
@@ -807,7 +810,7 @@ pub(super) fn tool_card<S: 'static>(ctx: &Ctx<S>, s: &S, tool: &model::acp::type
         mcp_image,
         ring: reader.ring_of(&key, now),
     };
-    tool_call::card(ctx.t, &key, tool, shown, actions)
+    tool_call::card_in(ctx.t, &key, tool, shown, actions, Some(&ctx.hooks))
 }
 
 #[cfg(test)]

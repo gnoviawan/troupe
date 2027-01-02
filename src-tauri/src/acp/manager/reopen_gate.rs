@@ -91,11 +91,24 @@ pub(super) struct ReopenMark {
     gates: Arc<ReopenGates>,
     /// Those of a reopen in place.
     pub(super) picks: Picks,
+    /// The values the request asks the agent to open the chat with.
+    initial: std::sync::OnceLock<super::initial_options::InitialOptions>,
 }
+
+static NO_INITIAL: super::initial_options::InitialOptions =
+    super::initial_options::InitialOptions::none();
 
 impl ReopenMark {
     pub(super) fn is_in_place(&self) -> bool {
         self.in_place
+    }
+
+    pub(super) fn set_initial(&self, initial: super::initial_options::InitialOptions) {
+        let _ = self.initial.set(initial);
+    }
+
+    pub(super) fn initial(&self) -> &super::initial_options::InitialOptions {
+        self.initial.get().unwrap_or(&NO_INITIAL)
     }
 }
 
@@ -191,6 +204,7 @@ impl ReopenGates {
             in_place,
             gates: Arc::clone(self),
             picks,
+            initial: std::sync::OnceLock::new(),
         })
     }
 

@@ -35,6 +35,8 @@ mod files_tests;
 mod hand_offs_tests;
 #[path = "engine/look_back_tests.rs"]
 mod look_back_tests;
+#[path = "engine/lost_session_tests.rs"]
+mod lost_session_tests;
 #[path = "engine/opening_tests.rs"]
 mod opening_tests;
 #[path = "engine/queue_tests.rs"]
@@ -294,8 +296,12 @@ impl Host {
 
     /// A turn the user starts in the member's own chat.
     fn own_turn(&self, member: &str) -> tokio::task::JoinHandle<bool> {
+        self.own_turn_of(member, "Something else")
+    }
+
+    fn own_turn_of(&self, member: &str, text: &str) -> tokio::task::JoinHandle<bool> {
         let (acp, relay) = (Arc::clone(&self.acp), Arc::clone(&self.relay));
-        let blocks = vec![ContentBlock::Text(TextContent::new("Something else"))];
+        let blocks = vec![ContentBlock::Text(TextContent::new(text))];
         let request = PromptTurnRequest {
             agent_id: agent_of(member),
             session_id: SessionId(chat_of(member)),
@@ -623,7 +629,11 @@ async fn a_late_stop_leaves_the_chats_next_turn_alone() {
 
     assert_eq!(host.engine.stop_turn(&turn.id).unwrap(), 0);
     host.engine
-        .stop_chat(&turn, &agent_of("ana"), &SessionId(group_chat_of("ana")))
+        .stop_chat(
+            &chat_turn_id(&turn.id),
+            &agent_of("ana"),
+            &SessionId(group_chat_of("ana")),
+        )
         .await;
     assert_eq!(host.turn(&turn.id).state, TurnState::Done);
     // A cancelled turn would have dropped its end of this.

@@ -103,7 +103,7 @@ fn hears(messenger: &Messenger, event: &Event) -> store::Result<()> {
         (Happening::Job { id, rev }, is_from_there)
     } else if let Some(run) = rooms.run_told(&event.id) {
         // In a group the chat has another id for it, and nothing goes on with it.
-        let turn = chat_turn_id(&run.id);
+        let turn = run.chat_turn_id.unwrap_or_else(|| chat_turn_id(&run.id));
         let root = turn.clone();
         (Happening::Routine { turn, root }, false)
     } else if event.kind == Kind::TurnFinished {

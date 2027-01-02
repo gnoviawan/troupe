@@ -201,6 +201,16 @@ pub async fn lookup_created(
             let seq = relay.session_watermark(&session_id);
             (json!({ "sessionId": session_id }), (seq > 0).then_some(seq))
         }
+        "fork_session" => {
+            let fork = acp
+                .persistence()?
+                .find_session_by_command_id(command_id)?;
+            let seq = relay.session_watermark(&fork.session_id);
+            (
+                serde_json::to_value(crate::acp::SessionIndexEntry::from(&fork)).ok()?,
+                (seq > 0).then_some(seq),
+            )
+        }
         "spawn_agent" => (
             serde_json::to_value(acp.spawn_outcome_by_command_id(command_id)?).ok()?,
             None,

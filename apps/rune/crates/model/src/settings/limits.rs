@@ -192,7 +192,7 @@ pub fn alternatives(provider: Provider, snapshot: &Value, usage_of: &dyn Fn(&str
         let usage = usage_of(id);
         let readiness = match provider {
             Provider::Antigravity => Readiness::of(account, None),
-            _ => Readiness::of(account, usage.as_ref()),
+            _ => Readiness::of_provider(provider, account, usage.as_ref()),
         };
         if readiness != Readiness::Ready {
             continue;

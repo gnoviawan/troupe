@@ -59,6 +59,7 @@ impl State {
                     Some(attach::MAX_IMAGE_BYTES)
                 }
                 Plan::Embed { .. } => Some(attach::MAX_EMBED_BYTES),
+                Plan::EmbedBlob { .. } => Some(model::acp::pdf_block::MAX_PDF_BYTES),
                 _ => None,
             };
             let defer = cfg!(not(target_arch = "wasm32"))

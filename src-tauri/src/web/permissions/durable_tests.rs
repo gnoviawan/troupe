@@ -87,29 +87,22 @@ async fn a_question_waits_for_a_human_with_no_timer() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn one_approval_stays_outstanding_through_a_long_wait_and_the_next_is_promoted_by_its_answer()
-{
+async fn every_approval_of_a_session_waits_without_a_timer_and_takes_its_answer_in_any_order() {
     let rdz = permissions();
-    ask(&rdz, "perm-1", "a1", "sess-1");
-    ask(&rdz, "perm-2", "a1", "sess-1");
-    ask(&rdz, "perm-3", "a1", "sess-1");
+    for id in ["perm-1", "perm-2", "perm-3"] {
+        ask(&rdz, id, "a1", "sess-1");
+    }
 
-    tokio::time::sleep(LONG_WAIT).await;
-    assert!(rdz.is_outstanding("perm-1"));
-    assert!(!rdz.is_outstanding("perm-2"), "only one ticket per session");
-    assert_eq!(rdz.queued_count_for_session("sess-1"), 2);
-
-    assert_eq!(answer(&rdz, "perm-1").await, Ok(RespondOutcome::Resolved));
-    assert!(rdz.is_outstanding("perm-2"), "FIFO promotion");
-    assert!(!rdz.is_outstanding("perm-3"));
-    assert_eq!(rdz.queued_count_for_session("sess-1"), 1);
-
-    tokio::time::sleep(LONG_WAIT).await;
-    assert!(rdz.is_outstanding("perm-2"), "the promoted ticket has no timer either");
+    for id in ["perm-3", "perm-1", "perm-2"] {
+        tokio::time::sleep(LONG_WAIT).await;
+        assert!(rdz.is_outstanding(id), "{id}");
+        assert_eq!(answer(&rdz, id).await, Ok(RespondOutcome::Resolved), "{id}");
+    }
+    assert!(rdz.pending_requests("sess-1").is_empty());
 }
 
 #[tokio::test(start_paused = true)]
-async fn approvals_of_different_sessions_do_not_queue_behind_each_other() {
+async fn approvals_of_different_sessions_are_apart() {
     let rdz = permissions();
     ask(&rdz, "perm-a", "a1", "sess-a");
     ask(&rdz, "perm-b", "a1", "sess-b");
@@ -118,24 +111,17 @@ async fn approvals_of_different_sessions_do_not_queue_behind_each_other() {
 }
 
 /// The desktop answers the agent directly and reports it with `settle`: the
-/// ticket must free the session's slot, and a later answer from another client
-/// reads `already_resolved`.
+/// ticket is gone, and a later answer from another client reads
+/// `already_resolved`.
 #[tokio::test(start_paused = true)]
-async fn an_answer_given_elsewhere_settles_the_ticket_and_promotes_the_next() {
+async fn an_answer_given_elsewhere_settles_the_ticket() {
     let rdz = permissions();
     ask(&rdz, "perm-1", "a1", "sess-1");
     ask(&rdz, "perm-2", "a1", "sess-1");
 
     rdz.settle("perm-1");
-    assert!(rdz.is_outstanding("perm-2"), "settling promotes the queue");
+    assert!(rdz.is_outstanding("perm-2"), "the other one still waits");
     assert_eq!(answer(&rdz, "perm-1").await, Err(RespondError::AlreadyResolved));
-
-    // A queued ticket settled before its promotion is forgotten as well and
-    // never becomes outstanding.
-    ask(&rdz, "perm-3", "a1", "sess-1");
-    rdz.settle("perm-3");
-    assert_eq!(rdz.queued_count_for_session("sess-1"), 0);
-    assert_eq!(answer(&rdz, "perm-3").await, Err(RespondError::AlreadyResolved));
 
     // An id the rendezvous never saw leaves no tombstone.
     rdz.settle("perm-never");
@@ -143,21 +129,19 @@ async fn an_answer_given_elsewhere_settles_the_ticket_and_promotes_the_next() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn releasing_a_session_drops_its_whole_queue_and_frees_the_slot() {
+async fn releasing_a_session_drops_all_its_tickets() {
     let rdz = permissions();
     ask(&rdz, "perm-1", "a1", "sess-1");
     ask(&rdz, "perm-2", "a1", "sess-1");
     ask(&rdz, "perm-other", "a1", "sess-2");
 
     assert_eq!(rdz.release_session("sess-1"), 2);
-    assert!(!rdz.is_outstanding("perm-1"));
-    assert_eq!(rdz.queued_count_for_session("sess-1"), 0);
     assert!(rdz.is_outstanding("perm-other"), "another session is untouched");
     for id in ["perm-1", "perm-2"] {
         assert_eq!(answer(&rdz, id).await, Err(RespondError::AlreadyResolved), "{id}");
     }
 
-    // The next turn's approval is outstanding at once: the slot is free.
+    // The next turn's approval waits for its own answer.
     ask(&rdz, "perm-next", "a1", "sess-1");
     assert!(rdz.is_outstanding("perm-next"));
     assert_eq!(rdz.release_session("sess-unknown"), 0);
@@ -180,9 +164,8 @@ async fn releasing_an_agent_drops_its_sessions_and_only_its_own() {
     assert_eq!(rdz.release_agent(&AgentId("a1".to_string())), 0);
 }
 
-/// A chat and its orchestrated subagent share the chat's queue, each as its
-/// own agent. A release scoped to one agent drops only that agent's tickets,
-/// outstanding or queued, and promotes the other agent's next one.
+/// A chat and its orchestrated subagent ask in the same session, each as its own
+/// agent. A release scoped to one agent drops only that agent's tickets.
 #[tokio::test(start_paused = true)]
 async fn an_agent_scoped_release_keeps_the_other_agents_tickets() {
     let chat = AgentId("chat-agent".to_string());
@@ -193,19 +176,18 @@ async fn an_agent_scoped_release_keeps_the_other_agents_tickets() {
     ask(&rdz, "perm-chat-2", "chat-agent", "chat");
 
     assert_eq!(rdz.release_turn("chat", "turn-1", Some(&chat)), 2);
-    assert!(rdz.is_outstanding("perm-child"), "the child's queued ticket is promoted");
-    assert_eq!(rdz.queued_count_for_session("chat"), 0);
+    assert!(rdz.is_outstanding("perm-child"), "the child's ticket stays");
     for id in ["perm-chat", "perm-chat-2"] {
         assert_eq!(answer(&rdz, id).await, Err(RespondError::AlreadyResolved), "{id}");
     }
 
     ask(&rdz, "perm-chat-3", "chat-agent", "chat");
     assert_eq!(rdz.release_agent_session("chat", &chat), 1, "a turn cancel");
-    assert!(rdz.is_outstanding("perm-child"), "the child's outstanding ticket stays");
+    assert!(rdz.is_outstanding("perm-child"), "the child's ticket stays after that too");
 
     ask(&rdz, "perm-chat-4", "chat-agent", "chat");
     assert_eq!(rdz.release_agent(&child), 1);
-    assert!(rdz.is_outstanding("perm-chat-4"), "the chat's queued ticket is promoted");
+    assert!(rdz.is_outstanding("perm-chat-4"), "the chat's ticket stays");
     assert_eq!(answer(&rdz, "perm-child").await, Err(RespondError::AlreadyResolved));
     assert_eq!(rdz.release_agent(&child), 0);
 }

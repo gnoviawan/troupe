@@ -14,9 +14,8 @@ pub enum RespondOutcome {
 /// maps to a stable WS `err.code` (see [`RespondError::wire_code`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RespondError {
-    /// No outstanding ticket for this `request_id` (never seen, resolved and
-    /// aged out of the tombstones, or not yet promoted from the session
-    /// queue). Wire `err.code: "stale"`.
+    /// No outstanding ticket for this `request_id` (never seen, or resolved
+    /// and aged out of the tombstones). Wire `err.code: "stale"`.
     NotFound,
     /// The ticket was already resolved — by another client (first-wins) or by
     /// a lifecycle release — and is still in the bounded tombstone memory.

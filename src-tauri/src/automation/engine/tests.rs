@@ -27,6 +27,9 @@ use crate::automation::model::{
 use crate::automation::store::AutomationStore;
 use crate::automation::test_support::{test_engine, test_engine_with_mcp, MemoryVault, TestEngine};
 
+#[path = "command_tests.rs"]
+mod command_tests;
+
 const API_KEY: &str = "sk-live-123";
 
 #[derive(Clone, Default)]

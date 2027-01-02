@@ -402,18 +402,17 @@ async fn a_reject_only_token_cannot_approve() {
 }
 
 #[tokio::test]
-async fn a_queued_permission_keeps_its_token_until_it_can_be_answered() {
-    let rig = rig("phone-queued");
+async fn two_permissions_of_a_chat_take_their_answers_in_any_order() {
+    let rig = rig("phone-both");
     register(&rig, "perm-first");
     register(&rig, "perm-second");
-    let first = mint(&rig, "perm-first", "phone-queued");
-    let second = mint(&rig, "perm-second", "phone-queued");
+    let first = mint(&rig, "perm-first", "phone-both");
+    let second = mint(&rig, "perm-second", "phone-both");
 
-    let (status, body) = post(&rig, &second, "approve").await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert_eq!(post(&rig, &first, "approve").await.0, StatusCode::OK);
-    let (status, body) = post(&rig, &second, "approve").await;
-    assert_eq!(status, StatusCode::OK, "{body}");
+    for token in [&second, &first] {
+        let (status, body) = post(&rig, token, "approve").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
 }
 
 #[tokio::test]

@@ -32,9 +32,12 @@ fn file_glyph(mime: Option<&str>) -> &'static rune::Icon {
     }
 }
 
-/// `FileCard` in the grid: a square with the kind's 16 point glyph, named on hover.
+/// `FileCard` in the grid: a square with the kind's 16 point glyph, named on hover. A PDF
+/// shows its name under the glyph too, so several attached documents can be told apart.
 pub fn file_card(t: &Tokens, key: &str, name: &str, mime: Option<&str>) -> El {
-    marked(t, key, [TILE, TILE], file_glyph(mime), crate::composer::attach::humanize_name(name))
+    let shown = crate::composer::attach::humanize_name(name);
+    let under = (mime == Some(model::acp::pdf_block::PDF_MIME)).then(|| shown.clone());
+    marked(t, key, [TILE, TILE], file_glyph(mime), shown, under.as_deref())
 }
 
 /// `ResourceText`: embedded text in a bordered, scrolling block at most 288 points tall.

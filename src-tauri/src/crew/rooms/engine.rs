@@ -52,6 +52,7 @@ pub(crate) use late::shown_in;
 mod look_back;
 pub use look_back::{LookBack, LookBackError};
 mod long_talk;
+mod lost_session;
 mod moves;
 mod opening;
 mod outside;
@@ -107,8 +108,9 @@ struct Active {
     /// Stops the turn in the member's chat. The row is ended by whoever
     /// cancels it.
     cancel: CancellationToken,
-    /// The chat that took the turn, when that could not be saved.
-    unsaved_chat: Option<String>,
+    /// The chat that took the turn and the id it has there, when that could not
+    /// be saved.
+    unsaved: Option<(String, String)>,
     /// A person stopped it in the member's chat.
     is_stopped_there: bool,
 }
@@ -124,8 +126,8 @@ enum Outcome {
 /// A try that is over.
 struct Tried {
     turn: String,
-    /// See [`Active::unsaved_chat`].
-    chat: Option<String>,
+    /// See [`Active::unsaved`].
+    chat: Option<(String, String)>,
     outcome: Outcome,
     at: i64,
 }
@@ -485,7 +487,7 @@ impl RoomsEngine {
                     member: turn.member_id.clone(),
                     _place: place,
                     cancel: cancel.clone(),
-                    unsaved_chat: None,
+                    unsaved: None,
                     is_stopped_there: false,
                 },
             );
@@ -524,7 +526,7 @@ impl RoomsEngine {
             let was = active.remove(&turn.id);
             let tried = Tried {
                 turn: turn.id,
-                chat: was.and_then(|was| was.unsaved_chat),
+                chat: was.and_then(|was| was.unsaved),
                 outcome,
                 at: now(),
             };
@@ -538,8 +540,8 @@ impl RoomsEngine {
     }
 
     fn save(&self, tried: &Tried) -> rusqlite::Result<Option<Turn>> {
-        if let Some(chat) = &tried.chat {
-            self.store.accepted(&tried.turn, chat)?;
+        if let Some((chat, chat_turn)) = &tried.chat {
+            self.store.accepted_as(&tried.turn, chat, chat_turn)?;
         }
         match tried.outcome.clone() {
             Outcome::Ended(end) => {

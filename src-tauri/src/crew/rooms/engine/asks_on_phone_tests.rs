@@ -44,6 +44,8 @@ struct Wants {
     found: Found,
     chat: String,
     turn: Option<String>,
+    /// The sub-agent of Mia's that asks, when it is not she.
+    child: Option<&'static str>,
 }
 
 fn once() -> Value {
@@ -65,6 +67,7 @@ fn mail(text: &str) -> Wants {
         found: Found::default(),
         chat: chat_of("mia"),
         turn: None,
+        child: None,
     }
 }
 
@@ -152,6 +155,9 @@ impl Asking {
                 "rawInput": wants.raw
             }
         });
+        if let Some(child) = wants.child {
+            event["subagentId"] = json!(child);
+        }
         if wants.raw.is_null() {
             event["toolCall"]
                 .as_object_mut()
@@ -425,6 +431,29 @@ async fn of_two_requests_in_one_chat_the_second_comes_after_the_first() {
     mia.presses(&mia.phone.button(0, "Send"));
     let open = format!("{}\n[Send]\n[Don't send]{OPEN}", told("And ten bags."));
     mia.shows(2, &open).await;
+}
+
+/// It may stay open for as long as the sub-agent works, over many of her turns.
+#[tokio::test]
+async fn what_a_sub_agent_still_asks_keeps_none_of_her_own_requests_back() {
+    let mia = Asking::open().await;
+    let childs = Wants {
+        child: Some("looks-for-prices"),
+        ..mail("What does a bag cost?")
+    };
+    mia.wants("r-1", &childs);
+    mia.phone
+        .shows(&mia.shop.dina, |talk| talk.len() == 1)
+        .await;
+    mia.wants("r-2", &mail("We take 20 kg."));
+    let open = format!("{}\n[Send]\n[Don't send]{OPEN}", told("We take 20 kg."));
+    mia.shows(2, &open).await;
+    mia.presses(&mia.phone.button(1, "Send"));
+    assert_eq!(mia.notices(1).await, ["Allowed to send"]);
+    assert_eq!(mia.told(), ["yes"]);
+    mia.presses(&mia.phone.button(0, "Don't send"));
+    mia.notices(2).await;
+    assert_eq!(mia.told(), ["yes", "no"]);
 }
 
 #[tokio::test]

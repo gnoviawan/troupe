@@ -368,3 +368,75 @@ async fn update_project_publishes_the_renamed_list_to_watchers() {
         .expect("p-1 in the list");
     assert_eq!(renamed["name"], "Renamed");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn create_session_asks_before_claude_applies_a_folders_settings() {
+    use crate::acp::manager::real_loop_tests::{find_python, SKIP_ENV, TIMEOUT_TEST_LOCK};
+    let Some(python) = find_python() else {
+        assert_eq!(std::env::var(SKIP_ENV).as_deref(), Ok("1"), "needs python3");
+        return;
+    };
+    let _serial = TIMEOUT_TEST_LOCK.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
+    std::fs::create_dir_all(path("work/.claude")).unwrap();
+    std::fs::write(path("work/.claude/settings.json"), r#"{"apiKeyHelper":"x"}"#).unwrap();
+    std::fs::write(
+        path("claude-agent-acp.py"),
+        r#"
+import json, sys
+n = 0
+for line in sys.stdin:
+    m = json.loads(line)
+    n += 1
+    r = {}
+    if m.get("method") == "initialize":
+        r = {"protocolVersion": 1, "agentCapabilities": {}, "authMethods": []}
+    elif m.get("method") == "session/new":
+        open(sys.argv[1], "a").write(json.dumps(m["params"]) + "\n")
+        r = {"sessionId": "s%d" % n}
+    if "id" in m:
+        print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+"#,
+    )
+    .unwrap();
+    let acp = Arc::new(AcpManager::new(vec![]));
+    let env = ["HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR"]
+        .map(|name| (name.to_string(), path("home")))
+        .into();
+    let agent = acp
+        .spawn(AgentConfig {
+            config_id: None,
+            name: "mock-claude".into(),
+            command: python.into(),
+            args: vec!["-u".into(), path("claude-agent-acp.py"), path("journal")],
+            env,
+            allow_terminal: false,
+        })
+        .await
+        .unwrap()
+        .agent_id;
+    let registry = Arc::new(ProjectRegistry::new());
+    registry.set(vec![summary("p-1", &path("work"), false)], None);
+    let create = |extra: Value| {
+        let mut payload = json!({ "agentId": agent.0, "cwd": path("work") });
+        payload.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        let (acp, registry) = (acp.clone(), registry.clone());
+        async move { projects::handle_create_session("r".into(), &payload, &acp, &registry, None).await }
+    };
+    let warm = create(json!({ "ephemeral": true, "promotable": true, "askFolderTrust": true })).await;
+    assert_eq!(warm.payload.unwrap()["folderTrustPending"], true);
+    let refused = create(json!({ "askFolderTrust": true })).await.err.unwrap();
+    assert!(refused.message.starts_with("Workspace Trust Required: Claude"), "{}", refused.message);
+    assert!(create(json!({})).await.ok, "a client that cannot ask is not refused");
+    assert!(create(json!({ "trustWorkspace": true, "askFolderTrust": true })).await.ok);
+    let warm = create(json!({ "ephemeral": true, "promotable": true, "askFolderTrust": true })).await;
+    assert!(warm.payload.unwrap().get("folderTrustPending").is_none());
+    let sent: Vec<Value> = std::fs::read_to_string(path("journal"))
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap()["_meta"]["claudeCode"]["options"]["settingSources"].clone())
+        .collect();
+    assert_eq!(sent, [json!(["user"]), Value::Null, Value::Null, Value::Null]);
+    let _ = acp.kill(&agent).await;
+}

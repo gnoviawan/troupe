@@ -36,8 +36,6 @@ pub(crate) enum NotNow {
     NeedsScreen,
     /// The host takes no answers yet.
     NotAttached,
-    /// Another permission of its chat comes first.
-    Queued,
 }
 
 /// Who answers, as the ledger and the screens name them.
@@ -71,9 +69,6 @@ pub(crate) fn ready(
         return Err(NotNow::NeedsScreen);
     }
     let rendezvous = relay.rendezvous().ok_or(NotNow::NotAttached)?;
-    if rendezvous.is_queued(request_id) {
-        return Err(NotNow::Queued);
-    }
     Ok(Ready {
         relay: Arc::clone(relay),
         rendezvous,

@@ -37,6 +37,11 @@ use futures::future::{BoxFuture, Either, Fuse, FutureExt as _};
 use crate::acp::v2_bridge::wire::{self, LineSink, Lines, Offer};
 
 mod bounded_lines;
+pub(crate) mod child_env;
+mod claude_oneshot;
+mod line_filter;
+mod side_process;
+pub(crate) use side_process::{SideError, SideProcess};
 mod spare_null;
 mod stderr;
 pub(crate) mod stdio_env;
@@ -60,6 +65,8 @@ pub struct TreeKillAgent {
     exit_grace: Duration,
     v2_offer: Option<Offer>,
     vendor: Option<crate::acp::vendor::Setup>,
+    oneshot_auth: Option<Arc<claude_oneshot::OneshotAuth>>,
+    filter: Option<line_filter::Filter>,
 }
 
 impl TreeKillAgent {
@@ -72,6 +79,8 @@ impl TreeKillAgent {
             exit_grace: SHUTDOWN_GRACE_PERIOD,
             v2_offer: None,
             vendor: None,
+            oneshot_auth: None,
+            filter: None,
         }
     }
 
@@ -103,6 +112,27 @@ impl TreeKillAgent {
         self
     }
 
+    /// Give the isolated Claude sessions of this agent the auth settings of
+    /// the user's `settings.json`. They are added after the debug callback.
+    #[must_use]
+    pub(crate) fn with_claude_oneshot_auth(mut self, on: bool) -> Self {
+        self.oneshot_auth = on
+            .then(|| claude_oneshot::OneshotAuth::of(&self.server))
+            .flatten()
+            .map(Arc::new);
+        self
+    }
+
+    /// Rewrite single lines of the plain connection.
+    #[must_use]
+    pub(crate) fn with_filter(
+        mut self,
+        filter: Option<crate::acp::vendor::claude::Claude>,
+    ) -> Self {
+        self.filter = filter.map(|f| std::sync::Arc::new(parking_lot::Mutex::new(f)));
+        self
+    }
+
     /// Invoke `callback` for every line sent (stdin) or received
     /// (stdout/stderr). Same contract as `AcpAgent::with_debug`.
     #[must_use]
@@ -123,7 +153,14 @@ impl ConnectTo<Client> for TreeKillAgent {
         if let Some(vendor) = self.vendor {
             return vendor_link::connect(self.server, self.debug_callback, vendor, client).await;
         }
-        let open = || open(&self.server, self.debug_callback.clone(), self.exit_grace);
+        let open = || {
+            open(
+                &self.server,
+                self.debug_callback.clone(),
+                self.exit_grace,
+                self.oneshot_auth.clone(),
+            )
+        };
         let mut wire = open()?;
         if let Some(offer) = &self.v2_offer {
             match wire.offer_v2(offer).await {
@@ -137,6 +174,9 @@ impl ConnectTo<Client> for TreeKillAgent {
                 }
             }
         }
+        // On the host side of a bridge, so the filter always reads v1.
+        (wire.outgoing, wire.incoming) =
+            line_filter::wrap(self.filter, wire.outgoing, wire.incoming);
         run(wire, client).await
     }
 }
@@ -585,6 +625,7 @@ fn open(
     server: &McpServer,
     debug_callback: Option<DebugCallback>,
     exit_grace: Duration,
+    oneshot_auth: Option<Arc<claude_oneshot::OneshotAuth>>,
 ) -> Result<Wire, agent_client_protocol::Error> {
     use futures::io::BufReader;
     use futures::StreamExt as _;
@@ -631,12 +672,28 @@ fn open(
     }));
 
     let outgoing_sink: LineSink = Box::pin(futures::sink::unfold(
-        (child_stdin, debug_callback, Some(stdout_eof_rx), false),
-        async move |(mut writer, callback, mut stdout_eof_rx, mut stdout_eof_seen),
+        (
+            child_stdin,
+            debug_callback,
+            Some(stdout_eof_rx),
+            false,
+            oneshot_auth,
+        ),
+        async move |(
+            mut writer,
+            callback,
+            mut stdout_eof_rx,
+            mut stdout_eof_seen,
+            oneshot_auth,
+        ),
                     line: String| {
             if let Some(callback) = callback.as_ref() {
                 callback(&line, LineDirection::Stdin);
             }
+            let line = match oneshot_auth.as_deref() {
+                Some(auth) => auth.carry(line),
+                None => line,
+            };
             write_line_with_shutdown_timeout(
                 &mut writer,
                 line,
@@ -644,7 +701,13 @@ fn open(
                 &mut stdout_eof_seen,
             )
             .await?;
-            Ok::<_, std::io::Error>((writer, callback, stdout_eof_rx, stdout_eof_seen))
+            Ok::<_, std::io::Error>((
+                writer,
+                callback,
+                stdout_eof_rx,
+                stdout_eof_seen,
+                oneshot_auth,
+            ))
         },
     ));
 

@@ -598,7 +598,17 @@ impl ToolSummaryFolder {
             fold.status = Some(status.to_string());
         }
         if let Some(locations) = summary_locations(tool.locations) {
-            fold.locations = Some(locations);
+            let kept = crate::acp::session_persistence::tool_extras::keeps_claimed_paths(
+                !is_tool_call,
+                tool.kind.and_then(Value::as_str),
+                summary_diff_stat(tool.diff_stat).is_some(),
+                fold.kind.as_deref(),
+                fold.diff_stat.is_some(),
+                fold.locations.is_some(),
+            );
+            if !kept {
+                fold.locations = Some(locations);
+            }
         }
         if let Some(diff_stat) = summary_diff_stat(tool.diff_stat) {
             fold.diff_stat = Some(diff_stat);
@@ -639,7 +649,7 @@ impl ToolSummaryFolder {
         mut read: impl FnMut(u64, u64, &'static str) -> std::result::Result<Option<Value>, E>,
     ) -> std::result::Result<(), E> {
         for fold in &mut self.folds {
-            if fold.subagent.is_none() {
+            if fold.subagent.is_none() && !crate::acp::session_trace::is_trace(&fold.tool_call_id) {
                 continue;
             }
             if let Some(SummaryContent::Line { offset, len, key }) = fold.content {
@@ -762,6 +772,14 @@ fn finish_tool_summaries(folds: Vec<ToolSummaryFold>) -> Vec<MaterializedToolCal
                 let title = fold
                     .title
                     .or_else(|| (kind == "other").then(|| "Tool call".to_string()));
+                let trace = match fold.content {
+                    Some(SummaryContent::Value(text))
+                        if crate::acp::session_trace::is_trace(&fold.tool_call_id) =>
+                    {
+                        Some(text)
+                    }
+                    _ => None,
+                };
                 return Some(MaterializedToolCallSummary {
                     tool_call_id: fold.tool_call_id,
                     kind,
@@ -769,7 +787,7 @@ fn finish_tool_summaries(folds: Vec<ToolSummaryFold>) -> Vec<MaterializedToolCal
                     locations: fold.locations.unwrap_or_default(),
                     diff_stat: fold.diff_stat,
                     title,
-                    content: None,
+                    content: trace,
                     subagent_messages: Vec::new(),
                     seq: fold.seq,
                     timestamp: fold.timestamp,

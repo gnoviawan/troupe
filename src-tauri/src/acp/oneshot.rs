@@ -28,11 +28,12 @@ use agent_client_protocol::v1::schema::{
 use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 
+use crate::acp::approval_reach::listed_asking_mode;
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
 use crate::acp::events::{self, SessionModelState};
 use crate::acp::headless::{codex_config, rule, Rule};
 use crate::acp::manager::{
-    gate_mcp_servers, AcpManager, SessionCreationContext, ACP_AUTH_REQUIRED_PREFIX,
+    gate_mcp_servers, AcpManager, InitialOptions, SessionCreationContext, ACP_AUTH_REQUIRED_PREFIX,
 };
 use crate::acp::session::ToolAllowlist;
 use crate::crew::session_asking::ask_about_all;
@@ -153,6 +154,9 @@ impl OneShotSession {
             forbid_tools,
         } = request;
         let agent_name = config.name.clone();
+        // `make_it_ask` still sets it and checks the answer before each prompt.
+        let listed = config.config_id.as_deref().and_then(listed_asking_mode);
+        let first_mode = listed.unwrap_or("default");
         let rule = rule(config.config_id.as_deref(), &tools);
         let ready =
             rule.and_then(|rule| codex_config::turn_off(&mut config, &tools).map(|()| rule));
@@ -199,6 +203,7 @@ impl OneShotSession {
                     project_id,
                     ephemeral: true,
                     tool_allowlist: Some(tools),
+                    initial_options: InitialOptions::for_new(model.as_deref(), first_mode),
                     ..SessionCreationContext::default()
                 },
             )

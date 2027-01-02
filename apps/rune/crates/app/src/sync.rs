@@ -153,6 +153,8 @@ pub(crate) enum Pending {
     /// A queued prompt the model steered into the running turn; its reply
     /// settles that steer: `(session_id, steer_id)`.
     Steer(String, String),
+    /// The fork of a chat (`chat_fork`).
+    ForkChat,
     /// The user's answer to a permission request, question or elicitation.
     Answer(Box<model::acp::answer::Answer>),
     /// A set command a model pick sent; its reply goes back to the model.
@@ -1295,9 +1297,9 @@ impl State {
             } => self.acp_step(model::acp::Event::AgentsWatchState(state)),
             Output::WatchDelta {
                 watch: WsWatchName::Agents,
-                mut delta,
+                delta,
                 ..
-            } if delta["event"] == "codex_usage_update" => self.codex_usage_pushed(delta["payload"].take()),
+            } if crate::settings_accounts::live::is_usage_push(&delta) => self.usage_pushed(delta),
             Output::WatchDelta {
                 watch: WsWatchName::Agents,
                 delta,
@@ -1414,6 +1416,9 @@ impl State {
                 self.replay_pending_permissions(&reply.session_id, reply.pending_permissions);
                 self.replay_pending_consents(&reply.session_id, reply.pending_consents);
                 self.replay_pending_questions(&reply.session_id, reply.pending_questions);
+                if reply.pending_elicitations.is_some() {
+                    self.session.chat.acp.note_listed_requests(&reply.session_id, reply.head_seq);
+                }
                 self.replay_pending_elicitations(&reply.session_id, reply.pending_elicitations);
             }
             Output::Snapshot(snapshot) => self.install_snapshot(snapshot),
@@ -1671,6 +1676,7 @@ impl State {
                 turn_id,
             } => self.prompt_settled(session_id, turn_id, result),
             Pending::Steer(session_id, steer_id) => self.steer_settled(session_id, steer_id, result),
+            Pending::ForkChat => self.fork_settled(result),
             Pending::Answer(answer) => self.answer_settled(*answer, result),
             Pending::StopSubagent(id) => self.subagent_stop_settled(id, result),
             Pending::DiscardEmptyChat(id) => self.empty_chat_discard_settled(&id, result),

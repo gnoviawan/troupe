@@ -22,6 +22,7 @@ const MUTATIONS: &[&str] = &[
     "promote_session",
     "register_discovered_session",
     "import_agent_session",
+    "fork_session",
     "delete_session",
     "send_prompt",
     "cancel_prompt",

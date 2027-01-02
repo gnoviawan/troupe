@@ -11,6 +11,11 @@
 //! `{ outcome: "injected" }` or `{ outcome: "promptRequired", reason }`. A
 //! steer never starts a turn. The agent does not echo the steered text, so
 //! the carrier records it as a `user_steer` event (`web::steer_turn`).
+//!
+//! Claude Agent ACP starts a turn of its own for a steer that comes too late,
+//! unless the request asks for `promptRequired`. An older adapter ignores that
+//! and answers `startedNewTurn`: it took the input, so the steer counts as
+//! injected and is not sent a second time.
 
 use agent_client_protocol::v1::schema::{AgentCapabilities, ContentBlock, Meta};
 use serde_json::{json, Value};
@@ -71,6 +76,14 @@ pub(super) fn steering_params(session_id: &SessionId, content: &[ContentBlock]) 
     json!({ "sessionId": session_id, "prompt": content })
 }
 
+/// The same for Claude Agent ACP, which leaves a late steer to the host only
+/// when asked to.
+pub(super) fn claude_steering_params(session_id: &SessionId, content: &[ContentBlock]) -> Value {
+    let mut params = steering_params(session_id, content);
+    params["_meta"] = json!({ "steering": { "idleBehavior": "promptRequired" } });
+    params
+}
+
 /// Read the agent's `_session/steering` reply.
 pub(super) fn parse_steering_reply(
     reply: &Value,
@@ -99,14 +112,15 @@ pub(super) fn run_steer(
     driver_state: &Arc<Mutex<DriverState>>,
     session_id: SessionId,
     only: Option<String>,
-    content: Vec<ContentBlock>,
+    mut content: Vec<ContentBlock>,
     reply: oneshot::Sender<Result<SteerResult, String>>,
 ) {
-    let (steerable, turn_id) = {
-        let state = driver_state.lock();
+    let (steerable, turn_id, claude) = {
+        let mut state = driver_state.lock();
         (
             state.is_turn_steerable(&session_id.0),
             state.active_turn_id(&session_id.0),
+            state.claude().is_claude(),
         )
     };
     let refusal = if !steerable {
@@ -126,8 +140,25 @@ pub(super) fn run_steer(
         }));
         return;
     }
-    let message = match UntypedMessage::new(STEERING_METHOD, steering_params(&session_id, &content))
-    {
+    let mut params = steering_params(&session_id, &content);
+    if claude {
+        use super::claude_commands::{arrange_now, needs_own_turn, Arranged};
+        let arranged = arrange_now(&mut driver_state.lock(), &session_id.0, &mut content);
+        if arranged == Arranged::Alone
+            || needs_own_turn(&mut driver_state.lock(), &session_id.0, &content)
+        {
+            log::info!(
+                "[acp] session {} steer: the command needs a turn of its own, prompt required",
+                crate::logging::redact_session_id(&session_id.0)
+            );
+            let _ = reply.send(Ok(SteerResult::PromptRequired {
+                reason: Some("commandNeedsTurn".to_string()),
+            }));
+            return;
+        }
+        params = claude_steering_params(&session_id, &content);
+    }
+    let message = match UntypedMessage::new(STEERING_METHOD, params) {
         Ok(message) => message,
         Err(error) => {
             let _ = reply.send(Err(error.to_string()));
@@ -143,7 +174,16 @@ pub(super) fn run_steer(
             .block_task()
             .await
             .map_err(|error| error.to_string())
-            .and_then(|value| parse_steering_reply(&value, turn_id));
+            .and_then(|value| {
+                if claude && value.get("outcome").and_then(Value::as_str) == Some("startedNewTurn") {
+                    log::warn!(
+                        "[acp] session {} steer came after its turn and Claude started one of its own; counted as injected",
+                        crate::logging::redact_session_id(&session_id.0)
+                    );
+                    return Ok(SteerResult::Injected { turn_id });
+                }
+                parse_steering_reply(&value, turn_id)
+            });
         match &result {
             Ok(SteerResult::Injected { .. }) => log::info!(
                 "[acp] session {} steer injected into the running turn",

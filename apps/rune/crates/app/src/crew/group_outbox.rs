@@ -257,7 +257,7 @@ struct Part<'a> {
 /// The part of `staged` that begins at `from`, which divides by three.
 fn part(staged: &Attachment, from: usize) -> Option<Part<'_>> {
     match staged {
-        Attachment::Image { name, mime_type, base64, .. } => {
+        Attachment::Image { name, mime_type, base64, .. } | Attachment::FileBlob { name, mime_type, base64, .. } => {
             let at = from / 3 * 4;
             let end = (at + PART / 3 * 4).min(base64.len());
             let data = Cow::Borrowed(base64.get(at..end).unwrap_or_default());

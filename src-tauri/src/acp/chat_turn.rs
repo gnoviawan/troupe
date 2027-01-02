@@ -19,7 +19,7 @@ use crate::web::prompt_turn::{
 use crate::web::WsRelaySink;
 
 mod reopen;
-pub(crate) use reopen::{owner_for_send, RecoverError};
+pub(crate) use reopen::{owner_for_send, owner_in_move, RecoverError};
 
 /// A chat the host opened on a new agent.
 pub(crate) struct OpenedChat {
@@ -100,7 +100,8 @@ pub(crate) async fn live_owner(acp: &AcpManager, chat: &SessionId) -> Option<Age
 }
 
 /// Start a turn of `text` on `session_id` and return once the agent accepted
-/// it. The turn finishes in the background. When `agent_id` lost the chat, it is
+/// it. Another AI wrote the text, so the agent gets it as no command of its own.
+/// The turn finishes in the background. When `agent_id` lost the chat, it is
 /// opened again once: the agent stopped since it was found, or was closed
 /// because the member it works for has other apps or another sign-in.
 /// `turn_prefix` names the turn id (`<prefix>-<uuid>`); `log_tag` is the
@@ -114,6 +115,8 @@ pub(crate) async fn start_text_turn(
     turn_prefix: &str,
     log_tag: &'static str,
 ) -> Result<(), PromptTurnError> {
+    let sent = crate::acp::slash::no_command(text.clone());
+    let sent = vec![ContentBlock::Text(TextContent::new(sent))];
     let blocks = vec![ContentBlock::Text(TextContent::new(text))];
     let turn_id = format!("{turn_prefix}-{}", uuid::Uuid::new_v4());
     let chat = redact_session_id(&session_id.0);
@@ -123,7 +126,7 @@ pub(crate) async fn start_text_turn(
         let request = PromptTurnRequest {
             agent_id: agent_id.clone(),
             session_id: session_id.clone(),
-            content: blocks.clone(),
+            content: sent.clone(),
             record_content: blocks.clone(),
             turn_id: Some(turn_id.clone()),
             origin: TurnOrigin::Host,

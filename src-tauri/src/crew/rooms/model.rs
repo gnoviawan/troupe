@@ -42,10 +42,22 @@ pub fn chat_turn_id(turn: &str) -> String {
     format!("{CHAT_TURN}{turn}")
 }
 
-/// The turn a chat knows as `id`, when it has the form of [`chat_turn_id`].
+/// Ends the id of a turn that is posted once more.
+const ONCE_MORE: &str = "-again";
+
+/// The id it has there when it is posted once more, because the first time the
+/// agent had lost the chat.
+#[must_use]
+pub fn chat_turn_again(turn: &str) -> String {
+    format!("{CHAT_TURN}{turn}{ONCE_MORE}")
+}
+
+/// The turn a chat knows as `id`, when it has the form of [`chat_turn_id`] or of
+/// [`chat_turn_again`].
 #[must_use]
 pub fn turn_of_chat_turn(id: &str) -> Option<&str> {
-    id.strip_prefix(CHAT_TURN)
+    let turn = id.strip_prefix(CHAT_TURN)?;
+    Some(turn.strip_suffix(ONCE_MORE).unwrap_or(turn))
 }
 
 /// Whether `id` is the id a chat has for a turn the engine started. Other
@@ -429,6 +441,12 @@ pub struct Turn {
 }
 
 impl Turn {
+    /// The chat that took it and the id it has there.
+    #[must_use]
+    pub fn in_chat(self) -> Option<(String, String)> {
+        self.chat_id.zip(self.chat_turn_id)
+    }
+
     /// Whose turn it is: a routine's message is the host's, though it goes the
     /// way of a person's.
     #[must_use]

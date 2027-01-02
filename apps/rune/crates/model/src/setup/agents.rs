@@ -198,7 +198,11 @@ pub fn detail(entry: &SupportedEntry, status: Status) -> String {
         },
         Status::CheckingSignIn => "Checking sign-in".to_owned(),
         Status::NeedsSignIn => "Installed · Not signed in".to_owned(),
-        Status::Installable if managed_npm(&entry.id) => "Troupe installs it with npm".to_owned(),
+        Status::Installable
+            if managed_npm(&entry.id) && entry.runtime_launcher.as_deref() != Some(crate::settings::agents::STANDALONE_LAUNCHER) =>
+        {
+            "Troupe installs it with npm".to_owned()
+        }
         Status::Installable => "Troupe downloads and installs it".to_owned(),
         Status::ManualInstall => "Install it yourself, then check again".to_owned(),
         Status::NeedsRuntime(runtime) => format!("Install {}, then restart Troupe", runtime.name()),

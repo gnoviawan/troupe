@@ -133,7 +133,16 @@ pub(crate) async fn owner_for_send(
     } else {
         acp.begin_host_move(chat).await
     };
-    let result = recover(acp, chat, &moving).await;
+    owner_in_move(acp, chat, &moving).await
+}
+
+/// [`owner_for_send`] for a caller that already holds the chat's host move.
+pub(crate) async fn owner_in_move(
+    acp: &AcpManager,
+    chat: &SessionId,
+    moving: &HostMove,
+) -> Result<AgentId, RecoverError> {
+    let result = recover(acp, chat, moving).await;
     if let Err(reason) = &result {
         log::warn!(
             "[chat-send] chat {} recovery refused: {}",
@@ -261,7 +270,7 @@ async fn reopen_on_new_agent(
                 .state_dir()
                 .ok_or("the host agent registry is unavailable")?;
             AgentRegistry::open(dir.join(FILE_NAME))
-                .resolve(key)
+                .resolve_for(key, metadata.project_id.as_deref())
                 .ok_or_else(|| format!("the saved agent configuration {key} is unavailable"))?
         }
     };

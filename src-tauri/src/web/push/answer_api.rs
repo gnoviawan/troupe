@@ -186,9 +186,8 @@ pub(crate) async fn answer(
     if approve && claims.allow_option_id.is_none() {
         return only_rejects();
     }
-    // Before the token is used up: one for a request that waits behind another
-    // stays usable for when its turn comes. What needs a screen is asked again
-    // here, because a token may be older than that rule.
+    // What needs a screen is asked again here, because a token may be older than
+    // that rule.
     let request_now = match ready(
         &state.relay,
         crate::crew::installed(),
@@ -202,13 +201,6 @@ pub(crate) async fn answer(
                 StatusCode::SERVICE_UNAVAILABLE,
                 DEVICE_MANAGEMENT_UNAVAILABLE_CODE,
                 "permission rendezvous is not attached",
-            );
-        }
-        Err(NotNow::Queued) => {
-            return failure(
-                StatusCode::NOT_FOUND,
-                "stale",
-                "another permission of this chat must be answered first",
             );
         }
     };

@@ -112,6 +112,7 @@ export type AgentsWatchEvent =
   | 'browser_policy_changed'
   | 'comu_policy_changed'
   | 'codex_usage_update'
+  | 'claude_usage_update'
   | 'automation_changed'
   | 'automation_resync'
 
@@ -126,6 +127,7 @@ export const AgentsWatchEventValues = [
   'browser_policy_changed',
   'comu_policy_changed',
   'codex_usage_update',
+  'claude_usage_update',
   'automation_changed',
   'automation_resync'
 ] as const
@@ -3255,6 +3257,7 @@ export type WsEventType =
   | 'question_cancelled'
   | 'permission_resolved'
   | 'elicitation_request'
+  | 'elicitation_cancelled'
   | 'mcp_install_request'
   | 'mcp_install_resolved'
   | 'mcp_registry_changed'
@@ -3301,6 +3304,7 @@ export const WsEventTypeValues = [
   'question_cancelled',
   'permission_resolved',
   'elicitation_request',
+  'elicitation_cancelled',
   'mcp_install_request',
   'mcp_install_resolved',
   'mcp_registry_changed',
@@ -3383,6 +3387,7 @@ export type WsRequestType =
   | 'list_sessions'
   | 'register_discovered_session'
   | 'import_agent_session'
+  | 'fork_session'
   | 'spawn_agent'
   | 'kill_agent'
   | 'list_agents'
@@ -3617,6 +3622,7 @@ export const WsRequestTypeValues = [
   'list_sessions',
   'register_discovered_session',
   'import_agent_session',
+  'fork_session',
   'spawn_agent',
   'kill_agent',
   'list_agents',

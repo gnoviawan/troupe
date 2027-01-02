@@ -149,6 +149,7 @@ impl State {
             image: self.image_capable(host).unwrap_or(true),
             embed: self.embed_capable(host).unwrap_or(true),
             temp_files: self.attaches_by_path(host),
+            claude: self.attaches_for_claude(host),
         }
     }
 
@@ -190,6 +191,7 @@ impl State {
     }
 
     fn push_attachments(&mut self, host: &Host, staged: Vec<Attachment>) {
+        let staged = self.within_pdf_cap(host, staged);
         if staged.is_empty() {
             return;
         }
@@ -243,6 +245,7 @@ impl State {
                 let preview_url = self.thumb_mark(&id, &bytes);
                 Ok(Attachment::FileRef { id, name, mime_type: mime, path, preview_url, app_owned_temp: true })
             }
+            Plan::EmbedBlob { mime } => self.stage_blob(name, mime, read()),
             Plan::Embed { mime } => {
                 let bytes = read().ok_or(attach::READ_FAILED)?;
                 if bytes.len() > attach::MAX_EMBED_BYTES {
@@ -355,7 +358,7 @@ impl State {
         if self.composer_locked(host) {
             return;
         }
-        let image_capable = self.attach_caps(host).image;
+        let caps = self.attach_caps(host);
         let (mut staged, mut unsupported, mut fell) = (Vec::new(), 0, 0);
         for path in paths {
             let shown = path.to_string_lossy().into_owned();
@@ -364,7 +367,10 @@ impl State {
                 let id = s.attachment_id();
                 (id.clone(), Attachment::FileRef { id, name: name.clone(), mime_type: mime, path: shown.clone(), preview_url, app_owned_temp: false })
             };
-            match attach::plan_path(&shown, image_capable) {
+            if self.pick_for_claude(caps, path, &name, &mut staged) {
+                continue;
+            }
+            match claude::plan_path(&shown, caps) {
                 PathPlan::Unsupported => unsupported += 1,
                 PathPlan::Inline { mime } => match read_bounded(path, attach::MAX_IMAGE_BYTES) {
                     Some(bytes) => {
@@ -393,7 +399,7 @@ impl State {
             self.toast_error(attach::LINKED_INSTEAD, "");
         }
         if unsupported > 0 {
-            self.toast_error(attach::UNSUPPORTED, "");
+            self.toast_error(if caps.claude { ui::composer::attach_claude::UNSUPPORTED } else { attach::UNSUPPORTED }, "");
         }
     }
 
@@ -939,3 +945,10 @@ mod tests;
 
 #[path = "composer_attach_drop.rs"]
 mod drop_io;
+
+#[path = "composer_attach_claude.rs"]
+mod claude;
+
+#[cfg(test)]
+#[path = "composer_attach_claude_tests.rs"]
+mod claude_tests;
