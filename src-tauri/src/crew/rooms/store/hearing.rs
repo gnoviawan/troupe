@@ -45,7 +45,7 @@ impl RoomStore {
     pub fn spoke(&self, id: &str) -> Result<()> {
         self.db
             .lock()
-            .prepare_cached("UPDATE entry SET spoke = 1 WHERE id = ?1 AND may_pass AND NOT spoke")?
+            .prepare_cached("UPDATE entry SET spoke = 1 WHERE id = ?1 AND NOT spoke")?
             .execute(params![id])
             .map(|_| ())
     }

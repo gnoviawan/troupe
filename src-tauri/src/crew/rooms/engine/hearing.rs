@@ -13,7 +13,9 @@ use super::hand_offs::still_there;
 use super::{log_turn, now, target, Outcome, RoomsEngine, Turn, TurnState};
 use crate::crew::made::TurnsOf;
 use crate::crew::rooms::installed;
-use crate::crew::rooms::model::{chat_turn_id, turn_of_chat_turn, End, Wait, Waiting, WaitsFor};
+use crate::crew::rooms::model::{
+    chat_turn_id, turn_of_chat_turn, Cause, End, Wait, Waiting, WaitsFor,
+};
 use crate::crew::rooms::{pass, text};
 use crate::crew::{Answers, CrewGroup, CrewState};
 
@@ -191,6 +193,16 @@ impl RoomsEngine {
             let active = active.get(&turn.id);
             cancel.is_cancelled() || active.is_some_and(|active| active.is_stopped_there)
         };
+        if let Outcome::Ended(end) = &outcome {
+            // The store may not have what came last, or nobody heard it as it came.
+            let in_reply = || match end {
+                End::Done(Some(reply)) => pass::read(reply).reaction,
+                _ => None,
+            };
+            if let Some(emoji) = self.live().reaction(&turn.id).or_else(in_reply) {
+                self.keep_reaction(&turn.id, &emoji);
+            }
+        }
         match outcome {
             Outcome::Ended(End::Done(Some(reply))) if turn.group_id.is_some() => {
                 let reply = pass::read(&reply);
@@ -212,9 +224,40 @@ impl RoomsEngine {
         }
     }
 
+    /// Keeps that the member of the running `turn` put `emoji` on the message, and
+    /// tells the watchers.
+    pub(in crate::crew::rooms) fn keep_reaction(&self, turn: &str, emoji: &str) {
+        match self.store.reacted(turn, emoji) {
+            Ok(Some(turn)) => self.send_changes(&[turn]),
+            Ok(None) => {}
+            Err(error) => {
+                log::warn!("[crew-rooms] the reaction of turn {turn} was not saved: {error}");
+            }
+        }
+    }
+
+    /// Whether the reaction of the `lead` is all the answer that the message needs
+    /// which `heard` are on. It has no list of words for that, in any language: the
+    /// lead was told that it ends the matter, and chose it. What reads as a question
+    /// gets words in any case, because a person waits for them.
+    fn is_settled(&self, heard: &[Turn], lead: Option<&str>) -> rusqlite::Result<bool> {
+        let reacted = heard.iter().find(|turn| {
+            turn.reaction.is_some()
+                && turn.state == TurnState::Done
+                && lead == Some(turn.member_id.as_str())
+        });
+        let Some(turn) = reacted else {
+            return Ok(false);
+        };
+        let message = self.store.message_text(&turn.request_id)?;
+        Ok(message.is_some_and(|message| !text::asks(&message)))
+    }
+
     /// Has the lead answer the messages that everybody passed on, or who heard
-    /// them when nobody leads the group any more. Clients get that turn in one change
-    /// with the ends of the others, so a talk never goes down to no row for a moment.
+    /// them when nobody leads the group any more. One that the lead settled with a
+    /// reaction has its answer ([`Self::is_settled`]). Clients get that turn in one
+    /// change with the ends of the others, so a talk never goes down to no row for a
+    /// moment.
     pub(super) fn see_to_answers(&self, crew: &CrewState) -> rusqlite::Result<()> {
         // Who ends the last turn at the same moment sends that end after this.
         let _answering = self.answering.lock();
@@ -226,9 +269,13 @@ impl RoomsEngine {
             let lead = first
                 .group_id
                 .as_deref()
-                .and_then(|id| crew.group(id)?.lead.as_deref())
-                .and_then(|id| target(crew, id).ok());
-            let member = lead.or_else(|| heard.iter().find_map(|turn| still_there(crew, turn)));
+                .and_then(|id| crew.group(id)?.lead.as_deref());
+            let member = if self.is_settled(heard, lead)? {
+                None
+            } else {
+                lead.and_then(|id| target(crew, id).ok())
+                    .or_else(|| heard.iter().find_map(|turn| still_there(crew, turn)))
+            };
             if let Some(turn) = self.store.queue_answer(first, member)? {
                 log_turn("queued", &turn);
                 let mut changed = heard.clone();
@@ -245,7 +292,7 @@ impl RoomsEngine {
     }
 
     /// What the member of `turn`, which goes to `chat`, is told of who answers the
-    /// message. `None` for one that was asked by name or answers alone.
+    /// message, and of a reaction to it.
     pub(super) fn who_answers_text(
         &self,
         turn: &Turn,
@@ -266,7 +313,8 @@ impl RoomsEngine {
             )));
         }
         if !self.store.has_to_answer(turn)? {
-            return Ok(None);
+            let is_on_message = turn.cause == Cause::Message && turn.routine.is_none();
+            return Ok(is_on_message.then(text::may_react));
         }
         let read_by = self.store.who_read(&turn.request_id)?;
         Ok(Some(text::nobody_answered(leads(crew, turn), read_by)))

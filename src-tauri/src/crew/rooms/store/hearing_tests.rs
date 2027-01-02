@@ -8,6 +8,9 @@ use super::*;
 use crate::crew::rooms::model::{End, Entry, TurnState};
 use crate::crew::rooms::store::{Ask, Look, Sent, DB_FILE_NAME, STILL_WORKING};
 
+#[path = "reaction_tests.rs"]
+mod reaction_tests;
+
 const GROUP: &str = "launch";
 
 struct Room {

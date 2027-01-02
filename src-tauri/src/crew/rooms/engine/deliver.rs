@@ -25,7 +25,12 @@
 //! | 6 | A person can read its first words, or it does something a person should see: asks, suggests a skill or a routine, changes something without asking | `spoke`, `did_more` | As 2. The turn is `quiet` when it has neither, handed nothing on and began no job |
 //! | 7 | It ends without words. What it made and noted is looked for, for a moment | `did_more` when there is something | As 6. Files that are found only at the next start leave it `quiet` |
 //! | 7 | It passed, or ended before it said or did anything | `quiet`, with no text and no `posted_rev` | - |
-//! | 9 | All of them are over and nobody took the message: one ordinary turn for the lead | `answer_due` goes as that turn is queued, in one transaction | Queues it at its next start. It runs as in the table above and is queued once |
+//! | 9 | All of them are over and nobody took the message, also not the lead with a reaction alone: one ordinary turn for the lead | `answer_due` goes as that turn is queued, in one transaction | Queues it at its next start. It runs as in the table above and is queued once |
+//!
+//! Each of them, and who is asked by name, may put an emoji on the message. It is
+//! `reaction` on the turn from the moment its sign is whole in 6, before the words
+//! after it show. It goes with a turn that is stopped or fails before it said
+//! anything.
 //!
 //! A person's Stop on one of them, or on the message, takes `answer_due` away with
 //! the end of the turn, and so does taking the message back.

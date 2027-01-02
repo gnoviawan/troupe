@@ -425,6 +425,7 @@ fn a_store_from_before_the_mark_opens_and_an_older_host_reads_it_after() {
             // It has a default.
             "entry.quiet INTEGER 1",
             "entry.ran_on_json TEXT 0",
+            "entry.reaction TEXT 0",
             "entry.routine_json TEXT 0",
             // It has a default.
             "entry.spoke INTEGER 1",
