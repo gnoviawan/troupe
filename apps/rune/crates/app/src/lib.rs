@@ -102,6 +102,8 @@ mod chat_follows;
 mod chat_fork;
 #[cfg(test)]
 mod chat_follows_tests;
+#[cfg(test)]
+mod opencode_turns_tests;
 mod chat_lifecycle;
 #[cfg(test)]
 mod chat_lifecycle_tests;

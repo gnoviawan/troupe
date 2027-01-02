@@ -840,9 +840,9 @@ impl<S> Ctx<S> {
     }
 }
 
-/// Whether the session has a turn open (`activeTurn`).
+/// Whether the session has a turn open (`activeTurn`), or OpenCode works outside one.
 pub fn turn_active(state: &acp::State, session_id: &str) -> bool {
-    state.sessions.get(session_id).is_some_and(|s| s.active_turn)
+    state.sessions.get(session_id).is_some_and(|s| s.active_turn) || state.opencode_working(session_id)
 }
 
 /// The transcript of `session_id` as `state` holds it.

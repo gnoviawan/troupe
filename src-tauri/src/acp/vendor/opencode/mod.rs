@@ -337,6 +337,10 @@ impl OpenCode {
             out.restart = made.restart;
         }
         for frame in made.agent {
+            if turns::is_direct(&frame) {
+                out.agent.push(frame);
+                continue;
+            }
             self.to_agent(at + 1, frame, out);
         }
         for frame in made.host {
