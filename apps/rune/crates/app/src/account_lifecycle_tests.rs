@@ -230,6 +230,19 @@ fn a_signed_out_chat_signs_in_to_its_account_and_resumes() {
 }
 
 #[test]
+fn the_signed_out_code_is_enough_whatever_its_words() {
+    for (message, account) in [
+        ("Claude Code CLI is not signed in. Sign in to it in Settings → Accounts, then retry.", "personal"),
+        ("Sign in to Claude again.", "old"),
+    ] {
+        let mut rt = signed_out_chat(message);
+        assert!(shows(&rt, "Sign in"), "{message}");
+        crate::tests::tap(&mut rt, "chat-stopped-chat-1-action");
+        assert_eq!(last(&rt, W::StartClaudeLinkLogin), json!({ "accountId": account }), "{message}");
+    }
+}
+
+#[test]
 fn a_profile_from_the_project_env_offers_no_account_sign_in() {
     let rt = signed_out_chat("The Claude profile set by CLAUDE_CONFIG_DIR in the project environment is not signed in. Run `claude auth login` with that CLAUDE_CONFIG_DIR, then retry.");
     assert!(!shows(&rt, "Sign in"));

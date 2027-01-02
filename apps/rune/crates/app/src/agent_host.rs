@@ -248,6 +248,7 @@ impl State {
                 self.acp_step(Event::AgentCommandDone(effect, reply));
             }
             Err(e) => {
+                self.note_claude_signed_out(&e);
                 if authenticate {
                     log::warn!("[chat] an agent authenticate was refused: {}", e.code);
                 } else {

@@ -25,10 +25,16 @@ pub(crate) enum SignedOut {
     Unnamed,
 }
 
-/// Reads the refusals `prepare_managed_launch` gives. The model keeps their words and drops
-/// the code. A profile that `CLAUDE_CONFIG_DIR` in the project env names is no Account here.
-pub(crate) fn signed_out(error: &str) -> Option<SignedOut> {
-    if error.contains("CLAUDE_CONFIG_DIR in the project environment") {
+const CODE: &str = "claude_account_signed_out";
+/// How many refusals are remembered.
+const REMEMBERED: usize = 32;
+
+/// Reads a refusal `prepare_managed_launch` gave. The model keeps its words and drops the
+/// code, so `coded` says the host sent these words with `claude_account_signed_out`. The
+/// words only pick the Account. A profile that `CLAUDE_CONFIG_DIR` in the project env names
+/// is no Account here.
+pub(crate) fn signed_out(error: &str, coded: bool) -> Option<SignedOut> {
+    if error.contains("CLAUDE_CONFIG_DIR") {
         return None;
     }
     if error.contains("Claude Code CLI is not signed in") {
@@ -39,7 +45,7 @@ pub(crate) fn signed_out(error: &str) -> Option<SignedOut> {
     {
         return Some(SignedOut::Named(name.to_owned()));
     }
-    error.contains("ACP_CLAUDE_ACCOUNT_SIGNED_OUT").then_some(SignedOut::Unnamed)
+    (coded || error.contains("ACP_CLAUDE_ACCOUNT_SIGNED_OUT")).then_some(SignedOut::Unnamed)
 }
 
 /// The Account to sign in to: the one the refusal names, else the one the chat resolves to.
@@ -66,6 +72,8 @@ enum From {
 
 #[derive(Default)]
 pub(crate) struct SignIn {
+    /// The words of the refusals the host sent with the signed-out code.
+    refusals: Vec<String>,
     /// Pressed before the account list came.
     waiting: Option<(From, SignedOut)>,
     /// The sign-in that runs, and its Account.
@@ -73,6 +81,22 @@ pub(crate) struct SignIn {
 }
 
 impl State {
+    pub(crate) fn note_claude_signed_out(&mut self, error: &troupe_protocol::ws::WsError) {
+        let refusals = &mut self.session.composer.account_chips.lifecycle.sign_in.refusals;
+        if error.code != CODE || error.message.is_empty() || refusals.contains(&error.message) {
+            return;
+        }
+        if refusals.len() == REMEMBERED {
+            refusals.remove(0);
+        }
+        refusals.push(error.message.clone());
+    }
+
+    fn read_signed_out(&self, error: &str) -> Option<SignedOut> {
+        let refusals = &self.session.composer.account_chips.lifecycle.sign_in.refusals;
+        signed_out(error, refusals.iter().any(|words| error.contains(words.as_str())))
+    }
+
     /// The signed-out refusal a stopped chat shows.
     pub(crate) fn claude_signed_out(&self, session: &str) -> Option<SignedOut> {
         let acp = &self.session.chat.acp;
@@ -80,7 +104,7 @@ impl State {
         if !matches!(chat.status, SessionStatus::Closed | SessionStatus::Error) {
             return None;
         }
-        signed_out(chat.last_error.as_ref()?.as_deref()?)
+        self.read_signed_out(chat.last_error.as_ref()?.as_deref()?)
     }
 
     fn picker_signed_out(&self, config: &str, cwd: &str) -> Option<SignedOut> {
@@ -88,7 +112,7 @@ impl State {
             return None;
         }
         let error = PrepareError::from_value(&self.session.chat.acp.prepare_status(config, cwd).error?)?;
-        error.is_auth().then(|| signed_out(&error.detail)).flatten()
+        error.is_auth().then(|| self.read_signed_out(&error.detail)).flatten()
     }
 
     pub(crate) fn claude_sign_in_chat(&mut self, session: &str) {

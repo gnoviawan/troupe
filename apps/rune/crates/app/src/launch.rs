@@ -418,6 +418,7 @@ impl State {
 
     fn launch_failed(&mut self, step: &str, e: &WsError) {
         log::warn!("[launch] {step} failed: {}: {}", e.code, e.message);
+        self.note_claude_signed_out(e);
         // The chat stays with a banner and Retry (`finalizeChatLaunch`'s catch); only a launch
         // with nowhere to keep it (a hand-off, a chat started again in place) rolls back.
         if let Some(launch) = self.session.composer.launching.clone()
