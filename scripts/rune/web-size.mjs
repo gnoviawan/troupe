@@ -56,8 +56,9 @@ export async function measure(dir) {
 // Crew with a chat for each place came to 13,392,459 B. Both went up when Crew with skills, jobs that
 // go on until they are done and the check of an address came to 55,075,068 B and 13,659,706 B. The raw
 // one went up again when Crew with a group's routines and replies came to 56,088,518 B, and the Brotli
-// one when Crew with groups that answer by role and with projects came to 14,014,297 B.
-export const BUDGET = { name: 'app_bg.wasm', raw: 57_000_000, br: 14_300_000 }
+// one when Crew with groups that answer by role and with projects came to 14,014,297 B. The raw one
+// went up when the Claude cards and forks of #4241 met Crew and came to 57,009,709 B.
+export const BUDGET = { name: 'app_bg.wasm', raw: 58_000_000, br: 14_300_000 }
 
 export function overBudget(rows, budget = BUDGET) {
   const row = rows.find((r) => r.name === budget.name)
