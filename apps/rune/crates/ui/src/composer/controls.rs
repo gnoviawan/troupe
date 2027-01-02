@@ -7,7 +7,7 @@ use std::rc::Rc;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use model::settings::accounts::{UsageTone, usage_tone};
+use model::settings::accounts::UsageTone;
 
 use super::foot_fit::text_width;
 use crate::overlay::{Placement, Popover};
@@ -28,7 +28,7 @@ pub enum Risk {
 /// `MODE_KINDS`: the known modes' risk and glyph.
 pub fn mode_kind(id: &str) -> (Risk, &'static rune::Icon) {
     match id {
-        "default" => (Risk::Ask, &super::glyphs::SHIELD),
+        "default" | "troupe-ask" => (Risk::Ask, &super::glyphs::SHIELD),
         "plan" => (Risk::Ask, &i::LIST_CHECKS),
         "ask" => (Risk::Ask, &i::MESSAGE_QUESTION),
         "read-only" => (Risk::Ask, &i::EYE),
@@ -56,6 +56,8 @@ pub struct ModeView {
     pub open: bool,
     /// The mode cannot change now: a read-only chat, or one that is starting.
     pub disabled: bool,
+    /// The modes are OpenCode's agents (`opencode_modes`).
+    pub opencode: bool,
 }
 
 /// The context window the agent reports (`SessionUsage`).
@@ -69,6 +71,10 @@ pub struct UsageView {
     pub compact: Option<super::selector::sheet::CompactView>,
     /// The agent's reported cost, formatted, when it is meaningful (`isMeaningfulReportedCost`).
     pub cost: Option<String>,
+    /// The agent reports once per turn: the ring shows from the first report, with no setup part.
+    pub per_turn: bool,
+    /// The count is from before a compaction.
+    pub stale: bool,
 }
 
 /// A press on a control: open or close a surface, or pick a mode.
@@ -131,6 +137,9 @@ pub(super) fn chevron(ink: rune::Color) -> El {
 /// The words of the mode chip, and whether the mode asks for nothing.
 pub(super) fn mode_words(view: &ModeView) -> (String, bool) {
     let name = view.modes.iter().find(|m| m.id == view.current).map_or("Agent", |m| m.name.as_str());
+    if view.opencode {
+        return (super::opencode_modes::name(&view.current, name), false);
+    }
     (chip_label(&view.current, name), mode_kind(&view.current).0 == Risk::Danger)
 }
 
@@ -145,7 +154,7 @@ pub(super) fn warning_width(view: &ModeView) -> f32 {
 pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, named: bool, placement: Placement, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let name = view.modes.iter().find(|m| m.id == view.current).map_or("Agent", |m| m.name.as_str());
-    let (_, glyph) = mode_kind(&view.current);
+    let glyph = if view.opencode { super::opencode_modes::glyph(&view.current) } else { mode_kind(&view.current).1 };
     let (words, danger) = mode_words(view);
     let toggle = on.clone();
     let open = view.open;
@@ -163,7 +172,9 @@ pub fn mode_chip<S: 'static>(t: &'static Tokens, key: &str, view: &ModeView, nam
         .shrink()
         .min_w(0.0);
     chip = if view.disabled { off(chip) } else { chip.on_press(move |s: &mut S| toggle(s, ControlAct::ModeMenu(!open))) };
-    if !named {
+    if view.opencode && view.modes.len() > 1 {
+        chip = chip.help(format!("{words} (Shift+Tab to switch)"));
+    } else if !named {
         chip = chip.help(format!("Mode: {words}"));
     }
     if danger {
@@ -200,6 +211,9 @@ impl UsageView {
         if !(self.used.is_finite() && self.size.is_finite() && self.baseline.is_finite()) || self.size <= 0.0 || self.used <= 0.0 {
             return false;
         }
+        if self.per_turn {
+            return true;
+        }
         let baseline = self.baseline.min(self.used).min(self.size);
         let (used, size) = ((self.used - baseline).max(0.0), (self.size - baseline).max(0.0));
         used > 0.0 && size > 0.0 && (used / size * 100.0).round() >= 1.0
@@ -209,7 +223,7 @@ impl UsageView {
 /// How wide [`context_ring`] draws.
 pub(super) fn ring_width(usage: &UsageView) -> f32 {
     let percent = usage.percent().round();
-    if usage_tone(percent) == UsageTone::Normal { 26.0 } else { 36.0 + text_width(&format!("{percent}%"), tabular(TEXT_XS)) }
+    if usage.tone() == UsageTone::Normal { 26.0 } else { 36.0 + text_width(&format!("{percent}%"), tabular(TEXT_XS)) }
 }
 
 /// `ContextUsageIndicator`: a 14-point ring (the share used, clockwise from the top) that opens
@@ -217,7 +231,7 @@ pub(super) fn ring_width(usage: &UsageView) -> f32 {
 pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView, on: &OnControl<S>, layer: &mut Vec<El>) -> El {
     let c = &t.colors;
     let percent = usage.percent();
-    let tone = usage_tone(percent.round());
+    let tone = usage.tone();
     let near = tone != UsageTone::Normal;
     let ink = match tone {
         UsageTone::Normal => c.muted_foreground,
@@ -238,6 +252,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
                 .border_dash(filled, circumference - filled)
                 .pin(Some(0.0), Some(0.0), None, None),
         );
+    let ring = if usage.stale { ring.opacity(0.5) } else { ring };
     let size = usage.size.max(0.0);
     let used = usage.used.max(0.0).min(size);
     let limit = match tone {
@@ -245,6 +260,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         UsageTone::Warning => ", nearing the limit",
         UsageTone::Critical => ", at the limit",
     };
+    let limit = if usage.stale { ", before compacting" } else { limit };
     let label = format!("Context {}%, {} of {} tokens{limit}", percent.round(), token_count(used), token_count(size));
     let (toggle, open) = (on.clone(), usage.open);
     let button = chip(t, format!("{key}-context"), label, open)
@@ -261,7 +277,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .gap(2.0)
         .radius(3.0)
         .fill(c.muted)
-        .child(el().h_full().w_frac(fraction(setup)).radius(3.0).fill(c.muted_foreground))
+        .children((!usage.per_turn).then(|| el().h_full().w_frac(fraction(setup)).radius(3.0).fill(c.muted_foreground)))
         .child(el().h_full().w_frac(fraction(conversation)).radius(3.0).fill(if near { ink } else { c.foreground }));
     let line = |dot: rune::Color, name: &str, n: f64| {
         row()
@@ -286,14 +302,15 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
                 .child(text("Context window").font(TEXT_XS_MEDIUM).color(c.foreground).grow(1.0))
                 .child(rolling(format!("{key}-context-percent"), format!("{}% used", percent.round()), ink)),
         )
-        .child(bar)
+        .child(if usage.stale { bar.opacity(0.5) } else { bar })
         .child(
             col()
                 .w_full()
                 .gap(4.0)
-                .child(line(c.muted_foreground, "Setup", setup))
-                .child(line(if near { ink } else { c.foreground }, "Conversation", conversation)),
-        );
+                .children((!usage.per_turn).then(|| line(c.muted_foreground, "Setup", setup)))
+                .child(line(if near { ink } else { c.foreground }, if usage.per_turn { "Used" } else { "Conversation" }, conversation)),
+        )
+        .children(usage.stale.then(|| super::stale_usage::note(t, key)));
     let card = match usage.compact {
         Some(compact) => {
             let pending = compact.phase == model::compact::CompactPhase::Pending;
@@ -323,7 +340,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
                 .gap(2.0)
                 .pt(8.0)
                 .border_sides([0.5, 0.0, 0.0, 0.0], c.border.alpha(0.6))
-                .child(text("Reported cost").font(TEXT_XS).color(c.muted_foreground))
+                .child(text(if usage.per_turn { "Total cost of this chat" } else { "Reported cost" }).font(TEXT_XS).color(c.muted_foreground))
                 .child(text(cost.clone()).font(TEXT_XS_MEDIUM).color(c.foreground)),
         ),
         None => card,
@@ -336,6 +353,7 @@ pub fn context_ring<S: 'static>(t: &'static Tokens, key: &str, usage: &UsageView
         .child(rolling(
             format!("{key}-context-left"),
             match tone {
+                _ if usage.stale => "New count after the next turn".to_owned(),
                 UsageTone::Normal => format!("{left} left"),
                 UsageTone::Warning => format!("Nearing the limit · {left} left"),
                 UsageTone::Critical => format!("At the limit · {left} left"),

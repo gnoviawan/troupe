@@ -164,6 +164,8 @@ pub(super) async fn run_command_loop(
                 driver_state.lock().subagent_records().set_no_native_usage();
             }
             super::claude_setup::note_agent(&driver_state, &profile, agent_name);
+            super::opencode::note_agent(&driver_state, &agent_id);
+            super::opencode_safety::note_agent(&driver_state, &agent_id, agent_name);
             super::session_ext::negotiate(&driver_state, &mut response.agent_capabilities, &value);
             super::codex_gateway::restore(&cx, &agent_id, &auth_methods).await;
 
@@ -254,10 +256,10 @@ pub(super) async fn run_command_loop(
                     let mcp_server_count = mcp_servers.len();
                     let briefing =
                         Briefing::of(channel, &mcp_servers).filter(|_| child_origin.is_none());
+                    let meta = super::opencode_safety::opening(&req_state, session_meta(&profile, ask_rules, tool_allowlist.as_ref()), &profile, &cwd, &mcp_servers, ephemeral, child_origin.as_ref(), ask_rules, tool_allowlist.as_ref());
                     let mut request = NewSessionRequest::new(cwd.clone())
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
-                    let meta = session_meta(&profile, ask_rules, tool_allowlist.as_ref());
                     let meta = super::session_ext::new_session_meta(meta, &req_state, throwaway);
                     if let Some(meta) = meta {
                         request = request.meta(meta);
@@ -635,7 +637,7 @@ pub(super) async fn run_command_loop(
                             if let Some(mcp_servers) = mcp_servers.clone() {
                                 request = request.mcp_servers(mcp_servers);
                             }
-                            if let Some(meta) = session_meta(&profile, ask_rules, None) {
+                            if let Some(meta) = super::opencode_safety::reopening(&req_state, session_meta(&profile, ask_rules, None), child_origin.as_ref(), ask_rules) {
                                 request = request.meta(meta);
                             }
                             let answer = super::initial_options::send_with_options(&req_cx, request, briefing.as_ref(), &initial);
@@ -927,7 +929,7 @@ pub(super) async fn run_command_loop(
                             if let Some(mcp_servers) = mcp_servers.clone() {
                                 request = request.mcp_servers(mcp_servers);
                             }
-                            if let Some(meta) = session_meta(&profile, ask_rules, None) {
+                            if let Some(meta) = super::opencode_safety::reopening(&req_state, session_meta(&profile, ask_rules, None), None, ask_rules) {
                                 request = request.meta(meta);
                             }
                             let answer = super::initial_options::send_with_options(&req_cx, request, briefing.as_ref(), mark.initial());
@@ -1218,6 +1220,7 @@ pub(super) async fn run_command_loop(
                     super::claude_commands::arrange_prompt(&turn_state, &session_id.0, &mut content).await;
                     let prompt_request = PromptRequest::new(&session_id, content);
                     let mut finished_turn = None;
+                    let mut opencode_usage = None;
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
                         async {
                             let (retry_delay, retry_budget) = refresh_lock_retry_policy();
@@ -1230,6 +1233,7 @@ pub(super) async fn run_command_loop(
                                 turn_state.lock().quota_hits().clear(&session_id.0);
                                 let result = match send_prompt(&turn_cx, &prompt_request).await {
                                     Ok((response, raw)) => {
+                                        opencode_usage = super::opencode_errors::turn_usage(&turn_agent_id, &raw);
                                         finished_turn = turn_model.map(|model| {
                                             FinishedTurn::new(turn_agent, model, &raw)
                                         });
@@ -1450,7 +1454,8 @@ pub(super) async fn run_command_loop(
                             crate::logging::redact_session_id(&log_session.0)
                         );
                     } else {
-                        emit_turn_outcome(
+                        super::opencode_errors::emit_outcome(
+                            opencode_usage,
                             &turn_sinks,
                             &turn_agent_id,
                             &session_id,
@@ -1458,6 +1463,7 @@ pub(super) async fn run_command_loop(
                             &outcome,
                         );
                     }
+                    super::opencode_turns::handed_over(&turn_state, &turn_sinks, &turn_agent_id, &session_id.0);
                     // After the terminator, so counting never delays it. An
                     // answer can still be a failed turn: a plan limit, or a
                     // cancel that a host timeout sent.
@@ -1486,7 +1492,7 @@ pub(super) async fn run_command_loop(
                         Err(detail) => {
                             // A provider failure keeps its stable tag so the
                             // reply carries the code the error event already has.
-                            let message = crate::acp::provider_errors::tag_provider_error(&detail);
+                            let message = super::opencode_errors::reply_error(&turn_agent_id, &detail);
                             let holder = super::lost_session::Holder {
                                 cx: &turn_cx, state: &turn_state, persistence: turn_persistence.as_ref(),
                                 plan_server: &turn_plan_server, sinks: &turn_sinks,
@@ -1718,6 +1724,7 @@ pub(super) async fn run_command_loop(
                     // release their session-side resources, but never let a
                     // stale or wedged `session/close` prevent local cleanup. The
                     // short bound keeps disposal responsive.
+                    super::opencode_sessions::drop_temporary(&close_cx, &dispose_state, &session_id).await;
                     if supports_session_close {
                         let close_timeout = CANCEL_GRACE;
                         match tokio::time::timeout(

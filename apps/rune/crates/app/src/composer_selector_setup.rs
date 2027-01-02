@@ -533,7 +533,7 @@ impl State {
         method_id: &str,
         input: Option<Value>,
     ) {
-        if self.claude_sign_in_picker(host, config_id, method_id) {
+        if self.claude_sign_in_picker(host, config_id, method_id) || self.opencode_sign_in_picker(host, config_id, method_id) {
             return;
         }
         let cwd = self.selector_ctx(host).cwd;

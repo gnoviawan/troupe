@@ -41,6 +41,9 @@ pub mod lifecycle;
 pub mod lightbox;
 mod marks;
 pub mod notice;
+pub mod opencode_notice;
+pub mod opencode_asks;
+pub mod opencode_tools;
 pub mod plan;
 mod older_status;
 mod past_agents;
@@ -52,6 +55,7 @@ pub mod subagent_detail;
 pub mod subagent_panel;
 pub mod subagent_update;
 pub mod strips;
+pub mod goal;
 pub mod suggestion;
 pub mod subagents;
 mod switch;
@@ -843,9 +847,9 @@ impl<S> Ctx<S> {
     }
 }
 
-/// Whether the session has a turn open (`activeTurn`).
+/// Whether the session has a turn open (`activeTurn`), or OpenCode works outside one.
 pub fn turn_active(state: &acp::State, session_id: &str) -> bool {
-    state.sessions.get(session_id).is_some_and(|s| s.active_turn)
+    state.sessions.get(session_id).is_some_and(|s| s.active_turn) || state.opencode_working(session_id)
 }
 
 /// The transcript of `session_id` as `state` holds it.

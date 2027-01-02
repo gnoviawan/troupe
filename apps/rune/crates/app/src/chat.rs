@@ -369,7 +369,7 @@ impl State {
         if !messages.is_empty() || !tools.is_empty() {
             self.session.chat.motion.loaded();
         }
-        let session = Session {
+        let mut session = Session {
             id: session_id.clone(),
             agent_id: text("agentId").unwrap_or_default(),
             status: SessionStatus::Active,
@@ -388,6 +388,7 @@ impl State {
                 .filter_map(|k| Some((k.to_owned(), meta.get(k).filter(|v| !v.is_null())?.clone())))
                 .collect(),
         };
+        model::acp::opencode_errors::restore(&mut session, meta.get("lastTurnError"));
         self.index_chat(&session_id, &meta);
         let acp = &mut self.session.chat.acp;
         acp.sessions.insert(session_id.clone(), session);
@@ -520,6 +521,9 @@ impl State {
                 let plan = matches!(event.kind, WsEventType::PlanUpdate | WsEventType::ToolCall | WsEventType::ToolCallUpdate);
                 let before = if plan { self.plan_fold(session) } else { None };
                 self.acp_step(e);
+                if event.kind == WsEventType::CommandsUpdate {
+                    self.keep_opencode_commands(session);
+                }
                 if plan {
                     self.note_plan(session);
                     // The plan finished (it folds) or a new one opened it: the card's height
@@ -557,6 +561,7 @@ impl State {
                 }
                 Effect::DispatchPrompt { agent_id, session_id, turn_id, blocks, display_blocks } => {
                     self.follow_oneshot_session(&session_id);
+                    self.opencode_turn_sent(&session_id);
                     if let Some(notice) = self.session.composer.limits.notice_send.as_mut() {
                         notice.turn = Some(turn_id.clone());
                     }

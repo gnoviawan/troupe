@@ -505,3 +505,42 @@ fn the_trust_question_names_the_agent_that_asks() {
     assert!(ask("Cursor needs your permission to work in /w.").starts_with("Cursor can run code"));
     assert!(ask("Another agent asks").starts_with("The agent can run code"));
 }
+
+fn opencode_launch(s: &mut State) {
+    s.open_new_chat(None, None, "test");
+    let host = Host::Launcher("p-a".into());
+    s.draft_mut(&host).edit.insert("go");
+    s.composer_send(&host);
+    let capabilities = json!({ "_meta": { "troupe/opencode": { "version": "2.7.0" } } });
+    s.launch_spawned(Ok(Some(json!({ "agentId": "agent-2", "capabilities": capabilities }))));
+}
+
+fn opencode_untrusted() -> WsError {
+    refused("Workspace Trust Required: OpenCode needs your permission to use the config in /w.", "not_implemented")
+}
+
+#[test]
+fn an_opencode_launch_offers_the_trust_question() {
+    let mut s = ready();
+    opencode_launch(&mut s);
+    assert_eq!(calls(&s, WsRequestType::CreateSession)[0]["askFolderTrust"], json!(true));
+    assert!(crate::agent_auth::folder_trust::copy(&opencode_untrusted().message).contains("OpenCode config"));
+    s.launch_created("agent-2".into(), Vec::new(), Err(opencode_untrusted()));
+    s.answer_folder_trust(true);
+    assert_eq!(calls(&s, WsRequestType::CreateSession)[1]["trustWorkspace"], json!(true));
+}
+
+/// Not a check: renders the question to `opencode-trust.png` in the temp dir.
+#[test]
+#[ignore]
+fn opencode_trust_png() {
+    let mut s = ready();
+    opencode_launch(&mut s);
+    s.launch_created("agent-2".into(), Vec::new(), Err(opencode_untrusted()));
+    let mut rt = crate::tests::runtime_with(s, (1280.0, 800.0));
+    rt.frame(rt.state.now + 2.0);
+    rt.frame(rt.state.now + 4.0);
+    let px = rt.capture_subtree_pixels("folder-trust-dialog").unwrap();
+    let (w, h) = px.size();
+    image::save_buffer(std::env::temp_dir().join("opencode-trust.png"), &px.rgba(), w, h, image::ColorType::Rgba8).unwrap();
+}

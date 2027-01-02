@@ -145,6 +145,7 @@ pub fn resolve_catalog_entries(
                     cfg.name = agent_name.clone();
                     cfg.template_id = Some(id.to_owned());
                 }
+                super::external::follow_install(agent, &mut cfg);
                 let guide = guide_for(id).filter(|_| saved_needs_cli(id, &cfg, agent));
                 entries.push(SupportedEntry {
                     id: id.to_owned(),
@@ -158,7 +159,11 @@ pub fn resolve_catalog_entries(
                     runtime_launcher: None,
                     unavailable_reason: guide.map(|g| g.text.to_owned()),
                     installed_version,
+                    external_version: None,
                 });
+                if let Some(entry) = entries.last_mut() {
+                    super::external::mark(agent, entry);
+                }
                 continue;
             }
 
@@ -216,7 +221,11 @@ pub fn resolve_catalog_entries(
                 runtime_launcher,
                 unavailable_reason,
                 installed_version,
+                external_version: None,
             });
+            if let Some(entry) = entries.last_mut() {
+                super::external::mark(agent, entry);
+            }
         }
     }
 
@@ -247,6 +256,7 @@ pub fn resolve_catalog_entries(
             runtime_launcher: None,
             unavailable_reason: None,
             installed_version: None,
+            external_version: None,
         });
     }
 

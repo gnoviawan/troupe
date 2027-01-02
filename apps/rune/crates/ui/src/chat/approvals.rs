@@ -82,7 +82,7 @@ fn command(call: Option<&model::acp::types::Object>) -> Option<String> {
 }
 
 /// Longer than this, or on several lines, the detail block shows what the chip cuts.
-const CHIP_CHARS: usize = 60;
+pub(super) const CHIP_CHARS: usize = 60;
 
 /// What the block under the head shows, and whether it is a command. A command that is the
 /// title already stays in the chip; a chip that can't hold its title hands it to the block.
@@ -155,7 +155,15 @@ pub fn permission_prompt_with<S: 'static>(t: &'static Tokens, p: &PendingPermiss
     let c = &t.colors;
     let plan = super::exit_plan::requested(p);
     let reviews = plan.is_some();
-    let choices = choices(&p.options);
+    let mut choices = choices(&p.options);
+    let oc = super::opencode_tools::ask(p.tool_call.as_ref());
+    if let Some(oc) = &oc {
+        for choice in &mut choices {
+            if let Some(label) = oc.label(&choice.kind) {
+                choice.name = label;
+            }
+        }
+    }
     let primary = primary_allow(&choices).map(str::to_owned);
     let respond = |option: Option<String>| {
         let request = p.request_id.clone();
@@ -207,26 +215,36 @@ pub fn permission_prompt_with<S: 'static>(t: &'static Tokens, p: &PendingPermiss
     let title = permission_tool_title(p.tool_call.as_ref());
     let run = command(p.tool_call.as_ref());
     let why = explanation(p.tool_call.as_ref(), &[&title, run.as_deref().unwrap_or_default()]);
-    let args = if run.is_none() && why.is_none() { super::approval_args::arguments(p.tool_call.as_ref(), &title) } else { None };
-    let block = detail(&title, run);
-    let lead = match &asking {
-        Some(a) => format!("{} sub-agent wants to run", a.child.name),
-        None => "The agent is waiting for permission to run".to_owned(),
+    let args = match &oc {
+        Some(oc) => oc.input(p.tool_call.as_ref()),
+        None if run.is_none() && why.is_none() => super::approval_args::arguments(p.tool_call.as_ref(), &title),
+        None => None,
     };
+    let title = oc.as_ref().map_or(title, |oc| oc.subject.clone());
+    let preview = oc.as_ref().and_then(|_| super::opencode_tools::preview::<S>(t, p.tool_call.as_ref()));
+    let block = detail(&title, run);
     let body = if phone { TEXT_TOUCH } else { TEXT_SM };
-    let said = |words: String| text(words).font(body).color(c.muted_foreground).wrap().min_w(0.0).shrink();
-    let name = text(title).font(if phone { MONO_TOUCH } else { MONO_XS }).color(c.foreground).min_w(0.0).shrink();
-    // The block below says it in full; without one the chip wraps instead of cutting.
-    let name = if block.is_some() { name.single_line().truncate() } else { name.wrap_anywhere() };
-    let chip = row().min_w(0.0).shrink().px(6.0).py(2.0).radius(4.0).fill(c.muted).child(name);
-    let line = row()
-        .w_full()
-        .gap(4.0)
-        .items_center()
-        .flex_wrap()
-        .child(said(lead))
-        .child(row().min_w(0.0).max_w_full().items_center().child(chip).children((!in_worktree(&asking)).then(|| said(".".to_owned()))))
-        .children(in_worktree(&asking).then(|| said("in its worktree.".to_owned())));
+    let line = if let Some(oc) = &oc {
+        oc.sentence(t, asking.as_ref().map(|a| a.child.name.as_str()), in_worktree(&asking), block.is_some(), phone)
+    } else {
+        let lead = match &asking {
+            Some(a) => format!("{} sub-agent wants to run", a.child.name),
+            None => "The agent is waiting for permission to run".to_owned(),
+        };
+        let said = |words: String| text(words).font(body).color(c.muted_foreground).wrap().min_w(0.0).shrink();
+        let name = text(title).font(if phone { MONO_TOUCH } else { MONO_XS }).color(c.foreground).min_w(0.0).shrink();
+        // The block below says it in full; without one the chip wraps instead of cutting.
+        let name = if block.is_some() { name.single_line().truncate() } else { name.wrap_anywhere() };
+        let chip = row().min_w(0.0).shrink().px(6.0).py(2.0).radius(4.0).fill(c.muted).child(name);
+        row()
+            .w_full()
+            .gap(4.0)
+            .items_center()
+            .flex_wrap()
+            .child(said(lead))
+            .child(row().min_w(0.0).max_w_full().items_center().child(chip).children((!in_worktree(&asking)).then(|| said(".".to_owned()))))
+            .children(in_worktree(&asking).then(|| said("in its worktree.".to_owned())))
+    };
     let mut heading = row()
         .w_full()
         .gap(6.0)
@@ -256,7 +274,7 @@ pub fn permission_prompt_with<S: 'static>(t: &'static Tokens, p: &PendingPermiss
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(heading).child(line));
     let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label("Approval needed").w_full().shrink().min_h(0.0);
     // In a window too short for the card what is asked scrolls, and the answers stay, a gap under it.
-    let answers_gap = if block.is_some() || why.is_some() || args.is_some() { 16.0 } else { 12.0 };
+    let answers_gap = if block.is_some() || why.is_some() || args.is_some() || preview.is_some() { 16.0 } else { 12.0 };
     let mut asked = col().key("permission-asked").w_full().gap(12.0).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(head);
     if let Some((words, prompt)) = block {
         asked = asked.child(terminal(t, "permission-command", words, prompt, phone));
@@ -267,13 +285,15 @@ pub fn permission_prompt_with<S: 'static>(t: &'static Tokens, p: &PendingPermiss
     if let Some(args) = args {
         asked = asked.child(terminal(t, "permission-arguments", args, false, phone));
     }
+    asked = asked.children(preview);
     let note = |words: &str| text(words.to_owned()).color(c.muted_foreground).wrap();
     if choices.is_empty() {
         asked = asked.child(note("The agent provided no choices. Cancel the request to keep this action blocked.").font(body).pl(64.0).pr(INSET));
     }
-    card = card.child(asked.thin_bar(t)).child(col().w_full().px(INSET).pt(answers_gap).pb(if has_reject { 8.0 } else { 16.0 }).child(actions(phone, start, end)));
+    card = card.child(asked.thin_bar(t)).child(col().w_full().px(INSET).pt(answers_gap).pb(if has_reject { 8.0 } else { 16.0 }).child(if oc.is_some() && phone { super::opencode_tools::stacked(start, end) } else { actions(phone, start, end) }));
     if has_reject {
-        card = card.child(note("Choose an option to resume the agent. This request stays here until you respond.").font(small(phone)).px(INSET).pb(12.0));
+        let hint = oc.as_ref().map_or_else(|| "Choose an option to resume the agent. This request stays here until you respond.".to_owned(), super::opencode_tools::Ask::note);
+        card = card.child(note(&hint).font(small(phone)).px(INSET).pb(12.0));
     }
     panel(t, card)
 }

@@ -140,6 +140,7 @@ impl State {
             embed: self.embed_capable(host).unwrap_or(true),
             temp_files: self.host_is_local(),
             claude: self.attaches_for_claude(host),
+            opencode: self.opencode_host(host),
         }
     }
 
@@ -175,7 +176,7 @@ impl State {
     }
 
     fn push_attachments(&mut self, host: &Host, staged: Vec<Attachment>) {
-        let staged = self.within_pdf_cap(host, staged);
+        let staged = if !staged.is_empty() && self.opencode_host(host) { self.within_opencode_cap(host, staged) } else { self.within_pdf_cap(host, staged) };
         if staged.is_empty() {
             return;
         }
@@ -212,7 +213,8 @@ impl State {
             Plan::Link { mime, path } => {
                 let id = self.attachment_id();
                 // The chip draws the decoded thumb. A second base64 `data:` URL of the same bytes is never shown.
-                let preview_url = (file.size <= attach::MAX_IMAGE_BYTES).then(read).flatten().and_then(|bytes| self.thumb_mark(&id, &bytes));
+                let pictured = !(caps.opencode && !attach::is_image_mime(&mime));
+                let preview_url = (pictured && file.size <= attach::MAX_IMAGE_BYTES).then(read).flatten().and_then(|bytes| self.thumb_mark(&id, &bytes));
                 Ok(Attachment::FileRef { id, name, mime_type: mime, path, preview_url, app_owned_temp: false })
             }
             Plan::TempLink { mime } => {
@@ -222,6 +224,7 @@ impl State {
                 let preview_url = self.thumb_mark(&id, &bytes);
                 Ok(Attachment::FileRef { id, name, mime_type: mime, path, preview_url, app_owned_temp: true })
             }
+            Plan::EmbedBlob { mime } if caps.opencode => self.stage_opencode_pdf(name, mime, read()),
             Plan::EmbedBlob { mime } => self.stage_blob(name, mime, read()),
             Plan::Embed { mime } => {
                 let bytes = read().ok_or(attach::READ_FAILED)?;
@@ -340,7 +343,7 @@ impl State {
                 let id = s.attachment_id();
                 (id.clone(), Attachment::FileRef { id, name: name.clone(), mime_type: mime, path: shown.clone(), preview_url, app_owned_temp: false })
             };
-            if self.pick_for_claude(caps, path, &name, &mut staged) {
+            if self.pick_for_claude(caps, path, &name, &mut staged) || self.pick_for_opencode(caps, path, &name, &mut staged) {
                 continue;
             }
             match claude::plan_path(&shown, caps) {
@@ -372,7 +375,7 @@ impl State {
             self.toast_error(attach::LINKED_INSTEAD, "");
         }
         if unsupported > 0 {
-            self.toast_error(if caps.claude { ui::composer::attach_claude::UNSUPPORTED } else { attach::UNSUPPORTED }, "");
+            self.toast_error(if caps.claude || caps.opencode { ui::composer::attach_claude::UNSUPPORTED } else { attach::UNSUPPORTED }, "");
         }
     }
 
@@ -897,3 +900,10 @@ mod claude;
 #[cfg(test)]
 #[path = "composer_attach_claude_tests.rs"]
 mod claude_tests;
+
+#[path = "composer_attach_opencode.rs"]
+mod opencode;
+
+#[cfg(test)]
+#[path = "composer_attach_opencode_tests.rs"]
+mod opencode_tests;

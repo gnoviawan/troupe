@@ -297,7 +297,7 @@ fn profile_row(s: &State, t: &'static Tokens, p: &Object, all: &[Object], layer:
     let id = p["id"].as_str().unwrap_or_default().to_owned();
     let agent_name = p.get("agentName").and_then(Value::as_str).unwrap_or(p["agentId"].as_str().unwrap_or_default()).to_owned();
     let installed = p.get("agentName").is_some_and(|n| !n.is_null());
-    let skips = rules::skips_prompts(&rules::stored(p));
+    let skips = s.subagent_skips(p);
     let expanded = s.subagents_ui.expanded.as_deref() == Some(id.as_str());
     let mut words = col().key("words").min_w(0.0).grow(1.0).child(text(id.clone()).font(MONO_SM).color(c.foreground).single_line().truncate()).child(
         text(rules::subtitle(p, &agent_name)).font(TEXT_XS).color(c.muted_foreground).single_line().truncate(),
@@ -422,6 +422,7 @@ fn details(s: &State, t: &'static Tokens, p: &Object, all: &[Object], agent_name
                 .child(text("Troupe answers every permission prompt with Allow, except mode switches. Runs stay in their own worktree.").font(TEXT_XS_RELAXED).color(c.warning).wrap().grow(1.0).min_w(0.0)),
         );
     }
+    approvals.extend(opencode::warning(s, t, p));
     body = body.child(field_row(t, "approvals-row", "Approvals", approvals));
     let note = Textarea::new(&s.subagents_ui.note).rows(3).placeholder("e.g. Fast at UI tweaks and CSS; weak at Rust.").label("When to use").build(t).key("note-input").on_edit_menu(|s: &mut State| &mut s.subagents_ui.note);
     body.child(field_row(t, "note", "When to use", vec![note, hint(t, "Tells the calling agent what this profile is good at.", false)]))
@@ -511,6 +512,9 @@ pub fn page(s: &State, t: &'static Tokens, layer: &mut Vec<El>) -> Vec<El> {
         ),
     ]
 }
+
+#[path = "settings_subagents_opencode.rs"]
+mod opencode;
 
 #[cfg(test)]
 #[path = "settings_subagents_tests.rs"]

@@ -43,6 +43,7 @@ pub struct LoginTerminalUi {
     runs: BTreeMap<String, Run>,
     /// A signed-in chat whose reload waits for the user's confirm.
     confirming: Option<String>,
+    opencode: opencode::Runs,
 }
 
 impl LoginTerminalUi {
@@ -78,7 +79,7 @@ fn strings(value: Option<&Value>) -> Vec<String> {
 impl State {
     /// A terminal method pressed (`runTerminalAuth`): its login terminal opens, once per agent.
     pub(crate) fn login_terminal_begin(&mut self, host: &Host, config_id: &str, agent_id: &str, method: &Value) {
-        self.login_terminal_open(host, config_id, agent_id, method);
+        self.login_terminal_start(host, config_id, agent_id, method);
     }
 
     /// The project a chat's login terminal opens in.
@@ -110,7 +111,7 @@ impl State {
             return log::info!("[agent-auth] the chat has no terminal sign-in to offer now");
         };
         log::info!("[agent-auth] sign in from a chat's error through the login terminal of {agent_id}");
-        self.login_terminal_open(&Host::Chat(session_id.to_owned()), &config, &agent_id, &method);
+        self.login_terminal_start(&Host::Chat(session_id.to_owned()), &config, &agent_id, &method);
         if let Some(run) = self.agent_auth.login.runs.get_mut(&agent_id)
             && !run.chats.iter().any(|id| id == session_id)
         {
@@ -147,7 +148,7 @@ impl State {
         }
     }
 
-    fn login_terminal_open(&mut self, host: &Host, config_id: &str, agent_id: &str, method: &Value) {
+    fn login_terminal_start(&mut self, host: &Host, config_id: &str, agent_id: &str, method: &Value) {
         let Some(config) = self.session.composer.agents.iter().find(|a| a.id == config_id).map(|a| (a.name.clone(), a.raw.clone())) else {
             self.toast_error("Agent is not connected. Use Retry to reconnect, then sign in again.", "");
             return;
@@ -159,6 +160,10 @@ impl State {
             self.toast_error(&format!("{name} signs in from a terminal, which needs a project. Sign in from a chat in a project first."), "");
             return;
         };
+        self.login_terminal_open(host, config_id, agent_id, method, (name, raw), (project, cwd));
+    }
+
+    fn login_terminal_open(&mut self, host: &Host, config_id: &str, agent_id: &str, method: &Value, (name, raw): (String, Value), (project, cwd): (String, String)) {
         let method_id = method.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
         if !self.agent_auth.login.signs.begin(agent_id, &method_id, &name) {
             return log::info!("[agent-auth] a login terminal for the agent is already open; not opening another");
@@ -256,6 +261,7 @@ impl State {
     fn login_terminal_drop(&mut self, agent_id: &str) {
         self.agent_auth.login.signs.abandon(agent_id);
         self.agent_auth.login.runs.remove(agent_id);
+        self.agent_auth.login.opencode.forget(agent_id);
     }
 
     fn login_terminal_step(&mut self, agent_id: &str, step: Step) {
@@ -264,6 +270,7 @@ impl State {
             Step::Failed { toast } => {
                 log::warn!("[agent-auth] the login terminal for {agent_id} ended without a sign-in");
                 self.agent_auth.login.runs.remove(agent_id);
+                self.agent_auth.login.opencode.forget(agent_id);
                 self.toast_error(&toast, "");
             }
             Step::SignedIn => self.login_terminal_signed_in(agent_id),
@@ -276,6 +283,9 @@ impl State {
     /// that reads the credentials the login wrote.
     fn login_terminal_signed_in(&mut self, agent_id: &str) {
         let Some(run) = self.agent_auth.login.runs.remove(agent_id) else { return };
+        if let Some(asked) = self.agent_auth.login.opencode.take(agent_id) {
+            return self.opencode_signed_in(asked, run.host, &run.config_id, run.pty);
+        }
         let cwd = self.selector_cwd(&run.host);
         // The credential epoch moves first: a warm spawn that started before the login ended
         // then neither joins the next prepare nor keeps the reuse key.
@@ -295,6 +305,9 @@ impl State {
         }
     }
 }
+
+#[path = "opencode_sign_in.rs"]
+pub(crate) mod opencode;
 
 #[cfg(test)]
 #[path = "login_terminal_tests.rs"]

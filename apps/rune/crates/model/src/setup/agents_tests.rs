@@ -16,6 +16,7 @@ fn entry(id: &str, status: AgentStatus) -> SupportedEntry {
         runtime_launcher: None,
         unavailable_reason: None,
         installed_version: None,
+        external_version: None,
     }
 }
 

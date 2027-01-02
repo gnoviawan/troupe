@@ -201,6 +201,9 @@ pub fn classify_provider_error(detail: &AcpErrorDetail) -> Option<ProviderErrorK
         return None;
     }
     let code = detail.code?;
+    if let Some(failure) = crate::acp::opencode_turn::Failure::of_data(detail.data.as_ref()) {
+        return failure.provider();
+    }
     if code == i32::from(agent_client_protocol::ErrorCode::AUTH_REQUIRED) {
         return None;
     }

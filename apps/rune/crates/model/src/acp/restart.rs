@@ -213,7 +213,7 @@ impl State {
         let agent_id = session.agent_id.clone();
         // A turn error retired the agent, but the process still runs and owns the chat.
         let retired = !matches!(session.status, SessionStatus::Error | SessionStatus::Closed)
-            && self.agent_status.get(&agent_id).and_then(Value::as_str) == Some("error");
+            && (self.agent_status.get(&agent_id).and_then(Value::as_str) == Some("error") || self.opencode_needs_new_process(&session_id));
         // Another device's turn runs on that agent: a release would stop it.
         if retired && session.turn_busy() && self.book.restarts.continued.contains(&session_id) {
             return fx.push(Effect::Toast { level: "error".into(), message: "Could not retry. Try again.".into(), detail: None });

@@ -23,6 +23,7 @@ mod agent_tools;
 mod codex_collab;
 pub(crate) mod native;
 pub(crate) mod native_prompt;
+pub(crate) mod opencode;
 mod pi_subagent;
 mod registry;
 mod stop;
@@ -60,12 +61,14 @@ pub(crate) enum AgentFamily {
     #[default]
     Other,
     GeminiCli,
+    OpenCode,
 }
 
 impl AgentFamily {
     pub(crate) fn from_agent_name(name: Option<&str>) -> Self {
         match name {
             Some("gemini-cli") => Self::GeminiCli,
+            Some(name) if name.eq_ignore_ascii_case("opencode") => Self::OpenCode,
             _ => Self::Other,
         }
     }

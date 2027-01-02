@@ -118,7 +118,7 @@ pub fn error_notice_with<S: 'static>(t: &'static Tokens, spec: Spec, actions: Ac
 }
 
 /// The error's code and data, on the page's ground.
-fn detail_well(t: &Tokens, spec: &Spec) -> El {
+pub(super) fn detail_well(t: &Tokens, spec: &Spec) -> El {
     let c = &t.colors;
     let font = if spec.phone { MONO_TOUCH } else { MONO_XS };
     let pretty = spec.data.map(|data| serde_json::to_string_pretty(data).unwrap_or_default());

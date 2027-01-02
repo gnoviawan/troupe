@@ -99,6 +99,8 @@ pub struct LimitsUi {
     pub(crate) saved: BTreeMap<String, (Provider, Option<Resume>)>,
     /// The switch notice being sent now.
     pub(crate) notice_send: Option<NoticeSend>,
+    /// When the OpenCode limit notices redraw.
+    pub(crate) opencode_due: Option<f64>,
     /// Switch notices on their way to the host, by chat and turn.
     notice_turns: BTreeSet<(String, String)>,
 }
@@ -682,6 +684,8 @@ impl State {
     /// continues a newer turn replaced. Returns whether a limit went, and when to look again.
     pub(crate) fn limits_tick(&mut self, now: f64) -> (bool, Option<f64>) {
         let (passed, reset) = self.limits_reset(now);
+        let (redraw, opencode) = self.opencode_limit_tick(now);
+        let (passed, reset) = (passed || redraw, reset.into_iter().chain(opencode).reduce(f64::min));
         let waiting: Vec<(String, PendingFollow)> = self.session.composer.limits.follows.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let mut wake = reset;
         for (session, follow) in waiting {

@@ -116,6 +116,12 @@ impl Link {
         let mut server = self.server.clone();
         if let McpServer::Stdio(stdio) = &mut server {
             stdio.args = restart.args;
+            for (name, value) in restart.env {
+                stdio.env.retain(|var| var.name != name);
+                stdio
+                    .env
+                    .push(agent_client_protocol::v1::schema::EnvVariable::new(name, value));
+            }
         }
         self.child.guard.terminate();
         self.child = spawn(&server, self.debug.clone())?;
@@ -143,7 +149,12 @@ impl Link {
     ) -> Result<(), agent_client_protocol::Error> {
         loop {
             let deadline = self.child.give_up.as_ref().map(|(at, _)| *at);
+            let due = self.adapter.deadline().map(tokio::time::Instant::from_std);
             tokio::select! {
+                () = until(due) => {
+                    let out = self.adapter.tick(tokio::time::Instant::now().into_std());
+                    self.deliver(out)?;
+                }
                 // A write fails when the agent exits, and its exit says more.
                 // An agent that lives on without reading gets this long.
                 Ok(error) = &mut self.child.broken, if deadline.is_none() => {

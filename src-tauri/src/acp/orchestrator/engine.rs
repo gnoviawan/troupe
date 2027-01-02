@@ -508,10 +508,11 @@ impl OrchestratorEngine {
         let chat_log = crate::logging::redact_session_id(&root);
         log::info!("[orchestrator] run {run_log} starting in chat {chat_log} (depth {depth})");
         let project_id = self.project_id(&root);
+        let (launch, _plan) = super::opencode::planned(config.clone(), &profile, &work);
         let spawned = self
             .manager
             .spawn_private(
-                config.clone(),
+                launch,
                 project_id.as_deref(),
                 // The chat's own Claude account, as its agent runs on.
                 &crate::acp::claude_agent::LaunchChat::Existing(SessionId(root.clone())),
@@ -553,7 +554,7 @@ impl OrchestratorEngine {
             child_cwd: child_cwd.clone(),
             session_id: None,
             title: req.title.clone().unwrap_or_else(|| {
-                if profile.id == profile.agent_id {
+                if crate::acp::agent_aliases::same_config(&profile.id, &profile.agent_id) {
                     agent_name.clone()
                 } else {
                     format!("{agent_name} ({})", profile.id)
@@ -631,6 +632,8 @@ impl OrchestratorEngine {
         if let Some(entry) = self.ledger.lock().runs.get_mut(&run) {
             entry.model = model;
         }
+        let held = super::opencode::hold(&self.manager, &child_agent, &session, &profile);
+        held.await.map_err(StartError::SpawnFailed)?;
         if work.asking().is_some() {
             let asks = ask_first(&self.manager, &child_agent, &session);
             asks.await.map_err(StartError::SpawnFailed)?;

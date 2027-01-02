@@ -154,6 +154,9 @@ impl State {
         run: Option<RunId>,
         fx: &mut Vec<Effect>,
     ) {
+        if let Some(mode) = value.as_str().filter(|_| run.is_none() && self.opencode_mode_set(&session_id, &config_id)) {
+            return self.set_mode(session_id, mode.to_owned(), None, fx);
+        }
         let Some(session) = self.sessions.get(&session_id) else {
             fx.push(unknown_session(&session_id));
             return;
@@ -215,6 +218,7 @@ impl State {
                 {
                     modes["currentModeId"] = json!(mode_id);
                 }
+                self.opencode_mode_taken(&session_id, &mode_id);
                 let patch = json!({ "modeId": mode_id });
                 if pick.is_some() {
                     self.book.own_options.picked(&session_id, &patch);
@@ -312,8 +316,11 @@ impl State {
         });
         let creation = prior.and_then(|session| creation_values_for(session, &set.agent_id));
         let mut echoed = Vec::new();
-        let updated =
-            merge_config_options(previous, next, creation, Some(&set.config_id), &mut echoed);
+        let updated = if self.opencode_agent(&set.agent_id).is_some() {
+            next
+        } else {
+            merge_config_options(previous, next, creation, Some(&set.config_id), &mut echoed)
+        };
         let logged = prior.and_then(|session| session.rest.get("creationEchoLogged"));
         echoed.retain(|id| {
             !logged
@@ -339,6 +346,7 @@ impl State {
                 ),
             ));
         }
+        self.opencode_options_taken(&set.session_id);
         let value = stored(&set.value);
         let Some(config_id) = self.config_id_for_agent(&set.agent_id) else {
             return;

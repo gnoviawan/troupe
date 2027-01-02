@@ -87,9 +87,10 @@ impl State {
             return false;
         }
         let installed = self.session.composer.skills.get(&root).map(Vec::as_slice).unwrap_or_default();
-        let known: Vec<(String, Pill)> = installed
-            .iter()
-            .map(|s| (s.name.clone(), Pill::Skill { name: s.name.clone(), path: s.path.clone() }))
+        let known: Vec<(String, Pill)> = self
+            .skill_paths(host)
+            .into_iter()
+            .map(|(name, path)| (name.clone(), Pill::Skill { name, path }))
             .chain(menu::skill_commands(&self.host_commands(host), installed).into_iter().map(|(skill, name)| (skill, Pill::Command { name })))
             .collect();
         let found = typed_skill::resolve(&mut self.draft_mut(host).edit, &known);

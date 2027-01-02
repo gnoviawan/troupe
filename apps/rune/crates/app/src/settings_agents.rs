@@ -606,6 +606,7 @@ fn agent_row(s: &State, t: &'static Tokens, entry: &SupportedEntry, drift: &rule
     if let Some(expected) = rules::manual_expected(entry, catalog) {
         body = body.child(text(expected).key("expected").font(MONO_XS).color(c.muted_foreground).wrap().mt(4.0));
     }
+    body = body.children(crate::login_terminal::opencode::settings_row(s, t, entry));
     if acp_v2::is_offered(&entry.id) {
         body = body.child(acp_v2_switch(s, t, entry));
     }

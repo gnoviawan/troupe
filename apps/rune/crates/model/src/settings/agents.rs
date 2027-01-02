@@ -288,7 +288,7 @@ pub struct SpawnBasis {
 pub fn spawn_basis(entries: &[SupportedEntry]) -> Vec<SpawnBasis> {
     entries
         .iter()
-        .filter(|e| e.config_id.starts_with(REGISTRY_PREFIX))
+        .filter(|e| e.config_id.starts_with(REGISTRY_PREFIX) && e.external_version.is_none())
         .filter_map(|e| {
             let config = e.config.as_ref()?;
             let version = pinned_version(&config.command, &config.args).or_else(|| e.installed_version.clone())?;
@@ -778,6 +778,9 @@ impl Updates {
         };
         let run = self.runs.get_mut(config_id)?;
         let agent = run.agent.clone();
+        if catalog_agent(Some(catalog), &agent.id).is_some_and(crate::selector::external::is_external) {
+            return self.fail(config_id, format!("{} runs from your own install. Update it outside Troupe.", agent.name));
+        }
         if managed_npm(&agent.id).is_some() {
             run.stage = Stage::Installing { managed: true, env: Object::new() };
             return Some(Step::Install { config_id: config_id.to_owned(), agent_id: agent.id });

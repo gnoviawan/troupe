@@ -7,7 +7,7 @@ use super::Attachment;
 use super::attach::*;
 use super::attach_claude::{self as claude, *};
 
-const CLAUDE: Caps = Caps { image: true, embed: true, temp_files: false, claude: true };
+const CLAUDE: Caps = Caps { image: true, embed: true, temp_files: false, claude: true, opencode: false };
 
 fn file(name: &str, mime: Option<&str>, size: usize) -> Incoming {
     Incoming { name: name.into(), mime: mime.map(str::to_owned), size, path: None }
@@ -37,7 +37,7 @@ fn only_four_image_types_go_inline() {
         assert_eq!(plan_file(&file(name, None, 9), CLAUDE), Plan::Refuse(IMAGE_TYPE), "{name}");
         assert!(reads_picked(name));
     }
-    assert_eq!(plan_file(&file("a.bmp", None, 9), Caps { claude: false, ..CLAUDE }), image("image/bmp"));
+    assert_eq!(plan_file(&file("a.bmp", None, 9), Caps { claude: false, opencode: false, ..CLAUDE }), image("image/bmp"));
     assert!(!reads_picked("/x/a.png") && !reads_picked("/x/a.md"));
 }
 

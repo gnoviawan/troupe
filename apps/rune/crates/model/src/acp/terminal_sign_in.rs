@@ -85,6 +85,10 @@ impl State {
     /// The first terminal sign-in method `agent_id` advertises.
     fn terminal_method(&self, agent_id: &str) -> Option<&Value> {
         let agent = self.agents.get(agent_id)?;
+        // OpenCode has a sign-in flow of its own.
+        if self.opencode_agent(agent_id).is_some() {
+            return None;
+        }
         if agent.get("hostAuthReady") == Some(&Value::Bool(true)) {
             return None;
         }

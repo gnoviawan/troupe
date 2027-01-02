@@ -3,7 +3,7 @@
 use super::Attachment;
 use super::attach::*;
 
-const ALL: Caps = Caps { image: true, embed: true, temp_files: false, claude: false };
+const ALL: Caps = Caps { image: true, embed: true, temp_files: false, claude: false, opencode: false };
 
 fn file(name: &str, mime: Option<&str>, size: usize) -> Incoming {
     Incoming { name: name.into(), mime: mime.map(str::to_owned), size, path: None }

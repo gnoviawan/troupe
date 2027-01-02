@@ -174,6 +174,9 @@ fn sentence(tool: &str) -> String {
 /// `humanToolTitle`: the human title of an untyped tool call, or None to keep the agent's own
 /// title (no recognizable tool name, or a `server: word` that may be prose).
 pub fn human_title(tool: &Object, running: bool) -> Option<Human> {
+    if let Some(human) = super::opencode_tools::human(tool, running) {
+        return Some(human);
+    }
     let name = tool_call_name(tool)?;
     if !is_ident(&name.tool) {
         return None;

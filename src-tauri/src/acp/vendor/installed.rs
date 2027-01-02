@@ -132,6 +132,8 @@ pub(super) fn apply(catalog: &mut AcpCatalog, found: &[(&str, PathBuf)]) {
             args: cli.args.iter().map(|arg| arg.to_string()).collect(),
             // These update themselves.
             version: None,
+            external: false,
+            external_version: None,
         });
     }
 }

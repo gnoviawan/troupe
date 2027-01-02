@@ -27,6 +27,7 @@ impl State {
     /// Install the payload's usage, and its plan unless the chat holds one or `fenced` says
     /// the transcript gave one.
     pub(crate) fn install_progress(&mut self, session_id: &str, payload: &Value, fenced: bool, turn_live: bool, fx: &mut Vec<Effect>) {
+        self.install_goal(session_id, payload, fx);
         if let Some(usage) = payload.get("usage").filter(|usage| !usage.is_null()) {
             self.install_usage(session_id, usage, fx);
         }
@@ -47,14 +48,17 @@ impl State {
             return;
         };
         let prev = self.session_usage.get(session_id);
+        let set = |key: &str| usage.get(key) == Some(&Value::Bool(true));
         let next = Usage {
             used,
             size,
-            baseline_used: prev.filter(|prev| prev.used > 0.0).map_or(used, |prev| prev.baseline_used),
+            baseline_used: if set("perTurn") { 0.0 } else { prev.filter(|prev| prev.used > 0.0).map_or(used, |prev| prev.baseline_used) },
             cost: cost_after(usage.get("cost"), prev),
             rate_limit: prev.and_then(|prev| prev.rate_limit.clone()),
             updated_at: prev.and_then(|prev| prev.updated_at),
             source: "reported".into(),
+            per_turn: set("perTurn"),
+            stale: set("stale"),
         };
         self.session_usage.insert(session_id.to_owned(), next);
         fx.push(Effect::info(SOURCE, format!("Restored context usage for session {session_id} (seq {})", seq(usage))));

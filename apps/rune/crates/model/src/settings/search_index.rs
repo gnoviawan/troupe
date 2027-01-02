@@ -26,7 +26,7 @@ const fn inside(entry: Entry, id: &'static str) -> Entry {
     Entry { reveal: Some(id), ..entry }
 }
 
-pub const APP: [Entry; 82] = [
+pub const APP: [Entry; 83] = [
     // Remote access (#2840). Old Troupe Connect, tunnel and pairing search terms stay as
     // keywords, so they land on this page. Same Wi-Fi draws on desktop inside Advanced.
     e(
@@ -265,6 +265,7 @@ pub const APP: [Entry; 82] = [
     e("preferences", "Auto save", "Save editor files after you stop typing, and how soon.", &["editor", "autosave", "auto save", "save", "delay", "timeout"], Some("editor-auto-save")),
     // Rune's alone (#3010).
     e("preferences", "Show prompt suggestions", "Show the next prompt an agent predicts in the empty composer.", &["composer", "suggestion", "predict", "prediction", "next prompt", "ghost", "tab"], Some("prompt-suggestions")),
+    e("preferences", "Steer with Enter", "Send a message into the running reply when the agent supports it.", &["composer", "steer", "steering", "enter", "queue", "send", "opencode"], Some("enter-steers")),
     e("preferences", "Default project color", "New projects start with this color.", &["theme", "appearance", "color", "new project"], Some("default-project-color")),
     // Terminal
     e("terminal", "Font size", "Terminal text size.", &["text size", "zoom"], Some("terminal-font-size-row")),

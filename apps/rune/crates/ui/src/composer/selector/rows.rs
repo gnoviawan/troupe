@@ -133,6 +133,7 @@ pub(super) fn favorite_star(t: &Tokens, starred: bool, disabled: bool, size: Ico
 pub(super) type FavoriteTarget = (String, String, Option<BTreeMap<String, String>>);
 
 /// One [`model_row`].
+#[derive(Clone)]
 pub(super) struct ModelRow {
     pub key: String,
     pub name: String,
@@ -154,10 +155,13 @@ pub(super) struct ModelRow {
 /// second line. The star of a model that is neither in use nor a favorite
 /// shows under the pointer.
 pub(super) fn model_row<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, args: ModelRow, hooks: &SelectorHooks<S>) -> El {
+    model_row_at(t, Scale::of(spec), spec.disabled, spec.agent_icons, args, hooks)
+}
+
+pub(super) fn model_row_at<S: 'static>(t: &'static Tokens, scale: Scale, disabled: bool, icons: Option<&AgentIcons>, args: ModelRow, hooks: &SelectorHooks<S>) -> El {
     let c = &t.colors;
-    let (scale, disabled) = (Scale::of(spec), spec.disabled);
     let name = args.name.trim().to_owned();
-    let glyph = args.glyph.as_ref().map(|data| row().w(16.0).center().child(agent_glyph(t, spec.agent_icons, data, 16.0, c.foreground.alpha(0.8))));
+    let glyph = args.glyph.as_ref().map(|data| row().w(16.0).center().child(agent_glyph(t, icons, data, 16.0, c.foreground.alpha(0.8))));
     let mut words = text(name.clone()).font(scale.words()).color(c.foreground).single_line().truncate().min_w(0.0);
     let description = args.description.as_deref().map(str::trim).filter(|d| !d.is_empty() && *d != name);
     // Favorites mixes agents, and two of them can share a glyph.

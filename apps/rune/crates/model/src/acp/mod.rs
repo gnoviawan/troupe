@@ -65,9 +65,13 @@ mod mention_transcript_tests;
 mod history;
 mod history_owner;
 mod history_install;
+pub mod opencode_goal;
 mod history_progress;
 #[cfg(test)]
 mod history_progress_tests;
+pub mod opencode;
+pub mod opencode_errors;
+mod opencode_sessions;
 pub mod pdf_block;
 #[cfg(test)]
 mod pdf_block_tests;
@@ -109,6 +113,7 @@ mod oneshot;
 mod oneshot_reply;
 #[cfg(test)]
 mod oneshot_tests;
+pub mod opencode_controls;
 mod picks;
 mod picks_on_the_way;
 mod plan;
@@ -151,6 +156,7 @@ mod reload_props_tests;
 #[cfg(test)]
 mod turn_state_props_tests;
 pub mod steer;
+pub mod steer_late;
 #[cfg(test)]
 mod steer_tests;
 pub mod subagent;
@@ -381,6 +387,8 @@ pub struct Book {
     pub orphans_logged: BTreeSet<String>,
     #[serde(skip)]
     pub(crate) child_requests: child_requests::ChildRequests,
+    #[serde(skip)]
+    pub(crate) compactions: opencode_goal::Compactions,
     /// Turn ids whose end already applied, oldest first, capped.
     #[serde(skip)]
     pub ended_prompt_turns: VecDeque<String>,
@@ -423,6 +431,8 @@ pub struct Book {
     /// (`parkSteer` in `prompt-steer.ts`).
     #[serde(skip)]
     pub parked_steers: BTreeMap<String, Vec<Value>>,
+    #[serde(skip)]
+    pub late_steers: steer_late::LateSteers,
     /// The CAP-6 guard of each read-only GitHub chat (Ask, Review) this
     /// client linked (`readOnlyGuardOfSession`): every turn carries it, the
     /// first included. The app fills it from the project's chat links.
