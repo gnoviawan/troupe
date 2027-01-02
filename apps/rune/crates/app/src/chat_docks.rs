@@ -79,11 +79,13 @@ pub(crate) fn asker<'s>(s: &'s State, session_id: &str) -> Option<&'s str> {
     s.crew_chat_member(session_id).map(|member| member.name.as_str())
 }
 
-/// The cards that wait on the user over the composer, each with its gap under it: the browser and
-/// Computer Use consents, an automation suggestion, then the agent's permission request.
+/// The cards that wait on the user over the composer, each with its gap under it: a question the
+/// agent does not wait for, the browser and Computer Use consents, an automation suggestion, then
+/// the agent's permission request.
 pub(crate) fn prompt_cards(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Vec<El> {
-    consent_card(s, t, session_id, phone)
+    crate::async_question::card(s, t, session_id, phone)
         .into_iter()
+        .chain(consent_card(s, t, session_id, phone))
         .chain(crate::chat_strips::cards(s, t, session_id, phone))
         .chain(permission_card(s, t, session_id, phone))
         .map(|card| card.mb(CARD_GAP))
@@ -175,9 +177,9 @@ pub(crate) fn pending_question<'s>(s: &'s State, session_id: &str) -> Option<&'s
     s.session.chat.acp.pending_questions.values().find(|q| q.session_id == session_id).filter(|_| s.crew_question(session_id).is_none())
 }
 
-/// The oldest form waiting in the chat, as [`pending_question`].
+/// The oldest form the agent waits for in the chat, as [`pending_question`].
 pub(crate) fn pending_elicitation<'s>(s: &'s State, session_id: &str) -> Option<&'s model::acp::approvals::PendingElicitation> {
-    s.session.chat.acp.pending_elicitations.values().find(|e| e.session_id == session_id).filter(|_| s.crew_question(session_id).is_none())
+    s.session.chat.acp.blocking_elicitation(session_id).filter(|_| s.crew_question(session_id).is_none())
 }
 
 /// The browser consent this chat's `BrowserConsentCard` asks, while a host ticket waits, unless the

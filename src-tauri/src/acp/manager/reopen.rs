@@ -180,9 +180,9 @@ fn says_session_is_lost(error: &agent_client_protocol::Error, session_id: &str) 
     says_so(&error.message) || data.as_deref().is_some_and(says_so)
 }
 
-/// [`acp_err_wire_string`] for a refused `session/load` or `session/resume`: a
-/// session the agent does not have gets the [`ACP_RESOURCE_NOT_FOUND_PREFIX`]
-/// tag whatever code the agent sent.
+/// `reopen_error` for a refused `session/load` or `session/resume`: a session
+/// the agent does not have gets the [`ACP_RESOURCE_NOT_FOUND_PREFIX`] tag
+/// whatever code the agent sent.
 fn reopen_err_wire_string(error: agent_client_protocol::Error, session_id: &str) -> String {
     if says_session_is_lost(&error, session_id) {
         let detail = events::AcpErrorDetail::from(&error);
@@ -191,7 +191,7 @@ fn reopen_err_wire_string(error: agent_client_protocol::Error, session_id: &str)
             detail.client_message()
         );
     }
-    acp_err_wire_string(error)
+    super::session_ext::reopen_error(error)
 }
 
 /// Give back the session writer a failed `session/load` or `session/resume`
@@ -617,6 +617,8 @@ where
             req.additional_directories.to_vec(),
         ))
         .await;
+    let first_attempt =
+        super::session_ext::retry_busy_thread(first_attempt, limit, &req, &mut send_reopen).await;
 
     let raw_error = match first_attempt {
         Ok(Ok(response)) => {

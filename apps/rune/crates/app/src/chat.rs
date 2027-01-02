@@ -526,6 +526,9 @@ impl State {
 
     pub(crate) fn apply_chat_event(&mut self, event: WsEvent) {
         let Some(session) = event.sid.as_deref() else { return };
+        if event.kind == WsEventType::AgentError {
+            return self.codex_failure_event(&event);
+        }
         match to_event(&event, self.session.chat.follows.log_epoch(session)) {
             Some(Ok(e)) => {
                 self.session.chat.motion.note();

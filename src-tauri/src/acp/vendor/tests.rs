@@ -197,7 +197,7 @@ fn vendors_are_known_by_id_or_command() {
         Some(Vendor::Grok)
     );
     assert_eq!(of(None, "grok", &["acp"]), None);
-    assert_eq!(of(Some("acp-registry:codex-acp"), "codex-acp", &[]), None);
+    assert_eq!(of(Some("acp-registry:gemini"), "gemini", &[]), None);
 }
 
 #[test]

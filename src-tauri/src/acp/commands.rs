@@ -111,7 +111,8 @@ fn resolve_codex_probe_program(
 
 /// `codex login status` for one home. `None` uses the host default (`~/.codex`).
 /// `codex_bin` is the executable the managed adapter will run (`CODEX_PATH`);
-/// when it is absent the host `CODEX_PATH` is used, then `codex` on `PATH`.
+/// when it is absent the host `CODEX_PATH` is used, then `codex` on `PATH`,
+/// then the Codex bundled with codex-acp.
 /// `project_path` is the project env `PATH`. A bare executable is resolved
 /// against that path merged with the login-shell PATH, the same PATH the
 /// spawned adapter searches. Exit 0 is signed in, exit 1 is signed out, and
@@ -124,12 +125,13 @@ pub(crate) async fn codex_login_status(
 ) -> CodexLoginProbe {
     let home_for_file = codex_home.clone();
     let mut command = codex_command(&["login", "status"], codex_home, codex_bin, project_path);
+    let bundled = crate::acp::codex_agent::bundled_cli::is_fallback(command.as_std().get_program());
     command
         .kill_on_drop(true)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    match tokio::time::timeout(std::time::Duration::from_secs(5), command.status()).await {
+    let probe = match tokio::time::timeout(std::time::Duration::from_secs(5), command.status()).await {
         Ok(Ok(status)) if status.success() => CodexLoginProbe::SignedIn,
         // Exit 1 is the unauthenticated status, matching the Claude probe.
         // Any other nonzero status is a CLI failure, not a logout.
@@ -154,7 +156,11 @@ pub(crate) async fn codex_login_status(
             log::warn!("[acp] codex login status timed out");
             CodexLoginProbe::Unavailable
         }
+    };
+    if bundled && probe == CodexLoginProbe::Unavailable {
+        return codex_login_file::codex_login_from_file(home_for_file.as_deref());
     }
+    probe
 }
 
 /// Arguments of a ChatGPT device login. The command never takes an API key.
@@ -230,8 +236,7 @@ pub(crate) fn run_codex_device_login(codex_home: Option<&std::path::Path>) -> Re
     if let Some(dir) = home {
         command.env("CODEX_HOME", dir);
     }
-    command.env_remove("OPENAI_API_KEY");
-    command.env_remove("CODEX_ACCESS_TOKEN");
+    crate::acp::codex_agent::credentials::strip_command(&mut command);
     let status = command
         .stdin(std::process::Stdio::inherit())
         .stdout(std::process::Stdio::inherit())
@@ -258,10 +263,10 @@ pub(crate) fn run_codex_device_login(codex_home: Option<&std::path::Path>) -> Re
 }
 
 /// `codex_bin` is `CODEX_PATH` from the agent env. When it is absent the host
-/// `CODEX_PATH` is used, then `codex` on `PATH`. `project_path` is the project
-/// env `PATH`. API credentials are removed so a host key is not treated as a
-/// ChatGPT login.
-fn codex_command(
+/// `CODEX_PATH` is used, then `codex` on `PATH`, then the Codex bundled with
+/// codex-acp. `project_path` is the project env `PATH`. API credentials are
+/// removed so a host key is not treated as a ChatGPT login.
+pub(crate) fn codex_command(
     args: &[&str],
     codex_home: Option<String>,
     codex_bin: Option<&str>,
@@ -271,11 +276,8 @@ fn codex_command(
     let resolved = resolve_codex_program(codex_bin, Some(search_path.as_str()));
     let mut command = tokio::process::Command::new(&resolved.program);
     crate::process_util::background_command_hygiene(&mut command);
-    command
-        .args(&resolved.prepend_args)
-        .args(args)
-        .env_remove("OPENAI_API_KEY")
-        .env_remove("CODEX_ACCESS_TOKEN");
+    command.args(&resolved.prepend_args).args(args);
+    crate::acp::codex_agent::credentials::strip_command(command.as_std_mut());
     if !search_path.is_empty() {
         command.env("PATH", &search_path);
         #[cfg(windows)]
@@ -291,6 +293,9 @@ pub(crate) fn resolve_codex_program(
     codex_bin: Option<&str>,
     search_path: Option<&str>,
 ) -> crate::pty::manager::ResolvedProgram {
+    let path = search_path
+        .map(str::to_string)
+        .unwrap_or_else(|| codex_probe_search_path(None));
     let program = codex_bin
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -301,10 +306,8 @@ pub(crate) fn resolve_codex_program(
                 .map(|value| value.trim().to_string())
                 .filter(|value| !value.is_empty())
         })
+        .or_else(|| crate::acp::codex_agent::bundled_cli::fallback_for(&path))
         .unwrap_or_else(|| "codex".to_string());
-    let path = search_path
-        .map(str::to_string)
-        .unwrap_or_else(|| codex_probe_search_path(None));
     resolve_codex_probe_program(&program, &path)
 }
 

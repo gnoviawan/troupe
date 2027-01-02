@@ -16,6 +16,7 @@ pub(super) use crate::acp::limit_runtime::Relaunch;
 const LABEL: &str = "codex-limit";
 
 impl Supervisor {
+    /// Returns whether the chat continues on the new agent.
     pub(super) async fn move_chat(
         &mut self,
         session_id: &SessionId,
@@ -24,12 +25,12 @@ impl Supervisor {
         from: AccountRef,
         to: AccountRef,
         notice: String,
-    ) {
+    ) -> bool {
         let chat = redact_session_id(&session_id.0);
         let turn_mark = self.clock.now();
         let account_id = Some(to.id.clone());
         let moving = self.acp.begin_host_move(session_id).await;
-        match self.relaunch(&moving, session_id, Some(old_agent)).await {
+        let moved = match self.relaunch(&moving, session_id, Some(old_agent)).await {
             Ok(Relaunch::Done(agent_id)) => {
                 self.emit(
                     session_id,
@@ -54,9 +55,11 @@ impl Supervisor {
                     };
                     self.did_not_go_on(resume, notice, why);
                 }
+                true
             }
             Ok(Relaunch::HeldElsewhere(holder)) => {
-                log::info!("[codex-limit] chat {chat} is open on agent {holder} now; left there")
+                log::info!("[codex-limit] chat {chat} is open on agent {holder} now; left there");
+                false
             }
             Err(reason) => {
                 log::warn!(
@@ -64,9 +67,11 @@ impl Supervisor {
                     scrub(&reason, session_id)
                 );
                 self.emit(session_id, project_id, CodexLimitAction::Failed { reason });
+                false
             }
-        }
+        };
         drop(moving);
+        moved
     }
 
     pub(super) async fn relaunch(

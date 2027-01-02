@@ -11,7 +11,11 @@
 //! The store keeps no secrets: logins live in Codex's own credential
 //! store (`auth.json` or the OS keyring entry for that home).
 
+pub(crate) mod hook_trust;
 pub mod links;
+pub mod quota;
+#[cfg(unix)]
+mod skills_migration;
 pub mod usage;
 
 use std::collections::BTreeMap;
@@ -600,6 +604,12 @@ impl CodexAccountStore {
     #[must_use]
     pub fn config_dir(&self, id: &str) -> Option<PathBuf> {
         self.account_dir(id)
+    }
+
+    /// The Codex home of the built-in Account.
+    #[must_use]
+    pub fn shared_dir(&self) -> &Path {
+        &self.shared_dir
     }
 
     /// Every directory the Accounts of this host use, the shared one first.

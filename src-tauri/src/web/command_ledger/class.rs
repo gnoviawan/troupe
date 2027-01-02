@@ -332,6 +332,7 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
         "authenticate_agent",
         CommandClass::command(Replay::ReceiptOnly),
     ),
+    ("cancel_agent_auth", CommandClass::idempotent()),
     ("logout_agent", CommandClass::idempotent()),
     ("delete_agent_session", CommandClass::idempotent()),
     (

@@ -83,8 +83,8 @@ pub(super) async fn run_command_loop(
         log::info!("[acp] agent {agent_id}: advertising native subagent sessions");
     }
     let suggestions = super::prompt_suggestions::enabled_for(&agent_id);
-    let init_message = match host_initialize(allow_terminal, profile.native_subagents, suggestions) {
-        Ok(message) => message,
+    let init_message = match super::session_ext::with_cursors(host_initialize(allow_terminal, profile.native_subagents, suggestions), &driver_state) {
+        Ok(message) => super::codex_gateway::advertise(&agent_id, message),
         Err(error) => {
             let _ = init_tx.send(Err(InitFailure {
                 message: error.clone(),
@@ -165,6 +165,8 @@ pub(super) async fn run_command_loop(
                 driver_state.lock().subagent_records().set_no_native_usage();
             }
             super::claude_setup::note_agent(&driver_state, &profile, agent_name);
+            super::session_ext::negotiate(&driver_state, &mut response.agent_capabilities, &value);
+            super::codex_gateway::restore(&cx, &agent_id, &auth_methods).await;
 
             spawned.store(true, Ordering::Release);
             let _ = init_tx.send(Ok(InitOutcome {
@@ -214,6 +216,7 @@ pub(super) async fn run_command_loop(
     while let Some(command) = command_rx.recv().await {
         match command {
             AcpCommand::Shutdown => break,
+            AcpCommand::SessionExt(job) => job.run(&cx, &driver_state, persistence.as_ref(), &sinks, &agent_id),
 
             AcpCommand::NewSession {
                 cwd,
@@ -232,6 +235,7 @@ pub(super) async fn run_command_loop(
                 home_chat,
                 started_by,
                 quota_probe,
+                throwaway,
                 ask_rules,
                 initial,
                 reply,
@@ -244,6 +248,7 @@ pub(super) async fn run_command_loop(
                 let req_agent_id = agent_id.clone();
                 let req_state = driver_state.clone();
                 let req_persistence = persistence.clone();
+                let contract_store = persistence.clone();
                 spawn_request(&cx, slot, async move {
                     // #2950: cold-start boundary timing for session/new.
                     let new_started = std::time::Instant::now();
@@ -258,6 +263,7 @@ pub(super) async fn run_command_loop(
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
                     let meta = session_meta(&profile, ask_rules, tool_allowlist.as_ref());
+                    let meta = super::session_ext::new_session_meta(meta, &req_state, throwaway);
                     if let Some(meta) = meta {
                         request = request.meta(meta);
                     }
@@ -277,6 +283,7 @@ pub(super) async fn run_command_loop(
                             let resolved =
                                 resolve_models(response.config_options.as_deref(), sent.legacy);
                             let session_id = SessionId::from(response.session_id);
+                            super::session_ext::opened_new(&req_state, &session_id.0, throwaway);
                             // Story 8: the registration metadata is built once —
                             // durable sessions register immediately; ephemeral
                             // sessions stash it on the driver state so a later
@@ -400,6 +407,7 @@ pub(super) async fn run_command_loop(
                                 }
                             }
 
+                            super::session_ext::remember_new_contract(&req_state, contract_store.as_ref(), &session_id.0);
                             // Cache the agent-advertised Model-selector configId so
                             // `set_model` targets it instead of hardcoding "model".
                             if let Some(id) = events::model_config_id_from_options(
@@ -700,9 +708,7 @@ pub(super) async fn run_command_loop(
                         };
                         req_state.lock().set_opened_with(&session_id.0, opened_with);
                         if let Some(briefing) = &briefing {
-                            req_state
-                                .lock()
-                                .note_opened(&session_id.0, briefing.told_by_reopen());
+                            super::session_ext::note_reopened(&req_state, req_persistence.as_ref(), &session_id.0, briefing.told_by_reopen());
                         }
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
@@ -935,9 +941,7 @@ pub(super) async fn run_command_loop(
                     )
                     .await;
                     if let (Ok(_), Some(briefing)) = (&result, &briefing) {
-                        req_state
-                            .lock()
-                            .note_opened(&session_id.0, briefing.told_by_reopen());
+                        super::session_ext::note_reopened(&req_state, req_persistence.as_ref(), &session_id.0, briefing.told_by_reopen());
                     }
                     match &result {
                         Ok(outcome) => {
@@ -1182,6 +1186,7 @@ pub(super) async fn run_command_loop(
                 let turn_session = session_id.clone();
                 let log_session = session_id.clone();
                 let turn_agent = profile.telemetry_agent;
+                let codex_quota = profile.codex_quota;
                 let turn_model = driver_state.lock().turn_models().get(&session_id.0);
                 // Register before spawning so an immediate `plan` call is
                 // routed to this accepted prompt's session, even when the agent
@@ -1248,7 +1253,7 @@ pub(super) async fn run_command_loop(
                                     }
                                     Err(error) => {
                                         turn_state.lock().quota_hits().clear(&session_id.0);
-                                        Err(events::AcpErrorDetail::from(error))
+                                        Err(super::codex_quota_error::prompt_error(error, codex_quota))
                                     }
                                 };
                                 let Err(detail) = &result else {
@@ -1366,6 +1371,7 @@ pub(super) async fn run_command_loop(
                         );
                         if let (true, Some(told)) = (taken, told) {
                             turn_state.lock().note_heard(&session_id.0, told);
+                            super::session_ext::note_contract_heard(&turn_state, turn_persistence.as_ref(), &session_id.0);
                         }
                         turn_plan_server.end_turn(&turn_agent_id.0, &session_id.0);
                         // Issue #784: an `ask_user` call still open when the turn ends
@@ -1610,6 +1616,7 @@ pub(super) async fn run_command_loop(
                     // durable writer — flush any relay-buffered pre-registration
                     // events so the durable seq run stays contiguous.
                     if matches!(&result, Ok(outcome) if outcome.promoted) {
+                        super::session_ext::remember_new_contract(&req_state, req_persistence.as_ref(), &session_id.0);
                         for sink in &req_sinks {
                             sink.note_session_registered(&session_id.0);
                         }
@@ -1846,7 +1853,7 @@ pub(super) async fn run_command_loop(
                 }
                 for elicitation in driver_state
                     .lock()
-                    .drain_session_elicitations(&session_id.0)
+                    .end_turn_elicitations(&session_id.0)
                 {
                     cancel_elicitation(elicitation);
                 }
@@ -2377,11 +2384,16 @@ pub(super) async fn run_command_loop(
                     },
                 };
                 let task_slot = slot.clone();
-                let req_cx = cx.clone();
                 let log_agent_id = agent_id.clone();
                 let req_state = driver_state.clone();
                 let req_sinks = sinks.clone();
                 driver_state.lock().sign_in().begin_authenticate();
+                let mut request = AuthenticateRequest::new(method_id.clone());
+                if let Some(meta) = meta {
+                    request = request.meta(meta);
+                }
+                let codex = super::codex_gateway::is_codex(&agent_id);
+                let pending = super::auth_cancel::send(&cx, &agent_id, request, codex);
                 spawn_request(&cx, slot, async move {
                     let carrying = match &credential {
                         None => "",
@@ -2391,19 +2403,10 @@ pub(super) async fn run_command_loop(
                     log::info!(
                         "[acp] agent {log_agent_id} authenticating via '{method_id}'{carrying}"
                     );
-                    let mut request = AuthenticateRequest::new(method_id);
-                    if let Some(meta) = meta {
-                        request = request.meta(meta);
+                    let result = pending.outcome(credential.as_ref()).await;
+                    if result.is_ok() {
+                        super::codex_gateway::signed_in(&log_agent_id, credential.as_ref());
                     }
-                    let result = req_cx
-                        .send_request(request)
-                        .block_task()
-                        .await
-                        .map(|_| ())
-                        .map_err(|e| match &credential {
-                            Some(credential) => credential.redact(e.to_string()),
-                            None => e.to_string(),
-                        });
                     let raised = req_state.lock().sign_in().end_authenticate();
                     if let Some(prompt) = raised {
                         super::sign_in::settle_sign_in(
@@ -2430,6 +2433,9 @@ pub(super) async fn run_command_loop(
                         .await
                         .map(|_| ())
                         .map_err(|e| e.to_string());
+                    if result.is_ok() {
+                        super::codex_gateway::signed_out(&log_agent_id);
+                    }
                     send_reply(&task_slot, result);
                 });
             }
@@ -2466,7 +2472,15 @@ pub(super) async fn run_command_loop(
                 content,
                 reply,
             } => {
-                let pending = driver_state.lock().take_elicitation(&request_id);
+                let pending = super::outliving::take_elicitation(
+                    &driver_state,
+                    &sinks,
+                    &host_plan_server,
+                    &agent_id,
+                    &request_id,
+                    &action,
+                    content.as_ref(),
+                );
                 if let Some(elicitation) = pending {
                     let response = elicitation_response(&action, content);
                     let result = elicitation.responder.respond(response);
@@ -2648,7 +2662,7 @@ fn api_key_auth_meta(shape: ApiKeyShape, key: &ApiKey) -> Meta {
     Meta::from_iter([("api-key".to_string(), value)])
 }
 
-fn gateway_auth_meta(gateway: &GatewayAuthInput) -> Meta {
+pub(super) fn gateway_auth_meta(gateway: &GatewayAuthInput) -> Meta {
     let mut body = serde_json::Map::new();
     body.insert(
         "baseUrl".to_string(),

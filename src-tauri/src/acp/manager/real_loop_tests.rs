@@ -349,10 +349,17 @@ for line in sys.stdin:
             else:
                 chunk("unexpected-resend")
                 send({"jsonrpc": "2.0", "id": rid, "result": {"stopReason": "end_turn"}})
-        elif text.startswith("codexlimit"):
+        elif text.startswith("codexlimit-legacy"):
             send({"jsonrpc": "2.0", "id": rid, "error": {
-                "code": -32603, "message": "Codex reached its usage limit",
-                "data": {"errorKind": "rate_limited"}}})
+                "code": -32603, "message": "Internal error",
+                "data": {"message": "Codex turn failed.", "codexErrorInfo": "usageLimitExceeded"}}})
+        elif text.startswith("codexlimit"):
+            # codex-acp 2.14+: `codexlimit <meterId> <resetsAt>`, or bare for no data.
+            error = {"code": -32003, "message": "You have hit your usage limit."}
+            named = text.split()[1:]
+            if named:
+                error["data"] = {"poolId": "codex", "meterId": named[0], "resetsAt": named[1]}
+            send({"jsonrpc": "2.0", "id": rid, "error": error})
         elif text.startswith("antigravitylimit"):
             # Antigravity at its quota: the limit message as agent text, then
             # a normal end of turn.

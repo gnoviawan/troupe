@@ -127,7 +127,7 @@ impl WsRelaySink {
             self.question_rendezvous()
                 .is_some_and(|rendezvous| !rendezvous.pending_requests(sid).is_empty())
         };
-        let elicitation = || !self.elicitations.pending_requests(sid).is_empty();
+        let elicitation = || !self.elicitations.blocking(sid).is_empty();
         let mcp_install = || !self.mcp_installs.pending_requests(sid).is_empty();
         permission || question() || elicitation() || mcp_install()
     }

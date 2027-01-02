@@ -30,12 +30,16 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
     if session.status != model::acp::types::SessionStatus::Closed || s.chat_reopening(session_id) || !s.session.chat.loaded.contains(session_id) || s.resumable_stop(session_id) {
         return None;
     }
-    let codex = session.last_error.as_ref().and_then(Option::as_deref) == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT);
     // A teammate's box stays open and says what a closed chat does with the words (`message_box`).
     // Signing in is on their failure notice.
     if s.crew_member_for_chat(session_id).is_some() {
         return None;
     }
+    if let Some(dock) = crate::codex_reopen::mismatch_dock(s, t, session_id, phone) {
+        return Some(dock);
+    }
+    let codex = session.last_error.as_ref().and_then(Option::as_deref) == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT);
+    let sign_in = codex || s.chat_offers_sign_in(session_id);
     let reason = if codex {
         Some(crate::chat_lifecycle::CODEX_SIGNED_OUT.to_owned())
     } else {
@@ -50,7 +54,7 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
     let spec = ui::chat::lifecycle::Stopped {
         key: format!("chat-stopped-{session_id}"),
         reason,
-        action: if codex || claude { "Sign in" } else { "Resume chat" },
+        action: if sign_in || claude { "Sign in" } else { "Resume chat" },
         new_chat: !codex,
         phone,
     };
@@ -156,7 +160,13 @@ pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phon
             Some((failure.fix()?, Box::new(press) as Box<dyn Fn(&mut State)>))
         }),
     };
-    Some(ui::chat::notice::error_notice(t, spec, actions))
+    let signed = session_id.to_owned();
+    let sign_in = (member.is_none() && s.chat_offers_sign_in(session_id)).then(|| {
+        Box::new(move |s: &mut State| {
+            s.recover_chat_sign_in(&signed);
+        }) as Box<dyn Fn(&mut State)>
+    });
+    Some(ui::chat::notice::error_notice_with(t, spec, actions, sign_in))
 }
 
 /// `PendingRestartBanner` over the transcript.

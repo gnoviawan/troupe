@@ -469,6 +469,7 @@ pub(super) async fn promote_session_in_driver(
     agent_id: &AgentId,
     session_id: &SessionId,
 ) -> Result<PromoteOutcome, String> {
+    super::session_ext::refuse_promotion(driver_state, &session_id.0)?;
     let registration = {
         let state = driver_state.lock();
         if state.session_root(&session_id.0).is_none() {
@@ -606,6 +607,8 @@ pub(super) struct AgentRuntimeProfile {
     /// Offer ACP v2 first, because the user switched it on for this agent.
     pub(super) offers_v2: bool,
     pub(super) telemetry_agent: crate::telemetry::catalog::AgentKind,
+    /// A Codex agent, whose quota errors are marked as plan limits.
+    pub(super) codex_quota: bool,
 }
 
 /// True for the managed Claude ACP agent and for a process launched from the
@@ -777,6 +780,7 @@ impl AgentRuntimeProfile {
             telemetry_agent: crate::telemetry::catalog::AgentKind::of_config_id(
                 config.config_id.as_deref(),
             ),
+            codex_quota: super::codex_quota_error::is_codex_agent(config),
         }
     }
 }

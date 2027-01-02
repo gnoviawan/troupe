@@ -1319,3 +1319,6 @@ fn a_wake_keeps_the_rule_of_a_run_the_ledger_dropped() {
     let both = [notice(own), notice(group)];
     assert_eq!(asks_as(&both).as_deref(), group);
 }
+
+#[path = "wake_held_ask_tests.rs"]
+mod held_ask;

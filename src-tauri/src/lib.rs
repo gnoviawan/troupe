@@ -243,6 +243,7 @@ pub use acp::claude_admin;
 pub use acp::claude_limit;
 pub use acp::codex_admin;
 pub use acp::codex_limit;
+pub use acp::no_browser;
 pub use acp::thread_control;
 pub use acp::worker_chats;
 // Codex Account store (PR1). The desktop and `troupe-server` reach it through

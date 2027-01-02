@@ -9,7 +9,7 @@ Accounts apply to the **Codex** agent that Troupe installs. To set up Codex itse
 
 ## Codex needs a ChatGPT login
 
-Every Codex account is a ChatGPT login. Troupe does not offer API key accounts for Codex, and it does not pass `OPENAI_API_KEY` or `CODEX_ACCESS_TOKEN` to the Codex agent.
+Every Codex account is a ChatGPT login. Troupe does not offer API key accounts for Codex, and it does not pass `OPENAI_API_KEY`, `CODEX_API_KEY`, `CODEX_ACCESS_TOKEN`, `DEFAULT_AUTH_REQUEST` or OpenAI workload identity variables to the Codex agent.
 
 Before a Codex chat starts, Troupe checks that the project's account is signed in. If it is not, the chat does not start and Troupe says which login is missing:
 
@@ -42,7 +42,7 @@ Each account has a **⋯** menu with these actions:
 - **Rename**: change the name Troupe shows.
 - **Remove**: sign Codex out of the account on this computer. Its chat history stays. Projects that used it move to the default account, and their open Codex chats start again on it. You cannot remove **Default**.
 
-Every account shares the same Codex chat history, `config.toml`, `AGENTS.md`, prompts, skills and rules with the Default account. Only the login is separate. Because `config.toml` is shared, a login rule in it, for example one that allows only one ChatGPT workspace, applies to every account.
+Every account shares the same Codex chat history, `config.toml`, `AGENTS.md`, `AGENTS.override.md`, `hooks.json`, prompts, skills, rules and custom agents with the Default account. Hooks you trusted in the Default account stay trusted in the other accounts. Only the login is separate. Because `config.toml` is shared, a login rule in it, for example one that allows only one ChatGPT workspace, applies to every account.
 
 On Windows, sharing a file such as `config.toml` or `AGENTS.md` needs Developer Mode or administrator rights. Without them, Troupe copies the file into the account when it sets the account up, and later changes to the Default account's copy do not reach that account.
 
@@ -64,7 +64,9 @@ The button shows a pin when the chat has its own account. Picking the account th
 
 Before a chat starts, the account button in the agent launcher is **Account for this project**. Its first row is **Follow default**.
 
-If the project's environment variables set an absolute `CODEX_HOME`, Codex uses that folder instead of the account you picked.
+If the project's environment variables set an absolute `CODEX_HOME`, Codex uses that folder instead of the account you picked. That folder must be signed in, unless it uses a custom model provider that needs no OpenAI login or the project sets `DEFAULT_AUTH_REQUEST`. In those two cases Troupe keeps the credentials the project sets.
+
+If `MODEL_PROVIDER` or `model_provider` in `CODEX_CONFIG` selects a provider other than `openai`, Troupe does not count that chat's usage toward an account.
 
 ## Watch your usage and limits
 
@@ -72,7 +74,7 @@ ChatGPT plans have a 5-hour limit and a weekly limit for Codex. In **Settings** 
 
 In a Codex chat, the account button in the chat box shows how much of the 5-hour limit the account has used, for example `5h 42%`. When the weekly limit reaches 80% or more, the button also shows it, for example `5h 42% · Wk 86%`. The number turns yellow at 80% and red at 100%. Open the button to see each account's plan with its 5-hour and weekly use.
 
-Troupe reads these numbers through the Codex CLI on the computer that runs Troupe. It never reads your login token. If Troupe cannot read them, for example because the Codex CLI is missing, the account shows no usage bars.
+Troupe reads these numbers through the Codex CLI on the computer that runs Troupe, or through the Codex that comes with the Codex agent when no CLI is installed. It never reads your login token. If Troupe cannot read them, for example before Troupe has installed the Codex agent, the account shows no usage bars.
 
 ## Switch accounts when you hit a limit
 
@@ -125,6 +127,6 @@ troupe-server codex account project <project-id> default
 troupe-server codex account remove <id>
 ```
 
-`list` prints each account's ID, name, and whether it is signed in. `add` prints the `login` command to run next. `login` signs in with a device code in the same terminal.
+`list` prints each account's ID, name, and whether it is signed in. `add` prints the `login` command to run next. `login` signs in with a device code in the same terminal. If the Codex CLI is not installed, `login` uses the Codex that comes with the Codex agent, and installs it first when needed.
 
 For more about running the server, see [Browser and phone](/docs/remote).

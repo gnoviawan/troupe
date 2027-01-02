@@ -7,7 +7,8 @@
 //! mid-turn can render the request again: nothing in the event log says an
 //! elicitation was answered, so only this table can tell a pending request
 //! from an answered one. A ticket ends when it is answered, or when its turn
-//! ends, its session closes or its agent dies.
+//! ends, its session closes or its agent dies. An async question
+//! (`asyncDelivery`) outlives its turn.
 
 use std::collections::HashMap;
 
@@ -28,6 +29,12 @@ struct ElicitationTicket {
     order: u64,
     /// When it was raised (Unix ms).
     raised_at: u64,
+}
+
+impl ElicitationTicket {
+    fn outlives_turn(&self) -> bool {
+        crate::acp::async_answer::is_async(&self.request)
+    }
 }
 
 #[derive(Default)]
@@ -122,6 +129,34 @@ impl ElicitationTickets {
         })
     }
 
+    /// Drop the tickets a stop of `agent_id`'s turn in `session_id` ends: all
+    /// but async questions.
+    pub fn release_stopped(&self, session_id: &str, agent_id: &AgentId) -> usize {
+        self.release_where(|ticket| {
+            ticket.session_id == session_id && ticket.agent_id == *agent_id && !ticket.outlives_turn()
+        })
+    }
+
+    /// [`Self::waiting`] without async questions: the agent waits for none of
+    /// those.
+    #[must_use]
+    pub fn blocking(&self, session_id: &str) -> Vec<(u64, Value)> {
+        let mut waiting = self.waiting(session_id);
+        waiting.retain(|(_, request)| !crate::acp::async_answer::is_async(request));
+        waiting
+    }
+
+    /// Take the ticket of an async question `agent_id` raised, so that one
+    /// answer alone delivers it.
+    pub fn claim_async(&self, request_id: &str, agent_id: &AgentId) -> Option<Value> {
+        let mut state = self.state.lock();
+        let ticket = state.tickets.get(request_id)?;
+        if ticket.agent_id != *agent_id || !ticket.outlives_turn() {
+            return None;
+        }
+        state.tickets.remove(request_id).map(|ticket| ticket.request)
+    }
+
     /// Drop every ticket of an agent that disconnected or crashed. Returns
     /// how many.
     pub fn release_agent(&self, agent_id: &AgentId) -> usize {
@@ -129,12 +164,14 @@ impl ElicitationTickets {
     }
 
     /// Drop the tickets of `session_id` that end with a turn of `agent_id`
-    /// (of any agent without one). A native subagent's stay.
+    /// (of any agent without one). A native subagent's and async questions
+    /// stay.
     pub fn release_turn(&self, session_id: &str, agent_id: Option<&AgentId>) -> usize {
         self.release_where(|ticket| {
             ticket.session_id == session_id
                 && agent_id.is_none_or(|agent_id| ticket.agent_id == *agent_id)
                 && !crate::acp::session::child_requests::outlives_turn(&ticket.request)
+                && !ticket.outlives_turn()
         })
     }
 

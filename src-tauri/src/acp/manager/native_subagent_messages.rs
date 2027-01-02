@@ -17,7 +17,8 @@ const SEND_MESSAGE_TOOL: &str = "SendMessage";
 /// reply, or a hand-back report) reaches the chat as the content of the
 /// child's card. The first message a parent sends its child is the task on
 /// the child's record; later ones are dropped. Each linked message comes as
-/// two views; only the recipient's view counts.
+/// two views; only the recipient's view counts. For Codex either view gives
+/// the task, as it may send only the sender's.
 pub(super) fn rfd_message(
     state: &Mutex<DriverState>,
     view: &str,
@@ -27,13 +28,22 @@ pub(super) fn rfd_message(
     let recipient = bounded_id(update.get("recipientSessionId"));
     let content = update.get("content").and_then(Value::as_array);
     let (Some(recipient), Some(content)) = (recipient, content) else {
+        if is_bodiless(update) {
+            log::debug!("[acp] session_message without content; ignored");
+            return SessionRoute::Claimed(Vec::new());
+        }
         log::warn!("[acp] session_message has no usable recipientSessionId or content; dropped");
         return SessionRoute::Claimed(Vec::new());
     };
-    if recipient != view {
-        return SessionRoute::Claimed(Vec::new());
-    }
     let sender = bounded_id(update.get("senderSessionId"));
+    if recipient != view {
+        return match sender {
+            Some(sender) if sender == view && state.lock().session_ext_caps().codex => {
+                task(state, Some(sender), recipient, content)
+            }
+            _ => SessionRoute::Claimed(Vec::new()),
+        };
+    }
     let sender_route = sender.and_then(|sender| state.lock().subagent_route(sender));
     let Some(route) = sender_route.filter(|route| route.parent_session_id == recipient) else {
         return task(state, sender, recipient, content);
@@ -63,6 +73,22 @@ pub(super) fn rfd_message(
         "sessionId": route.root_session_id,
         "update": update,
     })])
+}
+
+/// Whether a `session_message` without a body is well formed: a patch that
+/// only links two views of a message, or a message whose body the agent
+/// withholds. Codex sends both, the second for a task it encrypted.
+fn is_bodiless(update: &Map<String, Value>) -> bool {
+    let named = |key: &str| bounded_id(update.get(key)).is_some();
+    update.get("content").is_none_or(Value::is_null)
+        && named("messageId")
+        && [
+            "senderMessageId",
+            "recipientMessageId",
+            "recipientSessionId",
+        ]
+        .into_iter()
+        .any(named)
 }
 
 /// A message to `child` from its parent, or from a sender the agent does not

@@ -136,6 +136,7 @@ pub struct AccountsUi {
     /// True only while the model settles a failed account sign-in: its refusal
     /// belongs in the sign-in dialog, not the composer's send-failure toast.
     pub auth_rejection: bool,
+    pub(crate) codex: crate::settings_accounts_dialogs::codex::CodexAccountsUi,
 }
 
 /// A Codex or Antigravity sign-in as the user moves through it (`CodexSignInRun`
@@ -196,6 +197,7 @@ pub enum AccountsCall {
     CheckUsage(String),
     /// `list_token_usage`.
     TokenUse,
+    Codex(crate::agent_auth::cancel::CodexCall),
 }
 
 fn index(p: Provider) -> usize {
@@ -725,6 +727,7 @@ impl State {
                         );
                     }
                     Err(e) => {
+                        self.account_removal_failed(&target);
                         self.toasts.push(
                             self.now,
                             ToastKind::Error,
@@ -984,7 +987,7 @@ fn actions(
         })
         .on_select(move |s: &mut State| {
             s.accounts_ui.menu = None;
-            s.accounts_sign_in(sign.clone());
+            s.accounts_menu_sign_in(sign.clone(), readiness);
         }),
     );
     let rename = target.clone();
@@ -992,6 +995,7 @@ fn actions(
         MenuItem::new("Rename")
             .on_select(move |s: &mut State| s.accounts_open_rename(rename.clone())),
     );
+    menu = crate::settings_accounts_dialogs::codex::sign_out_item(menu, target, builtin, readiness);
     if !builtin {
         let remove = target.clone();
         menu = menu.separator().item(

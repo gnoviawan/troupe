@@ -18,6 +18,7 @@ fn window(percent: f64, resets_at: &str) -> CodexUsageWindow {
         percent,
         resets_at: Some(resets_at.to_string()),
         window_duration_mins: Some(300),
+        meter_id: None,
     }
 }
 
@@ -29,6 +30,8 @@ fn usage(id: &str, percent: f64) -> CodexAccountUsage {
         windows: vec![window(percent, "2099-01-01T00:00:00Z")],
         checked_at: 1,
         message: None,
+        pool_state: None,
+        credits: None,
     }
 }
 
@@ -131,4 +134,26 @@ fn a_chat_at_its_limit_switches_or_waits_for_the_reset() {
         ready: true,
         percent: Some(10.0),
     };
+}
+
+#[test]
+fn a_window_whose_reset_has_passed_counts_as_unused() {
+    let mut stale = usage("spare", 100.0);
+    stale.windows = vec![window(100.0, "2020-01-01T00:00:00Z")];
+    assert_eq!(most_used(Some(&stale)), Some((0.0, None)));
+    stale.windows.push(window(30.0, "2099-01-01T00:00:00Z"));
+    assert_eq!(
+        most_used(Some(&stale)),
+        Some((30.0, Some("2099-01-01T00:00:00Z")))
+    );
+    stale.windows.pop();
+    let snapshot = CodexAccountsSnapshot {
+        profiles: vec![account("spare", Some(true))],
+        default_account_id: "default".to_string(),
+        project_profiles: HashMap::new().into_iter().collect(),
+        chat_profiles: HashMap::new().into_iter().collect(),
+        auto_switch: true,
+    };
+    let ranked = super::rank_alternatives(&candidates(&snapshot, &[stale], None));
+    assert_eq!(ranked, vec!["spare".to_string()]);
 }

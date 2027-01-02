@@ -429,11 +429,8 @@ impl State {
         self.crew_member_for_chat(session)
             .filter(|_| self.session.chat.loaded.contains(session))?;
         let acp = &self.session.chat.acp;
-        if let Some(form) = acp
-            .pending_elicitations
-            .values()
-            .find(|e| e.session_id == session)
-        {
+        // One the teammate does not wait for has its card over the message box (`async_question`).
+        if let Some(form) = acp.blocking_elicitation(session) {
             let shape = (form.mode.as_str().unwrap_or("form") == "form")
                 .then(|| question_shape(&fields(form)))
                 .flatten();

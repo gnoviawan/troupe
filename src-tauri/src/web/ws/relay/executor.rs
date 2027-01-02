@@ -64,6 +64,13 @@ pub(super) fn entity_key(request: &WsRequest) -> Option<EntityKey> {
     ) {
         return None;
     }
+    // These end the `authenticate_agent` that holds the agent's queue.
+    if matches!(
+        request.type_.as_str(),
+        "cancel_agent_auth" | "acp_deliver_auth_redirect"
+    ) {
+        return None;
+    }
     let payload = &request.payload;
     let text = |field: &str| payload.get(field).and_then(Value::as_str).filter(|v| !v.is_empty());
     if let Some(key) = matches!(

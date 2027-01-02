@@ -458,7 +458,9 @@ fn start_failure(error: &OneShotError) -> &'static str {
         OneShotError::CannotAsk(_) | OneShotError::OnlyAnswers { .. } => "agent_cannot_ask",
         OneShotError::Timeout(_) => "agent_timeout",
         OneShotError::ToolUsed => "agent_used_tool",
-        OneShotError::Cancelled | OneShotError::Agent(_) => "agent_failed",
+        OneShotError::Cancelled | OneShotError::ToolRefused(_) | OneShotError::Agent(_) => {
+            "agent_failed"
+        }
     }
 }
 

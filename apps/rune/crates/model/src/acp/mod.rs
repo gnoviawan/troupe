@@ -22,6 +22,9 @@ mod child_requests;
 mod child_requests_tests;
 pub mod approvals;
 pub mod asking;
+mod outliving;
+#[cfg(test)]
+mod outliving_tests;
 #[cfg(test)]
 mod asking_tests;
 mod auth_retry;
@@ -38,6 +41,7 @@ mod close;
 pub mod codex_auth;
 #[cfg(test)]
 mod codex_auth_tests;
+pub mod codex_auth_watch;
 mod comu_consent;
 #[cfg(test)]
 mod close_tests;
@@ -52,6 +56,9 @@ mod effect;
 mod ensure;
 mod event;
 pub mod fork;
+pub mod codex_reopen;
+#[cfg(test)]
+mod codex_reopen_tests;
 mod handoff;
 pub mod mention_transcript;
 #[cfg(test)]
@@ -590,6 +597,9 @@ pub struct Book {
     /// The import listings and imports in flight.
     #[serde(skip)]
     pub(crate) imports: import::ImportBook,
+    /// The reopens Codex refused over a model provider.
+    #[serde(skip)]
+    pub(crate) codex_reopen: codex_reopen::ReopenBook,
     /// The reloads and crashed-chat retries in flight.
     #[serde(skip)]
     pub(crate) restarts: restart::RestartBook,

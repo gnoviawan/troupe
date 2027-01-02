@@ -211,6 +211,13 @@ impl State {
         roots
     }
 
+    /// Whether the `session/new` of `effect` opens a one-shot session, which never becomes a chat.
+    #[must_use]
+    pub fn creates_one_shot(&self, effect: &Effect) -> bool {
+        let Effect::NewSession { create, .. } = effect else { return false };
+        self.book.creates.creates.get(create).is_some_and(|call| matches!(call.by, CreateCaller::OneShot(_)))
+    }
+
     /// `createSession`.
     pub(crate) fn create_session(&mut self, request: CreateRequest, fx: &mut Vec<Effect>) {
         let by = CreateCaller::Action(request.5);

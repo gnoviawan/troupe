@@ -2098,6 +2098,36 @@
     }
   },
   {
+    "file": "ws-reply.json",
+    "name": "resume_session.continued",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/codex_reopen.rs continued_reply",
+    "frame": {
+      "id": "req-resume",
+      "ok": true,
+      "payload": {
+        "continuedIn": {
+          "newSessionId": "sess-next",
+          "configId": "acp-registry:codex-acp"
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "resume_session.model_provider_mismatch",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/codex_reopen.rs reopen_refusal",
+    "frame": {
+      "id": "req-resume",
+      "ok": false,
+      "err": {
+        "code": "ACP_MODEL_PROVIDER_MISMATCH",
+        "message": "This chat uses model provider \"mock\" and cannot continue on \"openai\". Continue it on \"mock\", or start a new session."
+      }
+    }
+  },
+  {
     "file": "ws-request.json",
     "name": "steer_prompt",
     "_handwritten": true,
@@ -8347,6 +8377,32 @@
         "gitStatus": null,
         "exitCode": null,
         "exited": false
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "cancel_agent_auth",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/cancel_agent_auth.rs",
+    "frame": {
+      "id": "req-cancel_agent_auth",
+      "type": "cancel_agent_auth",
+      "payload": {
+        "agentId": "agent-fixture"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "cancel_agent_auth",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/cancel_agent_auth.rs",
+    "frame": {
+      "id": "req-cancel_agent_auth",
+      "ok": true,
+      "payload": {
+        "cancelled": true
       }
     }
   },

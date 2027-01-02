@@ -177,12 +177,16 @@ impl State {
         Some(model::acp::RetryWire { display: last.blocks.clone(), wire })
     }
 
-    /// The stopped dock's action: Sign in for a signed-out Codex chat opens the launcher;
+    /// The stopped dock's action: Sign in for a signed-out Codex chat opens its sign-in, or the launcher;
     /// Retry after a failed resume; otherwise Resume chat.
     pub(crate) fn stopped_action(&mut self, session_id: &str) {
         let Some(session) = self.session.chat.acp.sessions.get(session_id) else { return };
         let error = session.last_error.as_ref().and_then(Option::as_deref);
-        if error == Some(CODEX_SIGNED_OUT) {
+        let codex = error == Some(CODEX_SIGNED_OUT);
+        if self.recover_chat_sign_in(session_id) {
+            return;
+        }
+        if codex {
             let project = self.session.chat.acp.session_project_id(session_id).map(str::to_owned);
             return self.open_new_chat(project.as_deref(), None, "stopped-chat-sign-in");
         }

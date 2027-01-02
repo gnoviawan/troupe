@@ -113,6 +113,7 @@ impl State {
                 if !mcp_servers.is_empty() {
                     payload["mcpServers"] = json!(mcp_servers);
                 }
+                self.mark_session_call(&effect, &mut payload);
                 log::info!("[chat] {kind:?} {session_id}", session_id = redact_session_id(&session_id));
                 self.command(kind, payload, Pending::Agent(Box::new(effect)));
             }

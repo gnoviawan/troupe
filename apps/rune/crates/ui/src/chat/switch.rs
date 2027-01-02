@@ -48,6 +48,9 @@ pub(super) fn separator<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, record: &Val
     if ctx.hooks.topics.iter().any(|id| id == field("id")) {
         return super::crew_post::new_topic(t, key, ctx.phone);
     }
+    if model::acp::codex_reopen::is_fresh_start(record) {
+        return super::codex_reopen::fresh_start(ctx, s, key, field("toConfigId"));
+    }
     let configs = &(ctx.lenses.acp)(s).agent_configs;
     let from = config_name(configs, field("fromConfigId"), "previous agent");
     let to = config_name(configs, field("toConfigId"), "another agent");

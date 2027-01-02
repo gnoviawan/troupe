@@ -77,6 +77,11 @@ pub struct Actions<S> {
 
 /// `ChatErrorNotice` in its composer dock.
 pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions<S>) -> El {
+    error_notice_with(t, spec, actions, None)
+}
+
+/// [`error_notice`] for a failure a sign-in mends: Sign in leads, and Retry moves beside it.
+pub fn error_notice_with<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions<S>, sign_in: Option<Box<dyn Fn(&mut S)>>) -> El {
     let c = &t.colors;
     let phone = spec.phone;
     let has_details = spec.code.is_some() || spec.data.is_some() || spec.raw.is_some();
@@ -90,12 +95,16 @@ pub fn error_notice<S: 'static>(t: &'static Tokens, spec: Spec, actions: Actions
             .expanded(spec.details_open)
             .on_press(move |s: &mut S| details(s))
     });
+    let (fix, fix_key) = match sign_in {
+        Some(sign_in) => (Some(("Sign in", sign_in)), "sign-in"),
+        None => (fix, "fix"),
+    };
     let again = spec.retry.map(|label| {
         let button = if fix.is_some() { dock::ghost(phone, label) } else { dock::primary(phone, label) };
         button.build(t).key(format!("{}-retry", spec.key)).on_press(move |s: &mut S| retry(s))
     });
     let fix = fix.map(|(label, press)| {
-        dock::primary(phone, label).build(t).key(format!("{}-fix", spec.key)).on_press(move |s: &mut S| press(s))
+        dock::primary(phone, label).build(t).key(format!("{}-{fix_key}", spec.key)).on_press(move |s: &mut S| press(s))
     });
     let (aside, primary) = if fix.is_some() { (again, fix) } else { (None, again) };
     Dock {

@@ -85,6 +85,8 @@ pub struct Slots<'a> {
     pub terminal_closing: &'a dyn Fn(&str) -> bool,
     /// Why a chat's Reload this chat is unavailable, or None when enabled.
     pub reload_blocked: &'a dyn Fn(&str) -> Option<String>,
+    /// Whether a chat's menu offers Fork chat.
+    pub can_fork: &'a dyn Fn(&str) -> bool,
     /// The app can open a chat in a window of its own.
     pub pop_out: bool,
     pub dark: bool,
@@ -112,6 +114,7 @@ pub(super) struct Ctx<'a, S> {
     pub(super) editor_slot: &'a dyn Fn(&str) -> crate::editor::EditorSlot,
     pub(super) terminal_closing: &'a dyn Fn(&str) -> bool,
     pub(super) reload_blocked: &'a dyn Fn(&str) -> Option<String>,
+    pub(super) can_fork: &'a dyn Fn(&str) -> bool,
     pub(super) pop_out: bool,
     pub(super) launcher: &'a dyn Fn() -> El,
     pub(super) new_tab: NewTab,
@@ -188,6 +191,7 @@ pub fn view<S: 'static>(
         editor_slot: slots.editor_slot,
         terminal_closing: slots.terminal_closing,
         reload_blocked: slots.reload_blocked,
+        can_fork: slots.can_fork,
         pop_out: slots.pop_out,
         launcher: slots.launcher,
         new_tab: slots.new_tab,

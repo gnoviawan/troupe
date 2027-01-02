@@ -96,8 +96,8 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
     expect(WS_REQUEST_TYPES).toContain('get_session_payload')
   })
 
-  it('exports exactly 233 request types, including Crew pictures, approvals, known addresses, routines, watched pages, skills, folders, group chats and taking a message back, hand-offs, initiative, the messenger, per-device approve and forking a chat', () => {
-    expect(WS_REQUEST_TYPES).toHaveLength(233)
+  it('exports exactly 234 request types, including Crew pictures, approvals, known addresses, routines, watched pages, skills, folders, group chats and taking a message back, hand-offs, initiative, the messenger, per-device approve and forking a chat', () => {
+    expect(WS_REQUEST_TYPES).toHaveLength(234)
     const expected = [
       'connect.status',
       'connect.link',
@@ -167,6 +167,7 @@ describe('web-protocol.types — event/request type registries (AC2)', () => {
       // A signed device polls its own approval state while it is pending.
       'get_auth_status',
       'authenticate_agent',
+      'cancel_agent_auth',
       'logout_agent',
       'delete_agent_session',
       'respond_elicitation',

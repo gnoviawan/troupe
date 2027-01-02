@@ -39,6 +39,10 @@ use crate::acp::session::ToolAllowlist;
 use crate::crew::session_asking::ask_about_all;
 use crate::web::sink::{AcpEvent, EventSink};
 
+#[path = "oneshot_codex.rs"]
+mod codex;
+pub use codex::RefusedTool;
+
 /// How long a timed-out turn may take to settle after its cancel. The driver
 /// force-resolves a cancelled turn after its own 5 s grace, so this bound is
 /// only reached by a wedged driver.
@@ -95,6 +99,9 @@ pub enum OneShotError {
     Timeout(Duration),
     /// The agent ended the turn as cancelled.
     Cancelled,
+    /// The agent ended the turn as cancelled after the host refused this
+    /// tool, also when asked once more.
+    ToolRefused(RefusedTool),
     /// The agent used a tool in a session that forbids them.
     ToolUsed,
     /// The agent failed the turn, or its process went away.
@@ -117,6 +124,10 @@ impl fmt::Display for OneShotError {
             ),
             Self::Timeout(budget) => write!(f, "agent turn timed out after {budget:?}"),
             Self::Cancelled => f.write_str("agent cancelled the turn"),
+            Self::ToolRefused(tool) => write!(
+                f,
+                "agent stopped because {tool} was refused; allow that kind of tool or change the prompt"
+            ),
             Self::ToolUsed => f.write_str("agent used a tool"),
             Self::Agent(detail) => write!(f, "agent turn failed: {detail}"),
         }
@@ -202,6 +213,7 @@ impl OneShotSession {
                 SessionCreationContext {
                     project_id,
                     ephemeral: true,
+                    throwaway: true,
                     tool_allowlist: Some(tools),
                     initial_options: InitialOptions::for_new(model.as_deref(), first_mode),
                     ..SessionCreationContext::default()
@@ -250,11 +262,16 @@ impl OneShotSession {
     /// running after `timeout` is cancelled and fails with
     /// [`OneShotError::Timeout`]; the session stays usable afterwards. After
     /// [`OneShotError::ToolUsed`] the turn may still run: dispose the session.
+    /// A turn the agent cancelled over a refused tool is tried once more.
     pub async fn prompt(
         &mut self,
         text: &str,
         timeout: Duration,
     ) -> Result<OneShotReply, OneShotError> {
+        self.prompt_past_refusal(text, timeout).await
+    }
+
+    async fn turn(&mut self, text: &str, timeout: Duration) -> Result<OneShotReply, OneShotError> {
         let AgentLease { manager, agent_id } = &self.agent;
         let session = crate::logging::redact_session_id(&self.session_id.0);
         let began = Instant::now();
@@ -304,7 +321,8 @@ impl OneShotSession {
                 log::warn!(
                     "[acp-oneshot] agent {agent_id} session {session} turn cancelled by the agent after {elapsed_ms} ms"
                 );
-                Err(OneShotError::Cancelled)
+                let refused = self.collector.turn.lock().refused.take();
+                Err(refused.map_or(OneShotError::Cancelled, OneShotError::ToolRefused))
             }
             Ok(stop_reason) => {
                 let Some(text) = self.collector.take_reply() else {
@@ -486,6 +504,8 @@ struct TurnCapture {
     message_closed: bool,
     auth_required: bool,
     tokens_used: Option<u64>,
+    /// The last tool the host refused in the turn.
+    refused: Option<RefusedTool>,
 }
 
 impl ReplyCollector {
@@ -550,6 +570,9 @@ impl EventSink for ReplyCollector {
                 }
             }
             events::EVENT_TOOL_CALL => turn.message_closed = true,
+            events::EVENT_PERMISSION_RESOLVED => {
+                turn.refused = RefusedTool::of_event(payload).or(turn.refused.take());
+            }
             events::EVENT_USAGE_UPDATE => turn.tokens_used = payload["used"].as_u64(),
             events::EVENT_AGENT_ERROR
                 if payload["code"].as_i64()
@@ -567,3 +590,6 @@ impl EventSink for ReplyCollector {
 #[cfg(test)]
 #[path = "oneshot_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "oneshot_codex_tests.rs"]
+mod codex_tests;

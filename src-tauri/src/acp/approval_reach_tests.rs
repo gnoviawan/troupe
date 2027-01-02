@@ -54,7 +54,9 @@ fn every_mode_the_agents_report_has_its_level() {
             assert_eq!(mode_reach_on(agent, mode), *level, "{agent} {mode}");
             // From any mode, a device may return to the start level, and
             // never go above it.
-            for controls in [None, Some(in_mode("plan")), Some(in_mode(start))] {
+            // Codex has no `plan`: an unlisted mode of it never asks.
+            let low = if agent == CODEX { "read-only" } else { "plan" };
+            for controls in [None, Some(in_mode(low)), Some(in_mode(start))] {
                 assert_eq!(
                     mode_asks_less(controls.as_ref(), agent, start_baseline(agent), mode),
                     *level > mode_reach(start),
@@ -82,7 +84,7 @@ fn a_chat_may_go_back_to_a_looser_mode_it_is_in_but_not_past_it() {
     let less = |now: &str, agent: &str, mode: &str| {
         mode_asks_less(Some(&in_mode(now)), agent, start_baseline(agent), mode)
     };
-    assert!(!less("plan", CODEX, "agent"));
+    assert!(!less("workspace-write", CODEX, "agent"));
     assert!(!less("read-only", CODEX, "agent"));
     assert!(less("agent", CODEX, "agent-full-access"));
     assert!(less("accept-edits", DEVIN, "smart"));
@@ -221,7 +223,7 @@ fn an_unset_mode_is_told_from_a_known_one_only_where_the_start_is_unknown() {
     // Nothing changes, the mode stays set, or the start mode is known.
     assert!(!unsets_a_known_mode(setup(CLAUDE, None), setup("claude-acp", None)));
     assert!(!unsets_a_known_mode(setup(CLAUDE, Some("default")), setup(CLAUDE, Some("plan"))));
-    assert!(!unsets_a_known_mode(setup(CLAUDE, Some("default")), setup(CODEX, None)));
+    assert!(!unsets_a_known_mode(setup(CLAUDE, Some("default")), setup(CURSOR, None)));
     assert!(!unsets_a_known_mode(setup(CLAUDE, Some("bypassPermissions")), setup(CLAUDE, None)));
 }
 
@@ -354,4 +356,42 @@ fn a_chat_may_go_to_the_mode_its_member_has_anyway() {
     assert!(!less(PARTLY, "acceptEdits"));
     assert!(less(PARTLY, "auto"));
     assert!(less(ASKS, "acceptEdits"));
+}
+
+/// A permission profile of Codex takes its approvals from the user's
+/// configuration, which may ask about nothing.
+#[test]
+fn a_codex_mode_the_host_does_not_know_counts_as_never_asking() {
+    for mode in [
+        "permission-profile:team", "permission-profile:read-only",
+        "permission-profile:x#read-only", "permission-profile:x#agent", "external-sandbox",
+    ] {
+        assert_eq!(rating(CODEX, mode), Some(acts(NEVER_ASKS)), "{mode}");
+        assert_eq!(mode_reach_on(CODEX, mode), NEVER_ASKS, "{mode}");
+        assert_eq!(asking_rank(CODEX, mode), None, "{mode}");
+        assert!(mode_asks_less(Some(&in_mode("agent")), CODEX, start_baseline(CODEX), mode), "{mode}");
+    }
+    assert_eq!(rating(CODEX, "read-only"), Some(acts(ASKS)));
+    assert_eq!(unset_mode(CODEX), Some("read-only"));
+}
+
+/// Codex's configuration can start a chat in `agent-full-access`. Leaving the
+/// mode to it counts as that, while the mode a default install starts in stays
+/// open to a device that may not approve.
+#[test]
+fn leaving_the_mode_to_codex_may_never_ask_but_its_default_stays_open() {
+    let none = BTreeMap::new();
+    let setup = |agent: &'static str, mode: Option<&'static str>| StartSetup {
+        agent,
+        mode,
+        options: &none,
+        asks_when_unset: false,
+    };
+    assert!(unsets_a_known_mode(setup(CODEX, Some("read-only")), setup(CODEX, None)));
+    assert!(unsets_a_known_mode(setup(CLAUDE, Some("default")), setup(CODEX, None)));
+    assert!(!unsets_a_known_mode(setup(CODEX, None), setup("codex-acp", None)));
+    assert!(!unsets_a_known_mode(setup(CODEX, Some("agent-full-access")), setup(CODEX, None)));
+    assert_eq!(start_baseline(CODEX), SELF_REVIEW);
+    assert!(!setup_asks_less(None, setup(CODEX, Some("agent"))));
+    assert!(setup_asks_less(None, setup(CODEX, Some("permission-profile:team"))));
 }

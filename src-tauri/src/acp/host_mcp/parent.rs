@@ -109,6 +109,8 @@ pub struct HostPlanServer {
     /// `ask_user` calls waiting for the user, keyed by their `q-` question id
     /// (the id the renderer answers with). Removed on answer, cancel or drop.
     pending_asks: Mutex<HashMap<String, PendingAsk>>,
+    /// Questions kept open between two calls (`ask_hold`).
+    held_asks: ask::HeldAsks,
     /// The sub-agent orchestrator, wired by `orchestrator::install` (or a
     /// test). An orchestrated child's `ask_user` enqueues its question wake
     /// here; absent, no question wake is raised. Weak: the engine owns the
@@ -171,6 +173,7 @@ impl HostPlanServer {
             sessions: Mutex::new(HashMap::new()),
             active_turns: routes::TurnRoutes::default(),
             pending_asks: Mutex::new(HashMap::new()),
+            held_asks: ask::HeldAsks::default(),
             orchestrator: Mutex::new(None),
             pending_installs: Mutex::new(HashMap::new()),
             finished_installs: Mutex::new(VecDeque::new()),
@@ -425,6 +428,7 @@ impl HostPlanServer {
     pub fn end_unprompted_work(&self, agent_id: &str, real_session_id: &str) {
         self.active_turns.end_unprompted(agent_id, real_session_id);
         if !self.active_turns.prompt_active(agent_id, real_session_id) {
+            self.drop_held_asks(agent_id, Some(real_session_id));
             self.presence.hide(real_session_id);
             crate::comu::turn_ended(real_session_id);
             crate::browser_automation::turn_ended(real_session_id);
@@ -497,6 +501,7 @@ impl HostPlanServer {
                 .any(|auth| auth.agent_id != agent_id && !auth.reopen_pending && bound_here(auth))
         };
         self.active_turns.forget(agent_id, real_session_id);
+        self.drop_held_asks(agent_id, Some(real_session_id));
         if held_by_other_agent {
             return;
         }
@@ -897,7 +902,7 @@ impl HostPlanServer {
                 let Some(input) = req.ask else {
                     return FrameReply::err("ask_user frame needs a question");
                 };
-                self.ask_user(
+                self.ask_or_resume(
                     &auth.agent_id,
                     &real_session_id,
                     &card_session_id,

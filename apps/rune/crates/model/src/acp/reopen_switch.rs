@@ -43,6 +43,8 @@ pub(crate) struct Redirect {
     payloads: Vec<(String, Value)>,
     target: String,
     hops: usize,
+    /// The host continued the chat: the original session cannot be reopened.
+    continued: bool,
 }
 
 /// `respliceLiveSwitchTarget`'s walk back through the chat's sources.
@@ -125,12 +127,23 @@ impl State {
                     payloads: Vec::new(),
                     target: target.clone(),
                     hops: 0,
+                    continued: false,
                 };
                 self.book.history.walks.insert(open, Walk::Redirect(walk));
                 self.read_fresh(open, target, fx);
             }
             None => self.resplice_live_switch_target(open, fx),
         }
+    }
+
+    /// The host continued the reopening chat in `target`.
+    pub(super) fn redirect_continued(&mut self, open: OpenId, installed: Band, target: String, fx: &mut Vec<Effect>) {
+        let Some(session_id) = self.open_of(open).map(|o| o.session_id.clone()) else {
+            return;
+        };
+        let walk = Redirect { chain: vec![(session_id, installed)], payloads: Vec::new(), target: target.clone(), hops: 0, continued: true };
+        self.book.history.walks.insert(open, Walk::Redirect(walk));
+        self.read_fresh(open, target, fx);
     }
 
     /// Whether the live chat `session_id` goes on in another session: its agent was switched in another window,
@@ -261,6 +274,9 @@ impl State {
             }
         };
         let id = walk.chain[0].0.clone();
+        if !resolved && walk.continued && opening(self, &walk.target) {
+            return self.continuation_failed(open, &HostError::new("This chat is opening elsewhere.".into(), None), fx);
+        }
         if !resolved && opening(self, &walk.target) {
             fx.push(Effect::warn(
                 REDIRECT,
@@ -300,6 +316,9 @@ impl State {
         };
         let id = walk.chain[0].0.clone();
         let target = walk.target;
+        if let (true, Some(error)) = (walk.continued, error) {
+            return self.continuation_failed(open, error, fx);
+        }
         if let Some(error) = error {
             fx.push(Effect::warn(
                 REDIRECT,
@@ -348,6 +367,9 @@ impl State {
                 from: id.clone(),
                 to: target.clone(),
             });
+        }
+        if walk.continued {
+            self.move_restart(&id, &target, &walk.chain[0].1.messages);
         }
         if moved > 0 {
             fx.push(Effect::info(

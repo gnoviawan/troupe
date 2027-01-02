@@ -198,7 +198,8 @@ pub fn submit_label(steps: &[Step], asker: Option<&str>) -> String {
 
 /// Whether question `q` takes Other text: the request allows it, or the agent sent a companion.
 fn allows_other(shape: &Shape, allow_other: bool, q: &Field) -> bool {
-    allow_other || shape.custom_for.contains_key(&q.name)
+    // Only an async question (`async_question`) has a text question.
+    allow_other || q.kind == "string" || shape.custom_for.contains_key(&q.name)
 }
 
 /// A question card takes focus as it first appears, on its first row (`first`), so the key
@@ -303,16 +304,23 @@ struct Ctx<S> {
     allow_other: bool,
     lenses: Lenses<S>,
     hooks: Hooks<S>,
+    /// The card stands over the composer and the agent does not wait for it.
+    beside: bool,
 }
 
 impl<S> Clone for Ctx<S> {
     fn clone(&self) -> Self {
-        Ctx { id: self.id.clone(), shape: self.shape.clone(), allow_other: self.allow_other, lenses: self.lenses, hooks: self.hooks }
+        Ctx { id: self.id.clone(), shape: self.shape.clone(), allow_other: self.allow_other, lenses: self.lenses, hooks: self.hooks, beside: self.beside }
     }
 }
 
 impl<S: 'static> Ctx<S> {
     fn send(&self, s: &mut S, content: Map<String, Value>) {
+        if self.beside && content.is_empty() {
+            log::info!("[chat] async question skipped");
+            (self.lenses.step)(s, Event::RespondElicitation(self.id.clone(), "decline".into(), None));
+            return;
+        }
         log::info!("[chat] elicitation answered ({} answers)", content.len());
         (self.lenses.step)(s, Event::RespondElicitation(self.id.clone(), "accept".into(), Some(Value::Object(content))));
     }
@@ -331,6 +339,13 @@ impl<S: 'static> Ctx<S> {
 /// The question batch of request `id`, at the step `form` holds, from `asker` when a teammate asks.
 #[allow(clippy::too_many_arguments)]
 pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Option<String>, allow_other: bool, form: &Form, phone: bool, lenses: Lenses<S>, hooks: Hooks<S>, asker: Option<&str>) -> El {
+    stepper_in(t, id, shape, note, allow_other, form, phone, lenses, hooks, asker, false)
+}
+
+/// [`stepper`]; `beside` draws it as a card over the composer, which takes no focus as it appears
+/// and gives way in a short window.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn stepper_in<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Option<String>, allow_other: bool, form: &Form, phone: bool, lenses: Lenses<S>, hooks: Hooks<S>, asker: Option<&str>, beside: bool) -> El {
     let c = &t.colors;
     let total = shape.questions.len();
     let index = form.step.min(total - 1);
@@ -352,14 +367,22 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         })
         .collect();
     let place = format!("{} / {total}", index + 1);
-    let cx = Ctx { id: id.to_owned(), shape, allow_other, lenses, hooks };
+    let cx = Ctx { id: id.to_owned(), shape, allow_other, lenses, hooks, beside };
     let keys = cx.clone();
     let shell = col()
         .key(format!("elicitation-{id}"))
-        .role("dialog")
+        .role(if beside { "region" } else { "dialog" })
         .label(heading.clone())
         .w_full()
         .on_key(move |s: &mut S, key: &KeyEvent, tx: &mut Tx| on_key(s, key, tx, &keys));
+    let shell = if beside && !form.minimized { shell.shrink().min_h(0.0) } else { shell };
+    let close = if beside { "Dismiss question" } else { "Cancel" };
+    let dismiss = |cx: &Ctx<S>| {
+        let cancel = cx.clone();
+        window_button(t, &i::X, close, phone).key("elicitation-q-cancel").on_press(move |s: &mut S| {
+            (cancel.lenses.step)(s, Event::RespondElicitation(cancel.id.clone(), "cancel".into(), None));
+        })
+    };
 
     if form.minimized {
         let (h, rid) = (cx.hooks, cx.id.clone());
@@ -368,6 +391,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
             (h.form)(s, &rid).minimized = false;
             tx.focus("elicitation-q-minimize".to_owned(), true);
         });
+        let resume = if beside { row().gap(4.0).items_center().child(resume).child(dismiss(&cx)) } else { resume };
         return panel(t, shell.child(folded(t, asker, &heading, &marks, (total > 1).then_some(place), resume, phone)));
     }
 
@@ -393,10 +417,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         (h.form)(s, &rid).minimized = true;
         tx.focus("elicitation-q-resume".to_owned(), true);
     }));
-    let cancel = cx.clone();
-    controls.push(window_button(t, &i::X, "Cancel", phone).key("elicitation-q-cancel").on_press(move |s: &mut S| {
-        (cancel.lenses.step)(s, Event::RespondElicitation(cancel.id.clone(), "cancel".into(), None));
-    }));
+    controls.push(dismiss(&cx));
 
     let notes: Vec<&str> = note.as_deref().into_iter().chain(multi.then_some("Select all that apply.")).collect();
     let asked = prompt(t, (title != heading).then_some(title.as_str()), text(heading.clone()).key("elicitation-q-heading"), &notes, phone);
@@ -411,6 +432,7 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         })
         .collect();
     if other_ok {
+        let plain = beside && q.options.is_empty();
         let empty = rune::TextEdit::new("");
         let edit = form.texts.get(&q.name).unwrap_or(&empty);
         let (h, rid, name) = (cx.hooks, cx.id.clone(), q.name.clone());
@@ -419,8 +441,8 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
         let last_option = q.options.len().checked_sub(1).map(|n| option_key(&q.name, n));
         let input = rune::text_input(edit, if phone { TEXT_BASE } else { TEXT_SM })
             .key(other_key(&q.name))
-            .label(format!("Other answer for {title}"))
-            .placeholder(super::question::other_placeholder(phone), c.muted_foreground)
+            .label(if plain { format!("Answer for {title}") } else { format!("Other answer for {title}") })
+            .placeholder(if plain { "Type your answer" } else { super::question::other_placeholder(phone) }, c.muted_foreground)
             .color(c.foreground)
             .single_line()
             .align_y(rune::Align::Center)
@@ -437,7 +459,8 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     }
     let count = rows.len();
     let body = if count > 0 {
-        col().w_full().max_h(380.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(asked).child(choices(&heading, multi, rows)).thin_bar(t)
+        let body = col().w_full().max_h(if beside { 280.0 } else { 380.0 }).scroll(rune::ScrollSpec { stick_bottom: false }).child(asked).child(choices(&heading, multi, rows)).thin_bar(t);
+        if beside { body.shrink().min_h(0.0) } else { body }
     } else {
         col().w_full().child(asked).child(no_choices(t, asker, phone))
     };
@@ -463,6 +486,9 @@ pub fn stepper<S: 'static>(t: &'static Tokens, id: &str, shape: Shape, note: Opt
     // keyboard unasked.
     let first = if q.options.is_empty() { "elicitation-q-skip".to_owned() } else { option_key(&q.name, 0) };
     let card = shell.child(header(t, asker, &marks, controls, phone)).child(body).child(footer(t, count, status, buttons, phone));
+    if beside {
+        return panel(t, card);
+    }
     let (acp, request) = (cx.lenses.acp, id.to_owned());
     let session = move |s: &S| acp(s).pending_elicitations.values().find(|e| e.request_id == request).map(|e| e.session_id.clone());
     panel(t, focus_on_appear(card, format!("elicitation-{id}"), session, first, cx.lenses))

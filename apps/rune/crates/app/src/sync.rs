@@ -2080,6 +2080,7 @@ impl State {
                     self.ask_kill_terminal(terminal_id)
                 }
                 ui::workspace::Request::ReloadChat { session_id } => self.reload_chat(&session_id),
+                ui::workspace::Request::ForkChat { session_id } => self.fork_chat(&session_id, None),
                 ui::workspace::Request::PopOutChat { session_id } => self.pop_out_chat(&session_id),
                 ui::workspace::Request::StopBrowserAgent { session_id } => {
                     self.stop_browser_agent(session_id)
