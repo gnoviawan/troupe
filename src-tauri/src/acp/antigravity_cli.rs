@@ -244,3 +244,35 @@ pub(crate) fn probe_external_antigravity_cli() -> Option<PathBuf> {
     }
     None
 }
+
+/// Whether `config` starts the Antigravity CLI's own ACP server (`agy acp`).
+/// The older standalone `agy_acp_server` takes no `acp` argument.
+#[must_use]
+pub(crate) fn is_cli_launch(config: &crate::acp::config::AgentConfig) -> bool {
+    config.config_id.as_deref() == Some(crate::acp::antigravity_agent::ANTIGRAVITY_ACP_CONFIG_ID)
+        && config.args.first().is_some_and(|arg| arg == "acp")
+}
+
+/// The `--gemini-dir` an `agy acp` launch names, when it names one.
+#[must_use]
+pub(crate) fn gemini_dir_arg(args: &[String]) -> Option<PathBuf> {
+    let mut found = None;
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let Some(flag) = arg.strip_prefix("--").or_else(|| arg.strip_prefix('-')) else {
+            continue;
+        };
+        let (name, value) = match flag.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (flag, None),
+        };
+        if name != "gemini-dir" && name != "gemini_dir" {
+            continue;
+        }
+        let value = value.or_else(|| rest.next().map(String::as_str));
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
+            found = Some(PathBuf::from(value));
+        }
+    }
+    found
+}
