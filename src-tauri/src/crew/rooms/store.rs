@@ -319,6 +319,10 @@ CREATE INDEX idx_entry_quiet ON entry(group_id, seq) WHERE quiet = 1;
 ALTER TABLE entry ADD COLUMN reaction TEXT;
 CREATE INDEX idx_entry_finished ON entry(group_id, finished_at) WHERE finished_at IS NOT NULL;
 "#,
+    // The member of the turn was told that its reaction alone ends the matter.
+    r#"
+ALTER TABLE entry ADD COLUMN ends_it INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see

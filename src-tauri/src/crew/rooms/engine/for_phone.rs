@@ -320,8 +320,11 @@ impl RoomsEngine {
         found.said_later = told.map(|turn| self.said_there(group, turn)).collect();
         let mut all = turns.iter().chain(later);
         found.is_open |= all.any(|turn| self.is_looked_for(turn));
-        if !found.is_open && found.said.is_empty() && found.failed.is_empty() {
-            // A reaction was the whole answer. The lead's stands first.
+        let is_stopped = turns.iter().any(|turn| turn.state == TurnState::Stopped);
+        let has_more = is_stopped || !found.said.is_empty() || !found.failed.is_empty();
+        if !found.is_open && !has_more {
+            // A reaction was the whole answer, unless the user stopped the rest. The
+            // lead's stands first.
             let reacted = quiet.iter().find(|turn| turn.reaction.is_some());
             found.said = reacted
                 .map(|turn| self.said_there(group, turn))

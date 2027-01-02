@@ -27,7 +27,10 @@ fn alone_it_is_a_pass_with_a_reaction_however_an_ai_writes_it() {
         "&lt;react 👍/&gt;",
         "&lt;react 👍/>",
         "<react>👍</react>",
-        "<react>\n👍\n</react>",
+        "< react emoji='👍' >",
+        "<react :thumbsup:/>",
+        "<react thumbs_up/>",
+        "<react emoji=\"+1\"/>",
         "&lt;react&gt;👍&lt;/react&gt;",
         "<react 👍></react>",
         "<react emoji=\"👍\"/>",
@@ -41,7 +44,7 @@ fn alone_it_is_a_pass_with_a_reaction_however_an_ai_writes_it() {
         "<pass/>\n<react 👍/>",
         "```\n<react 👍/>\n<pass/>\n```",
         "<react 👍/><react 🎉/>",
-        "<react ok/><react 👍/>",
+        "<react/><react 👍/>",
     ] {
         assert_eq!(read(sign), reply(true, Some("👍"), None), "{sign:?}");
     }
@@ -59,6 +62,15 @@ fn before_words_it_is_a_reaction_with_an_answer() {
         ("```\n<react 🎉/>\n```\nGreat news!", "Great news!"),
         ("<react>🎉</react>Great news!", "Great news!"),
         ("<react 🎉/>\n```sh\nls\n```", "```sh\nls\n```"),
+        // All of it in one block.
+        (
+            "```\n<react 🎉/>\nGreat news!\n```",
+            "```\nGreat news!\n```",
+        ),
+        (
+            "```\nGreat news!\n<react 🎉/>\n```",
+            "```\nGreat news!\n```",
+        ),
         // At the end, too.
         ("Great news!\n<react 🎉/>", "Great news!"),
         ("Great news! <react 🎉/>", "Great news!"),
@@ -79,20 +91,14 @@ fn between_words_it_is_left_out_and_counts_for_nothing() {
 }
 
 #[test]
-fn only_one_emoji_counts_and_what_else_a_sign_has_is_not_shown_either() {
+fn only_one_emoji_counts_and_a_sign_without_one_is_not_shown_either() {
     for sign in [
         "<react/>",
         "<react></react>",
-        "<react ok/>",
         "<react 👍👍/>",
-        "<react 👍 thanks/>",
+        "<react 👍 🎉/>",
         "<react 🇮🇩/>",
         "<react 🏳️‍🌈/>",
-        "<react :thumbsup:/>",
-        "<react https://example.com/a.png/>",
-        "<react>thanks a lot</react>",
-        "</react>",
-        "<react",
         "<react 👍",
     ] {
         assert_eq!(read(sign), reply(true, None, None), "{sign:?}");
@@ -100,6 +106,9 @@ fn only_one_emoji_counts_and_what_else_a_sign_has_is_not_shown_either() {
         let text = read(&said).text;
         assert_eq!(text.as_deref(), Some("Done."), "{sign:?}");
     }
+    assert_eq!(read("<react"), reply(true, None, None));
+    let words = read("<react>thanks a lot</react>");
+    assert_eq!(words, reply(false, None, Some("thanks a lot")));
     assert_eq!(read("<react 👍🏽/>").reaction.as_deref(), Some("👍🏽"));
     assert_eq!(read("<react ❤/>").reaction.as_deref(), Some("❤️"));
     assert_eq!(read("<react 🧑‍🔧/>").reaction.as_deref(), Some("🧑‍🔧"));
@@ -127,11 +136,50 @@ fn what_only_looks_like_it_stays() {
         "<react-native/>",
         "a < r and r > c",
         "I react 👍 to that.",
+        "Svelte < React in bundle size, but React has more packages -> choose React.",
+        "svelte <react in size, and vue -> small",
+        "type Props<React> = Omit<React, 'key'>; // `<React>`",
+        "Props<react>, and use the <react> tag or <react/>.",
+        "<React>",
+        "<React>👍</React>",
+        "<React />\n<React emojis=\"👍\"/>\n</React>",
+        "| a | b |\n|---|---|\n| <react@19 | no |\n| vue | yes > no |",
+        "<react\n👍/>",
+        "<react ok/>",
+        "svelte <react ✅, vue ❌",
+        "It is so:\n```jsx\n<react 👍/>\n<react>👍</react>\n```\nDone.",
+        "```jsx\n<A/>\n<react 👍/>\n```\nThat is how.",
     ] {
         assert_eq!(read(text), reply(false, None, Some(text)), "{text:?}");
         assert_eq!(so_far(text).text, text);
         assert_eq!(may_show(text), text.len());
     }
+}
+
+/// An answer about React comes in as every other, wherever the stream cuts it.
+#[test]
+fn only_what_can_still_become_a_sign_waits() {
+    for text in [
+        "Svelte < React in bundle size, but React has more packages -> choose React.",
+        "| a | b |\n|---|---|\n| <react@19 | no |\n| vue | yes > no |",
+        "So:\n```tsx\ntype P = Props<React>;\n<React.Fragment>\n  <react 👍/>\n</React.Fragment>\n```\nDone.",
+    ] {
+        for (end, _) in text.char_indices().skip(1) {
+            let shown = so_far(&text[..end]).text;
+            assert!(text.starts_with(&shown), "{shown:?}");
+            let waits = &text[shown.len()..end];
+            assert!(waits.len() <= "< React ".len(), "{waits:?} waits");
+        }
+    }
+}
+
+/// Only its end says whether a block of code is the whole reply.
+#[test]
+fn a_sign_late_in_a_block_waits_for_the_end_of_the_block() {
+    let block = "```\nGreat news!\n<react 👍/>\n```";
+    assert_eq!(so_far(block).text, "```\nGreat news!\n");
+    let goes_on = format!("{block}\nThat is how.");
+    assert_eq!(so_far(&goes_on).text, goes_on);
 }
 
 /// Every state that somebody could read while the reply grows, wherever the stream cuts it.
@@ -146,7 +194,9 @@ fn nothing_of_the_sign_shows_while_it_is_written_and_the_words_only_grow() {
         ("<react>👍</react> Great news!", "Great news!"),
         ("```xml\n<react 👍/>\n```\nGreat news!", "Great news!"),
         ("```\n<react 👍/>\n<pass/>\n```", ""),
-        ("<react ok/> Great news!", "Great news!"),
+        ("<react :tada:/> Great news!", "Great news!"),
+        ("<react emoji=\"👍\"/> Great news!", "Great news!"),
+        ("<react ok/> Great news!", "<react ok/> Great news!"),
         ("For Ben.\n<react 👍/>\n<pass/>", "For Ben.\n"),
         ("One (<react 👍/>) two", "One two"),
         ("One.\n\n<react 👍/>\n\nTwo.", "One.\n\nTwo."),
