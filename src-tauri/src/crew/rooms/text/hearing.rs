@@ -60,7 +60,7 @@ pub fn hears_block(group: &CrewGroup, crew: &CrewState, member: &str, others: &[
          nothing to add or that nothing is missing."
     ));
     lines.push(format!(
-        "{} Alone it is your whole reply: you pass, and the emoji is there. It never takes the \
+        "{} When nothing comes after it, you pass, and the emoji is there. It never takes the \
          place of an answer that is yours to give.",
         reacts()
     ));
@@ -84,8 +84,10 @@ fn reacts() -> String {
     format!(
         "You can react to the message below, as a person in a group chat would: begin your reply \
          with {SIGN}, with one emoji of your choice that fits what the message says. The user \
-         sees the emoji on the message. Most messages need none. It fits a thank-you, good news, \
-         or something that you take care of."
+         sees the emoji on the message at once. Most messages need none. It fits a thank-you, \
+         good news, or something that you take care of. When you need tools or time first, write \
+         the sign on its own before you begin to work, then do the work, then answer: so the \
+         user sees that you took it up."
     )
 }
 

@@ -62,6 +62,7 @@ fn who_comes_later_reads_who_answered_and_the_lead_that_it_may_pass() {
 fn who_is_asked_by_name_may_react_and_still_has_to_answer() {
     let told = may_react();
     assert!(told.contains(SIGN) && told.contains("Most messages need none."));
+    assert!(told.contains("write the sign on its own before you begin to work"));
     assert!(told.ends_with("You still have to answer in words."));
 }
 

@@ -53,7 +53,7 @@ fn read_word(reply: &str) -> Reply {
     let as_it_is = || Reply {
         is_pass: false,
         reaction: None,
-        text: Some(reply.to_string()).filter(|text| !text.trim().is_empty()),
+        text: Some(from_first_line(reply).to_string()).filter(|text| !text.trim().is_empty()),
     };
     if begins(reply).next().is_none() {
         return as_it_is();
@@ -76,6 +76,12 @@ fn read_word(reply: &str) -> Reply {
         reaction: None,
         text: (!says_nothing).then_some(text),
     }
+}
+
+/// `text` without the empty lines before it. An AI that used a tool or only reacted
+/// before it goes on with a new paragraph.
+fn from_first_line(text: &str) -> &str {
+    text.trim_start_matches(['\n', '\r'])
 }
 
 /// The lines of `reply`, without the fences of a block of code that has only the
@@ -138,7 +144,7 @@ pub fn so_far(text: &str) -> SoFar {
     let taken = reaction::take(text, true);
     let (reaction, mut text) = match taken {
         Some(taken) => (taken.emoji, taken.text),
-        None => (None, text.to_string()),
+        None => (None, from_first_line(text).to_string()),
     };
     text.truncate(before(&text, word_in(&text)));
     if says_nothing(&text) {

@@ -2,8 +2,29 @@
 //! before one. As in `hearing_tests`, the agents are scripted.
 
 use super::*;
+use crate::acp::client::emit_session_update;
 
 const REACTS: &str = "<react 👍/>";
+
+impl Host {
+    /// The agent of `member` uses a tool in the turn it runs.
+    fn reads_a_file(&self, member: &str) {
+        let updates = [
+            json!({
+                "sessionUpdate": "tool_call", "toolCallId": "read", "title": "orders.csv",
+                "kind": "read", "status": "pending"
+            }),
+            json!({
+                "sessionUpdate": "tool_call_update", "toolCallId": "read", "status": "completed"
+            }),
+        ];
+        for update in updates {
+            let update = json!({ "sessionId": self.works_in(member), "update": update });
+            let update = serde_json::from_value(update).unwrap();
+            emit_session_update(self.acp.sinks(), &agent_of(member), update);
+        }
+    }
+}
 
 fn emoji(turn: &Turn) -> Option<&str> {
     turn.reaction.as_deref()
@@ -225,6 +246,43 @@ async fn a_reaction_comes_before_the_words_and_the_sign_never_shows() {
     let first = |what: &str| seen.iter().position(|frame| frame.contains(what));
     assert!(first("👍").unwrap() < first("I order").unwrap());
     assert_eq!(first("<re").or(first("/>")), None);
+}
+
+/// Who needs time reacts when it takes the message up. What it says then is another
+/// piece of text, behind the work, and that is its answer.
+#[tokio::test]
+async fn a_reaction_before_the_work_is_there_while_the_member_works() {
+    let answer = Some("I ordered them.");
+    for names in [vec![], vec!["ben"]] {
+        for (last, text) in [
+            ("\n\nI ordered them.", answer),
+            ("\n\n<react 👍/>\n\nI ordered them.", answer),
+            (PASS, None),
+            ("", None),
+        ] {
+            let host = talk_on(8, &["ana", "ben"]).await;
+            let (_, _ana_ends) = host.holding("ana", 1);
+            let (_, mut ben_ends) = host.holding("ben", 1);
+            let ben = host.send("Two are left.", &names).pop().unwrap();
+            host.runs(&ben).await;
+            host.say("ben", REACTS);
+            host.reads_a_file("ben");
+            host.until(&ben.id, |turn| turn.reaction.is_some()).await;
+            tokio::time::sleep(EVERY * 3).await;
+            let works = host.turn(&ben.id);
+            assert_eq!((works.state, works.quiet), (TurnState::Running, false));
+            assert_eq!(emoji(&works), Some("👍"));
+            assert_eq!(host.engine.group_state(GROUP)["live"], json!([]));
+
+            let over = host.replies(&ben, &mut ben_ends, last).await;
+            assert_eq!(over.state, TurnState::Done);
+            assert_eq!((emoji(&over), over.text.as_deref()), (Some("👍"), text));
+            let has_passed = text.is_none() && names.is_empty();
+            assert_eq!(over.quiet, has_passed, "{last:?}");
+            let state = host.engine.group_state(GROUP).to_string();
+            assert!(!state.contains("<react"), "{state}");
+        }
+    }
 }
 
 #[tokio::test]

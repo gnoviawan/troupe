@@ -8,7 +8,7 @@
 //! `<react emoji="👍"/>`.
 //!
 //! "React" is also a word that people write about, so words are never a sign: not `<React>`, not
-//! `Props<React>`, not "Svelte < React". A sign stands on one line. In a block of code there is none,
+//! `Props<React>`, not "smaller < React". A sign stands on one line. In a block of code there is none,
 //! unless the block is the whole reply, as some AIs send it, or begins with the sign and the reply too.
 
 use crate::emoji;
