@@ -68,40 +68,116 @@ async fn nothing_else_than_the_leads_reaction_settles_a_message() {
     }
 }
 
-/// A start between the reaction and the end of the others.
+/// Nobody sees that it failed or was let go, and the message may be for him.
 #[tokio::test]
-async fn a_message_that_the_lead_settled_before_a_start_stays_settled() {
-    let dir = tempfile::tempdir().unwrap();
-    let crew = talking_crew(dir.path(), 8, &["ana", "ben"]);
-    let message = {
-        let store = RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap();
-        let targets = ["ana", "ben"].map(|id| target(&crew.state(), id).unwrap());
-        let sent = Sent {
-            group: GROUP,
-            text: "Thanks, all!",
-            mentions: &[],
-            files: &[],
-            only_files: false,
-            command: None,
-            via: None,
-            routine: None,
-            new_topic: false,
-            is_for_all: true,
-        };
-        let sent = store.post_message(sent, targets.to_vec(), now()).unwrap();
-        for turn in &sent[1..] {
-            store.claim(turn.id(), now()).unwrap().unwrap();
+async fn the_leads_reaction_ends_nothing_when_somebody_did_not_get_to_it() {
+    for is_paused in [false, true] {
+        let host = talk_on(8, &["ana", "ben"]).await;
+        let (_, mut ana_ends) = host.holding("ana", 2);
+        host.agent("ben", vec![FakeTurn::Fail("no".to_string())]);
+        host.set_paused("ben", is_paused);
+        let turns = host.send("Ben, the order is wrong.", &[]);
+        let ben = host.ended(&turns[1].id).await;
+        assert!(ben.quiet && ben.state != TurnState::Done);
+        let ana = host.replies(&turns[0], &mut ana_ends, REACTS).await;
+        assert_eq!(emoji(&ana), Some("👍"));
+        let due = host.lead_has_to_answer().await;
+        assert_eq!(due.member_id, "ana", "paused: {is_paused}");
+    }
+}
+
+/// Another one leads by the time the last one is done.
+#[tokio::test]
+async fn only_who_was_told_so_ends_it_with_a_reaction() {
+    for (ana_says, ben_says, is_ended) in [(REACTS, PASS, true), (PASS, REACTS, false)] {
+        let host = talk_on(8, &["ana", "ben", "cleo"]).await;
+        let (_, mut ana_ends) = host.holding("ana", 1);
+        let (_, mut ben_ends) = host.holding("ben", 2);
+        let (_, mut cleo_ends) = host.holding("cleo", 1);
+        let turns = host.send("Thanks, all!", &[]);
+        host.replies(&turns[0], &mut ana_ends, ana_says).await;
+        host.replies(&turns[1], &mut ben_ends, ben_says).await;
+        host.runs(&turns[2]).await;
+        let mut group = host.crew.state().group(GROUP).cloned().unwrap();
+        group.lead = Some("ben".to_string());
+        host.crew.upsert_group(group).unwrap();
+        host.replies(&turns[2], &mut cleo_ends, PASS).await;
+        if is_ended {
+            host.settled(&turns[0].request_id).await;
+            assert!(host.ordinary().is_empty(), "Ana ended it");
+        } else {
+            assert_eq!(host.lead_has_to_answer().await.member_id, "ben");
         }
-        let ana = sent[1].id();
-        store.reacted(ana, "👍").unwrap().unwrap();
-        let ended = store.finish(ana, TurnState::Running, End::Passed, now());
-        assert!(ended.unwrap().unwrap().quiet);
-        sent[0].id().to_string()
-    };
-    let host = start(dir, crew, None);
-    host.wait("an open queue", || host.engine.is_open()).await;
-    host.settled(&message).await;
-    assert!(host.ordinary().is_empty());
+    }
+}
+
+/// What was there before their Stop is no answer to them.
+#[tokio::test]
+async fn after_a_stop_from_the_phone_a_reaction_is_not_told_as_the_answer() {
+    let host = talk_on(8, &["ana", "ben"]).await;
+    let (_, mut ana_ends) = host.holding("ana", 1);
+    let (_, _ben_ends) = host.holding("ben", 1);
+    let command = "from-the-phone";
+    let sent = host.engine.send(GROUP, "Thanks, all!", &[], Some(command));
+    sent.unwrap();
+    let turns = host.because(Cause::Message);
+    let ana = host.replies(&turns[0], &mut ana_ends, REACTS).await;
+    assert_eq!((emoji(&ana), ana.quiet), (Some("👍"), true));
+    host.runs(&turns[1]).await;
+    assert!(host.engine.stop_sent(GROUP, command).unwrap());
+    assert_eq!(host.ended(&turns[1].id).await.state, TurnState::Stopped);
+    let on_phone = host.engine.in_group(GROUP, command).unwrap();
+    assert!(!on_phone.is_open);
+    assert!(on_phone.said.is_empty() && on_phone.failed.is_empty());
+}
+
+/// Ben passed before the start, or was cut off by it.
+#[tokio::test]
+async fn a_start_leaves_a_message_settled_only_when_nobody_was_cut_off() {
+    for has_passed in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let crew = talking_crew(dir.path(), 8, &["ana", "ben"]);
+        let message = {
+            let store = RoomStore::open(&dir.path().join(DB_FILE_NAME)).unwrap();
+            let targets = ["ana", "ben"].map(|id| target(&crew.state(), id).unwrap());
+            let sent = Sent {
+                group: GROUP,
+                text: "Thanks, all!",
+                mentions: &[],
+                files: &[],
+                only_files: false,
+                command: None,
+                via: None,
+                routine: None,
+                new_topic: false,
+                is_for_all: true,
+            };
+            let sent = store.post_message(sent, targets.to_vec(), now()).unwrap();
+            for turn in &sent[1..] {
+                store.claim(turn.id(), now()).unwrap().unwrap();
+            }
+            let ana = sent[1].id();
+            store.set_ends_it(ana, true).unwrap();
+            store.reacted(ana, "👍").unwrap().unwrap();
+            let passes = |turn: &str| {
+                let ended = store.finish(turn, TurnState::Running, End::Passed, now());
+                assert!(ended.unwrap().unwrap().quiet);
+            };
+            passes(ana);
+            if has_passed {
+                passes(sent[2].id());
+            }
+            sent[0].id().to_string()
+        };
+        let host = start(dir, crew, None);
+        host.wait("an open queue", || host.engine.is_open()).await;
+        if has_passed {
+            host.settled(&message).await;
+            assert!(host.ordinary().is_empty());
+        } else {
+            assert_eq!(host.lead_has_to_answer().await.member_id, "ana");
+        }
+    }
 }
 
 /// Who watches gets the emoji before the words behind it, and nothing of the

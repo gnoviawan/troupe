@@ -236,21 +236,13 @@ impl RoomsEngine {
         }
     }
 
-    /// Whether the reaction of the `lead` is all the answer that the message needs
-    /// which `heard` are on. It has no list of words for that, in any language: the
-    /// lead was told that it ends the matter, and chose it. What reads as a question
-    /// gets words in any case, because a person waits for them.
-    fn is_settled(&self, heard: &[Turn], lead: Option<&str>) -> rusqlite::Result<bool> {
-        let reacted = heard.iter().find(|turn| {
-            turn.reaction.is_some()
-                && turn.state == TurnState::Done
-                && lead == Some(turn.member_id.as_str())
-        });
-        let Some(turn) = reacted else {
-            return Ok(false);
-        };
-        let message = self.store.message_text(&turn.request_id)?;
-        Ok(message.is_some_and(|message| !text::asks(&message)))
+    /// Whether the reaction of the lead is all the answer that `message` needs. It has
+    /// no list of words for that, in any language: who led when it began was told that
+    /// it ends the matter, and chose it. What reads as a question gets words in any
+    /// case, because a person waits for them.
+    fn is_settled(&self, message: &str) -> rusqlite::Result<bool> {
+        let text = self.store.ended_by_reaction(message)?;
+        Ok(text.is_some_and(|text| !text::asks(&text)))
     }
 
     /// Has the lead answer the messages that everybody passed on, or who heard
@@ -270,7 +262,7 @@ impl RoomsEngine {
                 .group_id
                 .as_deref()
                 .and_then(|id| crew.group(id)?.lead.as_deref());
-            let member = if self.is_settled(heard, lead)? {
+            let member = if self.is_settled(&first.request_id)? {
                 None
             } else {
                 lead.and_then(|id| target(crew, id).ok())
@@ -304,6 +296,14 @@ impl RoomsEngine {
             return Ok(None);
         };
         if turn.may_pass {
+            let is_lead = group.lead.as_deref() == Some(turn.member_id.as_str());
+            if let Err(error) = self.store.set_ends_it(&turn.id, is_lead) {
+                // Then a reaction ends nothing, and the lead is asked again.
+                log::warn!(
+                    "[crew-rooms] that the reaction of turn {} ends it was not saved: {error}",
+                    turn.id
+                );
+            }
             let others = self.store.also_asked(turn, chat)?;
             return Ok(Some(text::hears_block(
                 group,

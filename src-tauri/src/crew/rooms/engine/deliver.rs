@@ -8,7 +8,7 @@
 //! | 1 | Take: the chat for this place is free, and so is a place of the member and of the host ([`super::places`]) | `running`, `start_rev`: up to there it hears what was posted | Queues the turn again: no agent got anything of it |
 //! | 2 | Hold a place for the agent of that chat ([`crate::crew::open_agents`]) | `started_at` | Fails the turn (`host_stopped`). It is never sent twice; the user tries again |
 //! | 3 | Open the chat for the place, a new one when there is none, its session is gone or a new topic began ([`super::topic`]) | The crew record gets the chat before anybody writes in it | As 2. The next turn finds the chat, still empty, and opens another |
-//! | 4 | Write the texts and put the files in the member's home. They go by what this very chat holds | - | As 2 |
+//! | 4 | Write the texts and put the files in the member's home. They go by what this very chat holds | `ends_it` when they say that the member's reaction ends the matter | As 2 |
 //! | 5 | Prompt. The agent takes it | `chat_id`, `chat_turn_id`: from here on the chat has heard what was posted up to `start_rev` | As 2, and Try again says in the same chat that it is a second try |
 //! | 6 | The member works. It hands off, asks, and waits for answers | Hand-offs, `question`; requests in their own ledger | As 2. What it asked is over |
 //! | 7 | The turn ends, also after the host moved the chat to another account | `done` and the last words, or `failed` or `stopped` | The answer is in the chat only; as 2 |

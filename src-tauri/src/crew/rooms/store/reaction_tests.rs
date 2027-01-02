@@ -104,3 +104,32 @@ fn what_ends_later_has_a_later_time_also_within_one_millisecond() {
     // Somebody set the clock back.
     assert_eq!(ends(&turns[3], MINUTE), MINUTE);
 }
+
+/// The one it was for may be who did not get to it.
+#[test]
+fn a_reaction_ends_it_when_all_others_ended_by_themselves() {
+    for (end, ends_it) in [
+        (End::Passed, true),
+        (says("Yes."), true),
+        (End::Failed("turn_failed"), false),
+        (End::InCircles(3), false),
+        (End::LetGo, false),
+    ] {
+        for was_told in [true, false] {
+            let room = Room::new();
+            let turns = room.heard("Thanks, all!", &["ana", "ben"], 1);
+            let ended = || {
+                let text = room.store.ended_by_reaction(&turns[0].request_id);
+                text.unwrap()
+            };
+            room.runs(&turns[0]);
+            room.store.set_ends_it(&turns[0].id, was_told).unwrap();
+            reacts(&room, &turns[0]).unwrap();
+            room.over(&turns[0], End::Passed);
+            assert_eq!(ended(), None, "one still reads it");
+            room.ends(&turns[1], end.clone());
+            let ends_it = (ends_it && was_told).then(|| "Thanks, all!".to_string());
+            assert_eq!(ended(), ends_it, "{end:?}, told: {was_told}");
+        }
+    }
+}
