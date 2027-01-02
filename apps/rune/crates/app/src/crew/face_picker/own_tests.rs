@@ -1,4 +1,5 @@
 use client::ws::{Command, Output};
+use rune::Runtime;
 use rune::image::encode_png_rgba8;
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsRequestType};
@@ -43,12 +44,17 @@ fn plain(w: u32, h: u32, ink: [u8; 4]) -> Vec<u8> {
 
 fn choose(s: &mut State, bytes: Vec<u8>) {
     s.open_face_picture(Source::Bytes(bytes));
-    // In a window it is opened on a thread of its own.
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while !s.crew_pictures_tick() {
-        assert!(std::time::Instant::now() < until, "the picture never came");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
+    assert!(s.crew_pictures_tick(), "the picture came");
+}
+
+/// Changes what a window shows, and draws it again.
+fn change(rt: &mut Runtime<State>, f: impl FnOnce(&mut State)) {
+    rt.update_if(|s, _| {
+        f(s);
+        true
+    });
+    rt.settle_all();
+    rt.frame(0.048);
 }
 
 fn sent(s: &State, want: WsRequestType) -> Vec<(u64, Value)> {
@@ -127,9 +133,7 @@ fn cancel_changes_nothing_and_sends_nothing() {
     let mut rt = runtime_with(editing(crew()), (1440.0, 900.0));
     tap(&mut rt, "crew-face-tab/1");
     assert!(present(&rt, DROP) && !present(&rt, "crew-face-crop"));
-    choose(&mut rt.state, plain(300, 200, [200, 0, 0, 255]));
-    rt.frame(0.016);
-    rt.frame(0.032);
+    change(&mut rt, |s| choose(s, plain(300, 200, [200, 0, 0, 255])));
     assert!(present(&rt, "crew-face-crop"));
     tap(&mut rt, "crew-hire-cancel");
     assert!(rt.state.crew_ui.editor.is_none());
@@ -198,14 +202,13 @@ fn a_saved_picture_stands_in_the_square_once_it_is_here_and_is_not_a_change() {
 #[test]
 fn a_picture_is_fetched_once_and_the_character_stands_there_when_it_does_not_come() {
     let mut rt = runtime_with(with_picture(MARK), (1440.0, 900.0));
-    rt.state.crew_pictures_tick();
-    rt.frame(0.016);
-    rt.state.crew_pictures_tick();
+    for _ in 0..2 {
+        change(&mut rt, |s| _ = s.crew_pictures_tick());
+    }
     let asked = sent(&rt.state, WsRequestType::CrewPictureGet);
     assert_eq!(asked.iter().map(|(_, get)| get["picture"].as_str()).collect::<Vec<_>>(), [Some(MARK)]);
-    reply(&mut rt.state, WsRequestType::CrewPictureGet, Err("not_found"));
-    rt.frame(0.032);
-    rt.state.crew_pictures_tick();
+    change(&mut rt, |s| reply(s, WsRequestType::CrewPictureGet, Err("not_found")));
+    change(&mut rt, |s| _ = s.crew_pictures_tick());
     assert_eq!(sent(&rt.state, WsRequestType::CrewPictureGet).len(), 1);
     assert!(rt.state.crew_faces.picture_failed(MARK));
     assert!(present(&rt, "crew-member-mia"));
@@ -216,13 +219,15 @@ fn arrow_keys_move_the_picture_and_save_waits_for_a_change() {
     let mut s = editing(crew());
     s.face_tab(true);
     let mut rt = runtime_with(s, (1440.0, 900.0));
-    choose(&mut rt.state, plain(300, 200, [200, 0, 0, 255]));
-    rt.frame(0.016);
-    rt.frame(0.032);
+    tap(&mut rt, "crew-hire-save");
+    assert!(sent(&rt.state, WsRequestType::CrewMemberUpsert).is_empty(), "there is nothing to save");
+    change(&mut rt, |s| choose(s, plain(300, 200, [200, 0, 0, 255])));
     let before = own(&rt.state).photo().expect("a photo").crop.at();
     tap(&mut rt, "crew-face-crop");
     rt.key(rune::KeyEvent { key: rune::Key::Left, mods: rune::Mods::default() });
     rt.frame(0.048);
     let after = own(&rt.state).photo().expect("a photo").crop.at();
     assert_eq!(after, [before[0] - model::crew_picture::ARROW, before[1]]);
+    tap(&mut rt, "crew-hire-save");
+    assert_eq!(sent(&rt.state, WsRequestType::CrewPictureAdd).len(), 1);
 }
