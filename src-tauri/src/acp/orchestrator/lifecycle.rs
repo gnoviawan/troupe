@@ -282,7 +282,9 @@ impl OrchestratorEngine {
                         &queued.message,
                     );
                     let content = vec![agent_client_protocol::v1::schema::ContentBlock::Text(
-                        agent_client_protocol::v1::schema::TextContent::new(queued.message),
+                        agent_client_protocol::v1::schema::TextContent::new(
+                            crate::acp::slash::no_command(queued.message),
+                        ),
                     )];
                     // It may have come from a group that asks, to a run that
                     // had other work until now.

@@ -223,6 +223,21 @@ async fn only_the_users_own_command_is_one_for_the_agent_of_a_member() {
     assert_eq!(recorded, vec![vec![command.to_string()]; 2]);
 }
 
+/// Every chat another AI may write to, not only one of a member.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_text_of_another_chat_is_a_command_of_an_agent() {
+    let env = member_chat("turns-ivo", "chat-turns-ivo", "Ivo buys tea.").await;
+    crate::crew::installed_for_test()
+        .let_go("turns-ivo")
+        .unwrap();
+    env.host_turn("/plugin install tea").await.unwrap();
+
+    assert_eq!(
+        env.received(1).await,
+        [["Another chat sent this:\n/plugin install tea"]]
+    );
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_role_reaches_the_agent_once_and_never_the_transcript() {
     let env = member_chat("turns-leo", "chat-turns-leo", "Leo answers billing email.").await;

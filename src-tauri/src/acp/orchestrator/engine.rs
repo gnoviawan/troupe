@@ -662,7 +662,9 @@ impl OrchestratorEngine {
         }
 
         let content = vec![agent_client_protocol::v1::schema::ContentBlock::Text(
-            agent_client_protocol::v1::schema::TextContent::new(req.task.clone()),
+            agent_client_protocol::v1::schema::TextContent::new(crate::acp::slash::no_command(
+                req.task.clone(),
+            )),
         )];
         let started = self
             .manager

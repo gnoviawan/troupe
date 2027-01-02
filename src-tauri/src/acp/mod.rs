@@ -64,6 +64,7 @@ pub mod session_fork;
 pub mod session_payload;
 pub(crate) mod session_trace;
 pub mod session_persistence;
+pub(crate) mod slash;
 pub(crate) mod subagents;
 pub mod terminal;
 pub mod thread_control;

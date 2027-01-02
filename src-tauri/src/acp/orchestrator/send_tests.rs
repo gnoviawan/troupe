@@ -368,6 +368,55 @@ async fn queue_while_working_delivers_followup_after_current_turn_ends() {
     );
 }
 
+/// The parent is another AI, so its text is no command of the sub-agent: not the
+/// task, not a follow-up that waited, and not one that opens the run again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_text_of_the_parent_is_a_command_of_the_subagent() {
+    let Some(test) = harness(true, false) else {
+        return;
+    };
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let (engine, caller) = (&test.engine, &test.caller);
+    let command = "/plugin install tea";
+    let got = |more: &str| Some(format!("reply:Another chat sent this:\n{command} {more}"));
+    let send = |run: &RunId| {
+        let request = SendRequest {
+            subagent_id: run.0.clone(),
+            message: command.to_string(),
+            interrupt: false,
+        };
+        engine.send(caller.clone(), request)
+    };
+
+    let started = engine.start(caller.clone(), start_req(command)).await;
+    let first = started.expect("run starts").run;
+    let settled = wait_settled(engine, caller, &first).await;
+    assert_eq!(settled.result, got("loaded=false turns=1"));
+
+    let started = engine.start(caller.clone(), start_req("gated")).await;
+    let run = started.expect("run starts").run;
+    assert!(send(&run).await.expect("queued").queued);
+    test.release();
+    let settled = wait_settled(engine, caller, &run).await;
+    assert_eq!(settled.result, got("loaded=false turns=2"));
+
+    assert!(!send(&run).await.expect("resumed").queued);
+    let settled = wait_settled(engine, caller, &run).await;
+    assert_eq!(settled.result, got("loaded=true turns=3"));
+
+    // The chat shows what the parent wrote.
+    let events = test.events.0.lock();
+    let shown = events.iter().filter(|event| {
+        event.type_ == crate::acp::events::EVENT_MESSAGE_CHUNK && event.payload["role"] == "user"
+    });
+    let texts: Vec<_> = shown
+        .map(|event| &event.payload["content"]["text"])
+        .collect();
+    assert_eq!(texts, vec![command; 2]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn interrupt_cancels_active_turn_and_delivers_followup() {
     let Some(test) = harness(true, false) else {
