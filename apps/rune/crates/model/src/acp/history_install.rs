@@ -454,6 +454,7 @@ impl State {
         {
             super::controls::align_model_projection(&mut session);
         }
+        super::opencode_errors::restore(&mut session, meta.get("lastTurnError"));
         self.sessions.insert(session_id.to_owned(), session);
         let band = projected.clone();
         let messages = projected.messages;

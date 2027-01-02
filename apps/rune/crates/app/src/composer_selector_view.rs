@@ -457,6 +457,7 @@ impl State {
             opens_below: place == Place::Start,
             pinned: draft.selector.pinned,
             account: self.account_view(host),
+            connect: self.opencode_connect_offer(&projection),
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,
             capabilities,

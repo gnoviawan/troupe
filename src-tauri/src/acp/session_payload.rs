@@ -59,6 +59,7 @@ use crate::acp::subagents::SUBAGENT_META_KEY;
 mod controls;
 mod progress;
 mod subagent_messages;
+mod turn_usage;
 
 pub(crate) use controls::CONTROLS_RECORD_TYPES;
 pub use controls::{ControlsFold, SessionControls};
@@ -153,6 +154,9 @@ pub struct LastTurnError {
     pub code: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider_code: Option<String>,
+    /// What the host made of an OpenCode failure.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub opencode: Option<crate::acp::opencode_turn::Failure>,
 }
 
 /// The renderer `ChatMessage` shape. camelCase keys; `seq` always present
@@ -181,6 +185,9 @@ pub struct MaterializedChatMessage {
     /// for a person's own prompt and in records of older hosts.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<PromptOrigin>,
+    /// The tokens of the turn, on its last reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_usage: Option<crate::acp::opencode_turn::TurnUsage>,
 }
 
 /// One materialized agent-switch marker (CAP-2): rendered by the timeline as
@@ -983,6 +990,7 @@ fn last_turn_error(records: &[PersistedEventRecord]) -> Option<LastTurnError> {
             .and_then(|error| error.get("code"))
             .and_then(Value::as_i64),
         provider_code: text("providerCode"),
+        opencode: crate::acp::opencode_turn::Failure::of_record(error),
     })
 }
 
@@ -1128,6 +1136,7 @@ pub(crate) fn fold_session_records(
                                 handoff_boundary: true,
                                 steered: false,
                                 origin: None,
+turn_usage: None,
                             });
                             continue;
                         }
@@ -1144,6 +1153,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: false,
                     origin: prompt_origin(&record.payload),
+turn_usage: None,
                 });
             }
             // Steered input joins the running turn: a user bubble that closes
@@ -1175,6 +1185,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: true,
                     origin: None,
+turn_usage: None,
                 });
             }
             "message_chunk" if is_subagent_chunk(&record.payload) => {}
@@ -1217,6 +1228,7 @@ pub(crate) fn fold_session_records(
                     handoff_boundary: false,
                     steered: false,
                     origin: None,
+turn_usage: None,
                 });
             }
             // Split boundaries: a tool card or a completed turn forces the
@@ -1227,6 +1239,7 @@ pub(crate) fn fold_session_records(
             // fold and the incremental `fold_step` stay in agreement.
             "tool_call" | "prompt_complete" if !is_interrupted_marker(record) => {
                 open_role = None;
+                turn_usage::attach(&mut messages, record);
             }
             // `tool_call_update` never splits (updates preserve the original
             // card seq); every other durable event (session_info_update,

@@ -445,6 +445,7 @@ pub fn spec<'a>(sample: Sample, key: &str, fields: &'a Fields) -> SelectorSpec<'
         opens_below: current == CURSOR,
         pinned: None,
         account,
+        connect: None,
         edit_sections: if options {
             vec![
                 radio("thinking", "Thinking", "High", &["Low", "Medium", "High", "Max"]),

@@ -39,6 +39,7 @@ struct Run {
 pub struct LoginTerminalUi {
     signs: LoginTerminals,
     runs: BTreeMap<String, Run>,
+    opencode: opencode::Runs,
 }
 
 impl LoginTerminalUi {
@@ -85,6 +86,10 @@ impl State {
             self.toast_error(&format!("{name} signs in from a terminal, which needs a project. Sign in from a chat in a project first."), "");
             return;
         };
+        self.login_terminal_open(host, config_id, agent_id, method, (name, raw), (project, cwd));
+    }
+
+    fn login_terminal_open(&mut self, host: &Host, config_id: &str, agent_id: &str, method: &Value, (name, raw): (String, Value), (project, cwd): (String, String)) {
         let method_id = method.get("id").and_then(Value::as_str).unwrap_or_default().to_owned();
         if !self.agent_auth.login.signs.begin(agent_id, &method_id, &name) {
             return log::info!("[agent-auth] a login terminal for the agent is already open; not opening another");
@@ -181,6 +186,7 @@ impl State {
     fn login_terminal_drop(&mut self, agent_id: &str) {
         self.agent_auth.login.signs.abandon(agent_id);
         self.agent_auth.login.runs.remove(agent_id);
+        self.agent_auth.login.opencode.forget(agent_id);
     }
 
     fn login_terminal_step(&mut self, agent_id: &str, step: Step) {
@@ -189,6 +195,7 @@ impl State {
             Step::Failed { toast } => {
                 log::warn!("[agent-auth] the login terminal for {agent_id} ended without a sign-in");
                 self.agent_auth.login.runs.remove(agent_id);
+                self.agent_auth.login.opencode.forget(agent_id);
                 self.toast_error(&toast, "");
             }
             Step::SignedIn => self.login_terminal_signed_in(agent_id),
@@ -201,6 +208,9 @@ impl State {
     /// that reads the credentials the login wrote.
     fn login_terminal_signed_in(&mut self, agent_id: &str) {
         let Some(run) = self.agent_auth.login.runs.remove(agent_id) else { return };
+        if let Some(asked) = self.agent_auth.login.opencode.take(agent_id) {
+            return self.opencode_signed_in(asked, run.host, &run.config_id, run.pty);
+        }
         let cwd = self.selector_ctx(&run.host).cwd;
         // The credential epoch moves first: a warm spawn that started before the login ended
         // then neither joins the next prepare nor keeps the reuse key.
@@ -214,6 +224,9 @@ impl State {
         self.selector_setup_prepare(&run.host, &run.config_id, true);
     }
 }
+
+#[path = "opencode_sign_in.rs"]
+pub(crate) mod opencode;
 
 #[cfg(test)]
 #[path = "login_terminal_tests.rs"]

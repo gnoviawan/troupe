@@ -1214,6 +1214,7 @@ pub(super) async fn run_command_loop(
                     super::claude_commands::arrange_prompt(&turn_state, &session_id.0, &mut content).await;
                     let prompt_request = PromptRequest::new(&session_id, content);
                     let mut finished_turn = None;
+                    let mut opencode_usage = None;
                     let outcome: Result<StopReason, events::AcpErrorDetail> = race_turn(
                         async {
                             let (retry_delay, retry_budget) = refresh_lock_retry_policy();
@@ -1226,6 +1227,7 @@ pub(super) async fn run_command_loop(
                                 turn_state.lock().quota_hits().clear(&session_id.0);
                                 let result = match send_prompt(&turn_cx, &prompt_request).await {
                                     Ok((response, raw)) => {
+                                        opencode_usage = super::opencode_errors::turn_usage(&turn_agent_id, &raw);
                                         finished_turn = turn_model.map(|model| {
                                             FinishedTurn::new(turn_agent, model, &raw)
                                         });
@@ -1445,7 +1447,8 @@ pub(super) async fn run_command_loop(
                             crate::logging::redact_session_id(&log_session.0)
                         );
                     } else {
-                        emit_turn_outcome(
+                        super::opencode_errors::emit_outcome(
+                            opencode_usage,
                             &turn_sinks,
                             &turn_agent_id,
                             &session_id,
@@ -1481,7 +1484,7 @@ pub(super) async fn run_command_loop(
                         Err(detail) => {
                             // A provider failure keeps its stable tag so the
                             // reply carries the code the error event already has.
-                            let message = crate::acp::provider_errors::tag_provider_error(&detail);
+                            let message = super::opencode_errors::reply_error(&turn_agent_id, &detail);
                             let holder = super::lost_session::Holder {
                                 cx: &turn_cx, state: &turn_state, persistence: turn_persistence.as_ref(),
                                 plan_server: &turn_plan_server, sinks: &turn_sinks,
