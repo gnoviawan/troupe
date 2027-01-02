@@ -404,18 +404,17 @@ impl CrewStore {
         let words = typed(content);
         self.add_words(chat, &words, false);
         self.known.adds(chat, &words);
-        self.user_presses(chat, content);
+        self.user_presses(chat, &pressed(content));
     }
 
-    /// Notes what an AI wrote of `content`, which the user sent for the running
-    /// answer of `chat`.
-    pub(crate) fn user_presses(&self, chat: &str, content: &[ContentBlock]) {
-        let words = pressed(content);
-        self.known.presses(chat, &words);
+    /// Notes the `words` that an AI wrote and the user sent for the running answer
+    /// of `chat`.
+    pub(crate) fn user_presses(&self, chat: &str, words: &str) {
+        self.known.presses(chat, words);
         let mut chats = self.skills.answers.chats.lock();
         let answer = chats.get_mut(chat).filter(|answer| answer.is_running);
         if let Some(answer) = answer {
-            let message = Message::of(&words, false);
+            let message = Message::of(words, false);
             answer.said.pressed.extend(message);
         }
     }

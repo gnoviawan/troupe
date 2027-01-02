@@ -210,6 +210,33 @@ async fn a_message_begins_a_new_topic_in_the_group() {
     }
 }
 
+/// The app sends such words only to a host that says it knows the mark. A mark
+/// that this host does not know says as well that they are not the person's.
+#[tokio::test]
+async fn a_message_keeps_that_an_ai_wrote_it() {
+    let host = host("rm-by-ai");
+    let (env, group) = (&host.env, "rm-by-ai-group");
+    let rooms = crate::crew::rooms::installed().unwrap();
+    let shown = || crate::crew::rooms::watch::group_value(rooms.store(), group);
+    assert_eq!(shown()["takesWrittenBy"], true);
+    for (command, mark, kept) in [
+        ("by-1", json!("ai"), json!("ai")),
+        ("by-2", json!("another"), json!("ai")),
+        ("by-3", Value::Null, Value::Null),
+    ] {
+        let message = json!({ "groupId": group, "text": "Go", "mentions": [], "writtenBy": mark });
+        let sent = ok(env, "crew_group_send", Some(command), message).await;
+        assert_eq!(sent["entries"][0]["writtenBy"], kept, "{command}");
+        ended(env, group, &sent["entries"][1]["id"]).await;
+        let page = shown();
+        let entries = page["entries"].as_array().unwrap();
+        let posted = entries
+            .iter()
+            .find(|it| it["id"] == sent["entries"][0]["id"]);
+        assert_eq!(posted.unwrap()["writtenBy"], kept, "{command}");
+    }
+}
+
 /// Escaping makes the reply larger than what the command ledger keeps.
 #[tokio::test]
 async fn a_large_message_sent_again_answers_its_entries() {

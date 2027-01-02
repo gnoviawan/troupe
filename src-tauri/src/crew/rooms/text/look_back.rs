@@ -208,6 +208,7 @@ pub(super) fn speaker(by: &By) -> String {
         By::Itself => "You said".to_string(),
         By::User => "The user wrote".to_string(),
         By::Button => "The user sent words that you wrote, maybe changed".to_string(),
+        By::Card => "The user sent words that an AI wrote, maybe changed".to_string(),
         By::Routine => "A routine wrote".to_string(),
         By::Teammate(name) => format!("{} said", one_line(name)),
     }

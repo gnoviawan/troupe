@@ -551,7 +551,8 @@ impl RoomsEngine {
                 let who_answers = self
                     .who_answers_text(turn, chat, &crew, group)
                     .map_err(unreadable)?;
-                let mut lines: Vec<&str> = by_routine.as_deref().into_iter().collect();
+                let of_ai = self.of_ai(&turn.request_id).map_err(unreadable)?;
+                let mut lines: Vec<&str> = by_routine.as_deref().into_iter().chain(of_ai).collect();
                 lines.push(&may_ask);
                 lines.extend(who_answers.as_deref());
                 (text::hand_offs_block(&lines), record)
@@ -639,15 +640,25 @@ impl RoomsEngine {
                 format!("{block}\n{}\n", text::hand_off_text(group, first))
             }
             _ => match (self.store.message_text(&first.request_id)?, group) {
-                (Some(message), Some(group)) => format!(
-                    "{}\n{}\n",
-                    text::hand_offs_block(&[text::NOT_IN_THIS_CHAT]),
-                    text::message_text(group, &message)
-                ),
+                (Some(message), Some(group)) => {
+                    let of_ai = self.of_ai(&first.request_id)?;
+                    let lines: Vec<&str> =
+                        [text::NOT_IN_THIS_CHAT].into_iter().chain(of_ai).collect();
+                    format!(
+                        "{}\n{}\n",
+                        text::hand_offs_block(&lines),
+                        text::message_text(group, &message)
+                    )
+                }
                 _ => String::new(),
             },
         };
         Ok(asked)
+    }
+
+    /// What the host says of the message `id`, if an AI wrote something of it.
+    fn of_ai(&self, id: &str) -> rusqlite::Result<Option<&'static str>> {
+        Ok(self.store.pressed_text(id)?.map(|_| text::OF_AI))
     }
 }
 

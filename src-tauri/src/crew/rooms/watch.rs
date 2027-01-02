@@ -187,7 +187,7 @@ fn routine_ended(store: &RoomStore, group: &CrewGroup) -> Option<Value> {
 }
 
 /// The newest entries of a `group:<id>` scope, and that this host takes a
-/// message back, takes files and takes a new topic. The scope's state has the words of
+/// message back, takes files, a new topic and who wrote the words. The scope's state has the words of
 /// the running turns too ([`RoomsEngine::group_state`](super::RoomsEngine::group_state)).
 #[must_use]
 pub fn group_value(store: &RoomStore, group: &str) -> Value {
@@ -208,6 +208,7 @@ pub fn group_value(store: &RoomStore, group: &str) -> Value {
         "olderTurns": page.older_turns,
         "canTakeBack": true,
         "takesNewTopic": true,
+        "takesWrittenBy": true,
         "takesFiles": true,
     })
 }

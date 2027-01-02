@@ -103,6 +103,7 @@ fn sent(text: &str, new_topic: bool) -> Sent<'_> {
         via: None,
         routine: None,
         new_topic,
+        of_ai: false,
         is_for_all: false,
     }
 }

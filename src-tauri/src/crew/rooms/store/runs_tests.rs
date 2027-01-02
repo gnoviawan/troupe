@@ -29,6 +29,7 @@ fn ran(store: &RoomStore, run: &str, end: End, at: i64) -> Turn {
         via: None,
         routine: Some(&by),
         new_topic: false,
+        of_ai: false,
         is_for_all: false,
     };
     let ana = Target {

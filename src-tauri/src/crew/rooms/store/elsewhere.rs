@@ -224,7 +224,8 @@ pub(super) fn asked_by(db: &Connection, id: &str, row: &Row<'_>) -> Result<Asked
     let request: String = row.get("request_id")?;
     let first: Option<(String, Option<String>, Option<String>, bool)> = db
         .prepare_cached(
-            "SELECT kind, text, chat_turn_id, routine_json IS NOT NULL FROM entry WHERE id = ?1",
+            "SELECT kind, text, chat_turn_id, routine_json IS NOT NULL OR written_by IS NOT NULL
+             FROM entry WHERE id = ?1",
         )?
         .query_row(params![request], |row| {
             Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))

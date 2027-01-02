@@ -19,6 +19,7 @@ use crate::crew::post::{self, StartError};
 use crate::crew::rooms::files::RoomFile;
 use crate::crew::rooms::model::RoomError;
 use crate::crew::rooms::{Limit, Own, PhoneEnd, RoomsEngine, ToGroup};
+use crate::crew::skills::SentWords;
 use crate::crew::MemberId;
 use crate::web::prompt_turn::TurnOrigin;
 
@@ -155,7 +156,7 @@ impl Delivery {
             turn_id: self.turn_id.clone(),
             origin: TurnOrigin::User,
             sent_for: None,
-            said: Some(letter.said),
+            said: Some(SentWords::typed(letter.said)),
             max_wait: Duration::ZERO,
             still_wanted: Some(self.still_wanted()),
             from_phone: Some(FromPhone {

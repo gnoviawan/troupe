@@ -7,7 +7,9 @@ use rusqlite::{named_params, Connection, OptionalExtension, Row};
 
 use super::elsewhere::asked_by;
 use super::files::names_with;
-use super::{change_turn, is_by_routine, parse, read_turn, word, AskedBy, Result, RoomStore, Turn};
+use super::{
+    change_turn, is_by_routine, is_of_ai, parse, read_turn, word, AskedBy, Result, RoomStore, Turn,
+};
 use crate::crew::place::Place;
 use crate::crew::rooms::model::TurnState;
 
@@ -95,6 +97,8 @@ pub enum By {
     User,
     /// The user pressed a button that the member drew.
     Button,
+    /// The user sent words that an AI wrote, the member's or a teammate's.
+    Card,
     Routine,
     Teammate(String),
 }
@@ -295,6 +299,7 @@ fn piece(db: &Connection, row: &Row<'_>) -> Result<Piece> {
         (true, _) => (By::Itself, asked_by(db, &id, row)?),
         (false, Some(name)) => (By::Teammate(name), AskedBy::Unknown(None)),
         (false, None) if is_by_routine(row)? => (By::Routine, AskedBy::Unknown(None)),
+        (false, None) if is_of_ai(row)? => (By::Card, AskedBy::Unknown(None)),
         (false, None) => (By::User, AskedBy::Unknown(None)),
     };
     let group: Option<String> = row.get("group_id")?;

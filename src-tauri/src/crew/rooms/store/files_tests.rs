@@ -38,6 +38,7 @@ fn send(store: &RoomStore, files: &[RoomFile], command: Option<&str>) -> Result<
         via: None,
         routine: None,
         new_topic: false,
+        of_ai: false,
         is_for_all: false,
     };
     store.post_message(sent, Vec::<Target>::new(), 10)
@@ -89,6 +90,7 @@ fn the_texts_that_somebody_typed_come_out_the_newest_first() {
             via: None,
             routine: None,
             new_topic: false,
+            of_ai: false,
             is_for_all: false,
         };
         store.post_message(sent, Vec::<Target>::new(), at).unwrap();
@@ -106,6 +108,7 @@ fn the_texts_that_somebody_typed_come_out_the_newest_first() {
         }),
         routine: None,
         new_topic: false,
+        of_ai: false,
         is_for_all: false,
     };
     let nobody = Vec::<Target>::new();

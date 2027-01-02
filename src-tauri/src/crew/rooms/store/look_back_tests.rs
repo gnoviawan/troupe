@@ -5,6 +5,9 @@ use super::*;
 use crate::crew::rooms::model::{Cause, End, NewTurn, Target, Waiting};
 use crate::crew::rooms::store::{TakeBack, DB_FILE_NAME};
 
+#[path = "of_ai_tests.rs"]
+mod of_ai_tests;
+
 const GROUP: &str = "launch";
 
 fn store() -> (RoomStore, tempfile::TempDir) {

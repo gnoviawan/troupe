@@ -43,6 +43,12 @@ fn a_message_that_only_quotes_is_told_as_a_quote() {
 /// "Not yet" holds back, whoever wrote it. It is not told as the user's words.
 #[test]
 fn a_button_that_was_pressed_last_is_told_as_one() {
+    let block = topic_block(Topic::Begins, &[(By::Card, "Don't send it yet")]);
+    assert!(
+        block
+            .contains("The user sent words that an AI wrote, maybe changed: \"Don't send it yet\""),
+        "{block}"
+    );
     let block = topic_block(Topic::Begins, &[(By::Button, "Don't send it yet")]);
     let line = "\nThe user sent words that you wrote, maybe changed: \"Don't send it yet\"\n";
     assert!(block.contains(line), "{block}");

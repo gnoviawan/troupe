@@ -236,6 +236,7 @@ async fn a_host_that_stopped_in_between_has_the_lead_answer_once() {
             via: None,
             routine: None,
             new_topic: false,
+            of_ai: false,
             is_for_all: true,
         };
         let sent = store.post_message(sent, targets.to_vec(), now()).unwrap();

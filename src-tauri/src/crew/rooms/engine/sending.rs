@@ -107,6 +107,7 @@ impl RoomsEngine {
             via: wrote.via,
             routine: None,
             new_topic: wrote.new_topic,
+            of_ai: wrote.of_ai,
             is_for_all,
         };
         self.put_in(sent, targets)

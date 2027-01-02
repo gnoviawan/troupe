@@ -50,7 +50,7 @@ use crate::crew::from_phone::FromPhone;
 use crate::crew::made::Making;
 use crate::crew::remembered::Remembering;
 use crate::crew::rooms::{goes_on_with, news_for, news_of_cut_off, News};
-use crate::crew::skills::{typed, Answering};
+use crate::crew::skills::{Answering, SentWords};
 use crate::crew::told::{AgentSession, Telling};
 use crate::web::permissions::TurnClaim;
 use crate::web::WsRelaySink;
@@ -232,9 +232,9 @@ pub(crate) struct HostPart {
     /// what it says stands before the first word of the turn. Dropped when the
     /// turn does not start.
     pub on_taken: Option<PromptAcceptHook>,
-    /// The user's own words, when the user wrote this turn. The origin alone
-    /// says less: the host also writes some that count as a person's.
-    pub said: Option<String>,
+    /// What the user sent, when this turn is the user's. The origin alone says
+    /// less: the host also writes some that count as a person's.
+    pub said: Option<SentWords>,
     /// The user wrote it in a messenger on their phone.
     pub from_phone: Option<FromPhone>,
 }
@@ -319,7 +319,7 @@ pub(crate) async fn accept_typed_turn(
         crew.mark_proposed(&request.session_id.0, &mut request.record_content);
     }
     let part = HostPart {
-        said: Some(typed(&request.record_content)),
+        said: Some(SentWords::of(&request.record_content)),
         ..HostPart::default()
     };
     accept_host_turn(acp, relay, request, part).await
@@ -589,9 +589,10 @@ async fn start_claimed_prompt(
                 let earlier = earlier.and_then(|turn| goes_on_with(&session_id.0, turn, origin));
                 let cut_off = earlier.as_deref().filter(|_| after_limit);
                 let turn = turn_id.as_deref();
-                let answering = crew.answers(&session_id.0, turn, cut_off, said.as_deref());
-                if said.is_some() {
-                    crew.user_presses(&session_id.0, &record_content);
+                let typed = said.as_ref().map(|said| said.typed.as_str());
+                let answering = crew.answers(&session_id.0, turn, cut_off, typed);
+                if let Some(said) = &said {
+                    crew.user_presses(&session_id.0, &said.pressed);
                 }
                 let making = crew.makes(&admitted, turn, earlier.as_deref());
                 let remembering = crew.remembers(admitted.clone(), turn_id.clone(), earlier);

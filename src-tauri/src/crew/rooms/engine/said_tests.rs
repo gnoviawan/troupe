@@ -4,6 +4,8 @@
 use troupe_crew_words::quote::Reply;
 
 use super::*;
+use crate::crew::rooms::model::Wrote;
+use crate::crew::rooms::text::OF_AI;
 
 const WISH: &str = "From now on put the total on top";
 
@@ -15,7 +17,17 @@ impl Room {
 
     /// The user writes `text` in the group, and the turn runs.
     async fn hears(&self, text: &str) -> Turn {
-        let entries = self.host.engine.send(&self.group(), text, &[], None);
+        self.gets(text, false).await
+    }
+
+    /// The user sends `text` there, and an AI may have written it.
+    async fn gets(&self, text: &str, of_ai: bool) -> Turn {
+        let entries = self.host.engine.send_message(Wrote {
+            group: &self.group(),
+            text,
+            of_ai,
+            ..Wrote::default()
+        });
         let mut entries = entries.unwrap().into_iter();
         let turn = entries.find_map(|entry| match entry {
             Entry::Turn(turn) => Some(*turn),
@@ -94,4 +106,31 @@ async fn the_words_go_along_when_the_chat_moves_to_another_account() {
     // The first turn was cut off, not released.
     room.ends.pop_front();
     room.ends(&turn).await;
+}
+
+/// A press on a card of a teammate. To stop something needs no proof, so the
+/// words are still to be had as what the user pressed.
+#[tokio::test]
+async fn what_an_ai_wrote_for_the_user_proves_nothing_in_a_group() {
+    let mut room = Room::open("said-cleo", 2).await;
+    let asked = room.gets(WISH, true).await;
+    assert!(!room.proves("put the total on top"));
+    let said = room.host.crew.said_in(&room.group_chat()).unwrap();
+    assert!(said.pressed_sentence("put the total on top").is_some());
+    assert_eq!(times(&room.prompts, OF_AI), 1, "the member reads it too");
+    room.ends(&asked).await;
+
+    // Another chat that goes on with it is told the same of the request.
+    let member = target(&room.host.crew.state(), room.member).unwrap();
+    let goes_on = NewTurn {
+        cause: Cause::Continue,
+        from_turn_id: Some(asked.id.clone()),
+        ..NewTurn::on_message(&room.group(), &asked.request_id, member)
+    };
+    let goes_on = room.host.engine.store.queue(&goes_on, now()).unwrap();
+    let (content, _) = room.host.engine.texts(&goes_on, "another-chat").unwrap();
+    assert!(content.contains(OF_AI), "{content}");
+    room.host.engine.wake();
+    room.runs_in_its_chat(&goes_on).await;
+    room.ends(&goes_on).await;
 }

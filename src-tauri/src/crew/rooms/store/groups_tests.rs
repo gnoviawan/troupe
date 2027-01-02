@@ -25,6 +25,7 @@ fn says(store: &RoomStore, members: &[&str], at: i64) -> (Message, Vec<Turn>) {
         via: None,
         routine: None,
         new_topic: false,
+        of_ai: false,
         is_for_all: true,
     };
     let targets = members.iter().map(|id| Target {

@@ -131,13 +131,28 @@ pub(super) fn names_with(db: &Connection, asked: &AskedBy, row: &Row<'_>) -> Res
 
 impl RoomStore {
     /// The text a person wrote as the message `id`. One that only holds files
-    /// has a text too, but nobody wrote that, and what a routine posts was
-    /// written when somebody set the routine up.
+    /// has a text too, but nobody wrote that, what a routine posts was written
+    /// when somebody set the routine up, and what an AI wrote is in
+    /// [`Self::pressed_text`].
     pub fn typed_text(&self, id: &str) -> Result<Option<String>> {
         let db = self.db.lock();
         let text = db.query_row(
             "SELECT text FROM entry
-             WHERE id = ?1 AND kind = 'message' AND only_files = 0 AND routine_json IS NULL",
+             WHERE id = ?1 AND kind = 'message' AND only_files = 0 AND routine_json IS NULL
+             AND written_by IS NULL",
+            params![id],
+            |row| row.get(0),
+        );
+        text.optional()
+    }
+
+    /// The text of the message `id`, when a person sent it and an AI wrote
+    /// something of it.
+    pub fn pressed_text(&self, id: &str) -> Result<Option<String>> {
+        let db = self.db.lock();
+        let text = db.query_row(
+            "SELECT text FROM entry
+             WHERE id = ?1 AND kind = 'message' AND only_files = 0 AND written_by IS NOT NULL",
             params![id],
             |row| row.get(0),
         );
@@ -151,7 +166,7 @@ impl RoomStore {
         let mut query = db.prepare_cached(
             "SELECT group_id, text, created_at FROM entry
              WHERE kind = 'message' AND only_files = 0 AND routine_json IS NULL
-             AND group_id IS NOT NULL AND text IS NOT NULL
+             AND written_by IS NULL AND group_id IS NOT NULL AND text IS NOT NULL
              AND (via IS NULL OR ?2)
              ORDER BY seq DESC LIMIT ?1",
         )?;

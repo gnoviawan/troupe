@@ -3,7 +3,6 @@
 //! sent, such as a button. They make a line of their own and prove nothing.
 
 use serde_json::{json, Value};
-use troupe_protocol::ws::written_by_ai;
 
 use super::tests::{Shop, CHAT};
 
@@ -14,8 +13,7 @@ impl Shop {
     /// The user pressed a button that says `words`, and typed `typed` with it.
     fn begins_with(&self, words: &str, typed: Option<&str>) {
         self.begins(typed);
-        let button = serde_json::from_value(written_by_ai(words)).unwrap();
-        self.store.user_presses(CHAT, &[button]);
+        self.store.user_presses(CHAT, words);
     }
 }
 

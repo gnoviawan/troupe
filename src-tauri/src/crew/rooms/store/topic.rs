@@ -137,6 +137,7 @@ impl RoomStore {
                 Some(member) if member.id == turn.member_id => By::Itself,
                 Some(member) => By::Teammate(member.name),
                 None if posted.by_routine => By::Routine,
+                None if posted.of_ai => By::Card,
                 None => By::User,
             };
             (by, posted.text)

@@ -177,6 +177,7 @@ async fn it_marks_nothing_as_read_and_its_words_are_nobodys() {
             via: None,
             routine,
             new_topic: false,
+            of_ai: false,
             is_for_all: false,
         };
         let entries = store.post_message(sent, vec![ana.clone()], now()).unwrap();
@@ -236,6 +237,7 @@ async fn a_restart_ends_the_turn_of_a_run_and_keeps_what_a_person_asked() {
             via: None,
             routine: run.as_ref(),
             new_topic: false,
+            of_ai: false,
             is_for_all: false,
         };
         let entries = store.post_message(sent, vec![ana.clone()], now()).unwrap();

@@ -268,6 +268,7 @@ fn a_message_that_was_taken_back_waits_for_no_look() {
         }),
         routine: None,
         new_topic: false,
+        of_ai: false,
         is_for_all: false,
     };
     let posted = store.post_message(sent, vec![target("ana")], 1).unwrap();

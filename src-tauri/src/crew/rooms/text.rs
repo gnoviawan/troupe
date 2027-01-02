@@ -47,6 +47,8 @@ const HAND_OFFS: &str = "troupe-hand-offs";
 const TEAMMATE: &str = "troupe-teammate";
 /// How a person's message is signed.
 const USER: &str = "User";
+/// How one is signed with words that an AI wrote.
+const USER_FOR_AI: &str = "User (words that an AI wrote)";
 /// How a routine's message is signed.
 const ROUTINE: &str = "Routine";
 /// How a member's own reply is signed in a chat that does not have it.
@@ -294,6 +296,11 @@ pub fn by_routine(turn: &Turn) -> Option<String> {
     ))
 }
 
+/// Tells that the message of a turn is not in the user's own words.
+pub const OF_AI: &str =
+    "An AI wrote the words of the message below, such as a button in a card, and the user sent \
+     them, maybe changed.";
+
 /// Tells who the text of a hand-off is from.
 #[must_use]
 pub fn asked_by(turn: &Turn) -> String {
@@ -535,6 +542,7 @@ fn recent_lines(recent: &[Posted]) -> Vec<String> {
     for posted in recent.iter().rev().take(MAX_RECENT) {
         let name = match &posted.member {
             None if posted.by_routine => ROUTINE.to_string(),
+            None if posted.of_ai => USER_FOR_AI.to_string(),
             None => USER.to_string(),
             Some(_) if posted.is_own => YOU.to_string(),
             Some(by) => one_line(&by.name),

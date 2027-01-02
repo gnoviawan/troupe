@@ -56,7 +56,7 @@ pub use own::Learned;
 pub(crate) use proof::Answering;
 pub use proof::Said;
 pub(super) use tell::told_again;
-pub use words::{own_words, typed};
+pub use words::{own_words, typed, SentWords};
 
 /// The watch scope, next to `""` and `"remembered"`.
 pub const SKILLS_SCOPE: &str = "skills";

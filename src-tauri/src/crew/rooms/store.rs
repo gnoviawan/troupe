@@ -19,6 +19,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use troupe_crew_words::talks::Talk;
+use troupe_protocol::ws::WrittenBy;
 
 mod context;
 pub use context::{Asked, Missed, Read};
@@ -327,6 +328,10 @@ ALTER TABLE entry ADD COLUMN ends_it INTEGER NOT NULL DEFAULT 0;
     r#"
 ALTER TABLE entry ADD COLUMN worked INTEGER NOT NULL DEFAULT 0;
 "#,
+    // Who wrote the words of a message that a person sent, if not the person.
+    r#"
+ALTER TABLE entry ADD COLUMN written_by TEXT;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -377,6 +382,8 @@ pub struct Posted {
     /// `None` for a person's message, and for a routine's.
     pub member: Option<PostedBy>,
     pub by_routine: bool,
+    /// A person sent it, and an AI wrote something of it.
+    pub of_ai: bool,
     pub text: String,
     /// The member who reads it said it, in another of its chats.
     pub is_own: bool,
@@ -406,6 +413,8 @@ pub struct Sent<'a> {
     pub routine: Option<&'a ByRoutine>,
     /// It begins a new topic, if something was said before it.
     pub new_topic: bool,
+    /// An AI wrote something of it.
+    pub of_ai: bool,
     /// It names nobody: each of its targets decides by itself whether to answer.
     pub is_for_all: bool,
 }
@@ -458,6 +467,7 @@ impl RoomStore {
             via: None,
             routine: None,
             new_topic: false,
+            of_ai: false,
             is_for_all: false,
         };
         self.post_message(sent, targets, now)
@@ -479,6 +489,7 @@ impl RoomStore {
             via,
             routine,
             new_topic,
+            of_ai,
             is_for_all,
             ..
         } = sent;
@@ -494,9 +505,9 @@ impl RoomStore {
         let said_at = ending::ends_at(&tx, Some(group), now)?;
         tx.execute(
             "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id,
-                 posted_rev, via, written_at, routine_json, new_topic, answer_due)
+                 posted_rev, via, written_at, routine_json, new_topic, answer_due, written_by)
              VALUES (?1, ?2, 'message', ?3, ?1, ?4, ?5, ?6, ?7, ?2, ?8, ?9, ?10,
-                 ?11 AND EXISTS (SELECT 1 FROM entry WHERE group_id = ?3), ?12)",
+                 ?11 AND EXISTS (SELECT 1 FROM entry WHERE group_id = ?3), ?12, ?13)",
             params![
                 id,
                 next_rev(&tx)?,
@@ -509,7 +520,8 @@ impl RoomStore {
                 via.map(|via| via.written_at),
                 json(routine),
                 new_topic,
-                is_for_all
+                is_for_all,
+                of_ai.then_some("ai")
             ],
         )?;
         files::attach(&tx, group, &id, sent.files, sent.only_files)?;
@@ -907,6 +919,7 @@ fn read_entry(row: &Row<'_>) -> Result<Entry> {
             via: row.get("via")?,
             routine: parse_mark(row, "routine_json"),
             new_topic: row.get("new_topic")?,
+            written_by: is_of_ai(row)?.then_some(WrittenBy::Ai),
         })));
     }
     Ok(Entry::Turn(Box::new(read_turn_row(row)?.as_told())))
@@ -980,6 +993,7 @@ fn read_posted(row: &Row<'_>) -> Result<Posted> {
             })
             .transpose()?,
         by_routine: is_by_routine(row)?,
+        of_ai: is_of_ai(row)?,
         text: row.get("text")?,
         is_own: false,
         reaction: row.get("reaction")?,
@@ -989,6 +1003,11 @@ fn read_posted(row: &Row<'_>) -> Result<Posted> {
 /// Whether a routine posted the message in `row`.
 fn is_by_routine(row: &Row<'_>) -> Result<bool> {
     Ok(row.get_ref("routine_json")? != ValueRef::Null)
+}
+
+/// Whether an AI wrote something of the message in `row`, which a person sent.
+fn is_of_ai(row: &Row<'_>) -> Result<bool> {
+    Ok(row.get_ref("written_by")? != ValueRef::Null)
 }
 
 /// A column that holds the wire name of a unit enum.

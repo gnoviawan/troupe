@@ -59,7 +59,7 @@ use crate::crew::place::Place;
 use crate::crew::post::{self, StartError, Started};
 use crate::crew::rooms::model::{chat_turn_id, Cause, End, Turn, Wait, Waiting};
 use crate::crew::rooms::store::STILL_WORKING;
-use crate::crew::skills::own_words;
+use crate::crew::skills::{own_words, SentWords};
 use crate::crew::MemberId;
 use crate::web::prompt_turn::complete_prompt_turn;
 
@@ -263,20 +263,25 @@ impl RoomsEngine {
         .map_err(refused)
     }
 
-    /// What the user wrote for `turn`, when it answers a message of the user.
-    fn said(&self, turn: &Turn) -> Option<String> {
+    /// What the user sent for `turn`, when it answers a message of the user.
+    fn said(&self, turn: &Turn) -> Option<SentWords> {
         if turn.cause != Cause::Message || turn.group_id.is_none() {
             return None;
         }
-        let written = self.store.typed_text(&turn.request_id);
-        let written = written.unwrap_or_else(|error| {
-            log::warn!(
-                "[crew-rooms] who wrote turn {} is not known: {error}",
-                turn.id
-            );
-            None
-        });
-        written.as_deref().map(own_words)
+        let known = |text: rusqlite::Result<Option<String>>| {
+            let text = text.unwrap_or_else(|error| {
+                log::warn!(
+                    "[crew-rooms] who wrote turn {} is not known: {error}",
+                    turn.id
+                );
+                None
+            });
+            text.as_deref().map(own_words)
+        };
+        match known(self.store.pressed_text(&turn.request_id)) {
+            Some(pressed) => Some(SentWords::pressed(pressed)),
+            None => known(self.store.typed_text(&turn.request_id)).map(SentWords::typed),
+        }
     }
 
     /// Saves that `turn` begins, before any agent starts for it. When that

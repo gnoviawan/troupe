@@ -42,6 +42,7 @@ fn posted(by: Option<&str>, text: &str) -> Posted {
             name: name.to_string(),
         }),
         by_routine: false,
+        of_ai: false,
         text: text.to_string(),
         is_own: false,
         reaction: None,
@@ -139,6 +140,23 @@ fn a_member_reads_who_reacted_to_what() {
         "{block}"
     );
     assert_eq!(block.matches("</troupe-group>").count(), 1);
+}
+
+#[test]
+fn a_member_reads_which_words_an_ai_wrote_for_the_user() {
+    let pressed = Posted {
+        of_ai: true,
+        ..posted(None, "Send it to all")
+    };
+    let recent = missed(vec![posted(None, "Is it ready?"), pressed], 2);
+    let block = group_block(&quiet_group(), &recent, &[]);
+    let at = clock(0);
+    assert!(
+        block.contains(&format!(
+            "[{at}] User: Is it ready?\n[{at}] User (words that an AI wrote): Send it to all\n"
+        )),
+        "{block}"
+    );
 }
 
 #[test]

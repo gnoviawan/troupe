@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use troupe_protocol::ws::{PromptOrigin, PromptOriginKind};
+use troupe_protocol::ws::{PromptOrigin, PromptOriginKind, WrittenBy};
 
 use super::files::RoomFile;
 use crate::crew::place::Place;
@@ -277,6 +277,10 @@ pub struct Message {
     /// The person began a new topic with it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub new_topic: bool,
+    /// Who wrote the words, when the person only sent them. They prove nothing
+    /// of what the person wants.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub written_by: Option<WrittenBy>,
 }
 
 /// A message that a person sends to a group.
@@ -293,6 +297,8 @@ pub struct Wrote<'a> {
     pub via: Option<Via<'a>>,
     /// See [`Message::new_topic`].
     pub new_topic: bool,
+    /// An AI wrote something of it, such as a card's button.
+    pub of_ai: bool,
 }
 
 /// The routine that posted a message, by the name it had then.

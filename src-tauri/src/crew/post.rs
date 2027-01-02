@@ -16,6 +16,7 @@ use super::from_phone::FromPhone;
 use super::model::{CrewError, CrewState, MemberId};
 use super::open_agents::{NoRoom, Room};
 use super::place::Place;
+use super::skills::SentWords;
 use super::store::{now_ms, CrewStore};
 use crate::acp::chat_turn::{is_busy, owner_for_send, RecoverError};
 use crate::acp::config::{AgentConfig, AgentId, SessionId};
@@ -88,8 +89,8 @@ pub(super) struct Turn {
     /// What the transcript says the host sent it for; `None` when the text is
     /// a person's own.
     pub(super) sent_for: Option<PromptOrigin>,
-    /// What the user wrote for it, when the user did.
-    pub(super) said: Option<String>,
+    /// What the user sent for it, when the user did.
+    pub(super) said: Option<SentWords>,
     /// How long a busy chat is retried; zero tries once.
     pub(super) max_wait: Duration,
     /// Asked before the chat gets ready for the turn and again after that.

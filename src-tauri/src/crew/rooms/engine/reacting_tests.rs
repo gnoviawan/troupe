@@ -176,6 +176,7 @@ async fn a_start_leaves_a_message_settled_only_when_nobody_was_cut_off() {
                 via: None,
                 routine: None,
                 new_topic: false,
+                of_ai: false,
                 is_for_all: true,
             };
             let sent = store.post_message(sent, targets.to_vec(), now()).unwrap();

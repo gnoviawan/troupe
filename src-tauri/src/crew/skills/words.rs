@@ -26,6 +26,41 @@ const LABELS: [(&str, &str); 3] = [
 ];
 const SKILLS: &str = "# Agent Skills\n\n";
 
+/// The words that the user sent with one message, apart by who wrote them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SentWords {
+    /// What [`typed`] says: only these show what the user wants.
+    pub typed: String,
+    /// What [`pressed`] says.
+    pub pressed: String,
+}
+
+impl SentWords {
+    #[must_use]
+    pub fn of(content: &[ContentBlock]) -> Self {
+        Self {
+            typed: typed(content),
+            pressed: pressed(content),
+        }
+    }
+
+    #[must_use]
+    pub fn typed(typed: String) -> Self {
+        Self {
+            typed,
+            ..Self::default()
+        }
+    }
+
+    #[must_use]
+    pub fn pressed(pressed: String) -> Self {
+        Self {
+            pressed,
+            ..Self::default()
+        }
+    }
+}
+
 /// What the blocks of one message say in the user's own words. A block that says
 /// who else wrote it has none: the user pressed a button in a card of an AI.
 #[must_use]

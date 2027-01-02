@@ -10,7 +10,7 @@ use crate::acp::orchestrator::WAKE_TURN_PREFIX;
 use crate::crew::rooms::engine::until_done::holds_number;
 use crate::crew::rooms::store::Works;
 use crate::crew::rooms::works::{LastLook, Press, TurnEnd, Wish, Work};
-use crate::crew::skills::{typed, Answering};
+use crate::crew::skills::{Answering, SentWords};
 use crate::web::sink::{AcpEvent, EventSink};
 
 const ASKED: &str = "Find three coffee suppliers and go on until you have all three.";
@@ -68,8 +68,9 @@ impl Crew {
             self.asks(turn, "Look for coffee");
             crew.user_adds(&own(), content);
         } else {
-            self.asks(turn, &typed(content));
-            crew.user_presses(&own(), content);
+            let sent = SentWords::of(content);
+            self.asks(turn, &sent.typed);
+            crew.user_presses(&own(), &sent.pressed);
         }
     }
 

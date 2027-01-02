@@ -109,6 +109,7 @@ impl RoomsEngine {
             via: None,
             routine: Some(by),
             new_topic: false,
+            of_ai: false,
             is_for_all: false,
         };
         let posted = self.put_in(sent, vec![answers])?;

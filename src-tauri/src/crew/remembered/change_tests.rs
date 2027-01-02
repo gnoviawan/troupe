@@ -136,11 +136,7 @@ async fn what_the_person_wrote_stays_unless_they_write_again() {
     let answer = ana.store.answers("own", Some("routine-1"), None, None);
     refuses(&ana);
     // A button that an AI drew.
-    let mut pressed = TextContent::new("Forget that I drink no milk");
-    let by_ai = json!({ "troupe.dev/writtenBy": "ai" });
-    pressed.meta = serde_json::from_value(by_ai).unwrap();
-    ana.store
-        .user_presses("own", &[ContentBlock::Text(pressed)]);
+    ana.store.user_presses("own", "Forget that I drink no milk");
     refuses(&ana);
     // She is done, and goes on without a turn.
     answer.end();

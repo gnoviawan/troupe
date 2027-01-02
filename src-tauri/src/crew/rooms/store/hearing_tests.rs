@@ -44,6 +44,7 @@ impl Room {
             via: None,
             routine: None,
             new_topic: false,
+            of_ai: false,
             is_for_all: true,
         };
         let targets = members.iter().map(|id| target(id)).collect();

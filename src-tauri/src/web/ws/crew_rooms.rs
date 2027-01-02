@@ -30,6 +30,10 @@ struct SendPayload {
     /// The person begins a new topic with it.
     #[serde(default)]
     new_topic: bool,
+    /// Who wrote the words, if not the person. A value that is not known here
+    /// says that as well.
+    #[serde(default)]
+    written_by: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -212,7 +216,10 @@ fn hand_offs(rooms: &RoomsEngine, payload: &Value) -> Result<Value, RoomError> {
 }
 
 fn send(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<Value, RoomError> {
-    let parsed: SendPayload = parse(payload, "groupId, text, mentions, files?, newTopic?")?;
+    let parsed: SendPayload = parse(
+        payload,
+        "groupId, text, mentions, files?, newTopic?, writtenBy?",
+    )?;
     let entries = rooms.send_message(Wrote {
         group: &parsed.group_id,
         text: &parsed.text,
@@ -221,6 +228,7 @@ fn send(rooms: &RoomsEngine, payload: &Value, command: Option<&str>) -> Result<V
         command,
         via: None,
         new_topic: parsed.new_topic,
+        of_ai: parsed.written_by.is_some(),
     })?;
     Ok(json!({ "entries": entries }))
 }
