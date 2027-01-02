@@ -249,7 +249,8 @@ pub fn permission_prompt_with<S: 'static>(
     let title = permission_tool_title(p.tool_call.as_ref());
     let run = command(p.tool_call.as_ref());
     let why = explanation(p.tool_call.as_ref(), &[&title, run.as_deref().unwrap_or_default()]);
-    let args = if run.is_none() && why.is_none() { super::approval_args::arguments(p.tool_call.as_ref(), &title) } else { None };
+    // In Crew a request is words. What the AI itself says of it stays, as its command does.
+    let args = if !in_crew && run.is_none() && why.is_none() { super::approval_args::arguments(p.tool_call.as_ref(), &title) } else { None };
     let block = detail(&title, run);
     // A command is no sentence, and a long title is in the block.
     let does = asker.filter(|_| asking.is_none() && block.is_none()).zip(model::crew_activity::act(&title));
