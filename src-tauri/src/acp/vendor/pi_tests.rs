@@ -1,15 +1,11 @@
-use std::sync::Arc;
-
+use super::*;
+use crate::acp::session_trace::SIGNAL;
 use agent_client_protocol::v1::schema::{
     CreateElicitationRequest, InitializeResponse, NewSessionResponse, RequestPermissionRequest,
     SessionNotification,
 };
-use parking_lot::Mutex;
 
-use super::*;
-use crate::acp::session_trace::SIGNAL;
-
-type Sent = Arc<Mutex<Vec<(u64, Value)>>>;
+use super::super::pi_bridge::Sent;
 
 struct Rig {
     pi: Pi,

@@ -18,13 +18,12 @@ impl Pi {
             .map(|(k, _)| k.clone())
             .collect();
         for key in gone {
-            match self.asked.remove(&key).map(|(_, a)| a) {
-                Some(
-                    Asked::Gate(conn, q) | Asked::Form(conn, q, ..) | Asked::Fallback(conn, q, _),
-                ) => {
-                    self.send(conn, json!({ "t": "answer", "q": q }));
-                }
-                _ => {}
+            if let Some((
+                _,
+                Asked::Gate(conn, q) | Asked::Form(conn, q, ..) | Asked::Fallback(conn, q, _),
+            )) = self.asked.remove(&key)
+            {
+                self.send(conn, json!({ "t": "answer", "q": q }));
             }
         }
     }

@@ -27,6 +27,8 @@ pub(crate) struct Heard {
 }
 
 pub(crate) type Inbox = mpsc::UnboundedReceiver<Heard>;
+#[cfg(test)]
+pub(super) type Sent = Arc<Mutex<Vec<(u64, Value)>>>;
 type Conns = Arc<Mutex<HashMap<u64, queue::UnboundedSender<String>>>>;
 
 pub(super) struct Bridge {
@@ -36,7 +38,7 @@ pub(super) struct Bridge {
     pub command: PathBuf,
     _live: Option<Live>,
     #[cfg(test)]
-    pub(super) sent: Option<Arc<Mutex<Vec<(u64, Value)>>>>,
+    pub(super) sent: Option<Sent>,
 }
 
 struct Live {
@@ -126,7 +128,7 @@ impl Bridge {
     }
 
     #[cfg(test)]
-    pub(super) fn fake() -> (Self, Arc<Mutex<Vec<(u64, Value)>>>) {
+    pub(super) fn fake() -> (Self, Sent) {
         let sent = Arc::default();
         let bridge = Self {
             conns: Conns::default(),

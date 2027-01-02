@@ -211,6 +211,8 @@ fn needs_trust(cwd: &Path, home: Option<&Path>) -> bool {
 
 fn saved_trust(store: &Value, cwd: &Path) -> Option<bool> {
     let store = store.as_object()?;
+    // Without the trailing separator `join("")` leaves.
+    let cwd: PathBuf = cwd.components().collect();
     cwd.ancestors().find_map(|dir| {
         let dir = super::plain(dir);
         store
