@@ -121,10 +121,16 @@ impl AcpManager {
             crate::automation::agents::AgentRegistry::open(
                 dir.join(crate::automation::agents::FILE_NAME),
             )
-            .resolve(key)
+            .resolve_for(key, chat.project_id.as_deref())
         });
         known
-            .or_else(|| crate::acp::orchestrator::installed()?.launch_config(key))
+            .or_else(|| {
+                let engine = crate::acp::orchestrator::installed()?;
+                match chat.project_id.as_deref() {
+                    Some(project) => engine.launch_config_in(key, project),
+                    None => engine.launch_config(key),
+                }
+            })
             .map(|config| (config, None))
     }
 
