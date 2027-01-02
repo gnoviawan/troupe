@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rune::image::encode_png_rgba8;
 
@@ -13,9 +14,30 @@ fn cache() -> ImageCache {
 }
 
 fn wait_for(pictures: &Pictures, mark: &str) {
-    if let State::Here(picture) = &pictures.0.borrow()[mark].state {
+    if let State::Here(picture) = &pictures.marks.borrow()[mark].state {
         picture.image.as_ref().expect("a cache").wait().expect("pixels");
     }
+}
+
+fn taken_over(other: Pictures, cache: &ImageCache) -> Pictures {
+    let mut pictures = Pictures::default();
+    pictures.take_over(other, Some(cache));
+    pictures
+}
+
+#[test]
+fn a_picture_that_is_drawn_first_while_the_app_rests_wakes_it() {
+    let woke = Arc::new(AtomicUsize::new(0));
+    let wakes = woke.clone();
+    let pictures = Pictures::new(Arc::new(move || {
+        wakes.fetch_add(1, Ordering::Relaxed);
+    }));
+    pictures.get("a1");
+    assert_eq!(woke.load(Ordering::Relaxed), 1, "nothing else would have it fetched");
+    pictures.get("a1");
+    pictures.take_wanted();
+    pictures.get("a1");
+    assert_eq!(woke.load(Ordering::Relaxed), 1, "once for a picture");
 }
 
 #[test]
@@ -66,7 +88,7 @@ fn another_computer_s_cache_takes_over_what_was_read() {
     pictures.get("lost");
     pictures.landed("here", Some(png(64, 64)), None);
     assert!(pictures.get("here").is_none() && pictures.settled(), "nothing draws without a cache");
-    let pictures = pictures.taken_over(Some(&cache));
+    let pictures = taken_over(pictures, &cache);
     wait_for(&pictures, "here");
     assert!(!pictures.settled(), "the page was not built with it yet");
     assert!(pictures.arrived() && pictures.get("here").is_some() && pictures.settled());

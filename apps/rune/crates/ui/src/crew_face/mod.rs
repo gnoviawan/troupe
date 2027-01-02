@@ -202,6 +202,7 @@ impl Faces {
     /// Construct in app setup with the frame waker Rune gives `AppSpec::setup`.
     pub fn new(wake: rune::Waker) -> Self {
         Faces {
+            own: own::Pictures::new(wake.clone()),
             cache: Some(ImageCache::new(wake)),
             ..Faces::default()
         }
@@ -210,7 +211,7 @@ impl Faces {
     /// The same with the pictures `other` has read.
     #[must_use]
     pub fn with_pictures_of(mut self, other: Faces) -> Self {
-        self.own = other.own.taken_over(self.cache.as_ref());
+        self.own.take_over(other.own, self.cache.as_ref());
         self
     }
 

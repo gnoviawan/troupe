@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use rune::image::{ImageLimits, raster_rgba_contain};
-use rune::{Image, ImageCache};
+use rune::{Image, ImageCache, Waker};
 
 /// The side of a stored picture, in pixels.
 const SIDE: u32 = 256;
@@ -33,7 +33,11 @@ struct Mark {
 }
 
 #[derive(Default)]
-pub(super) struct Pictures(RefCell<BTreeMap<String, Mark>>);
+pub(super) struct Pictures {
+    marks: RefCell<BTreeMap<String, Mark>>,
+    /// Runs the app's poll, which fetches what was asked for.
+    wake: Option<Waker>,
+}
 
 /// The stored picture as pixels, cut to a circle.
 fn round(png: &[u8]) -> Option<(u32, Vec<u8>)> {
@@ -57,20 +61,30 @@ fn read(cache: Option<&ImageCache>, png: Rc<[u8]>) -> Option<Picture> {
 }
 
 impl Pictures {
-    /// The pictures another set had, drawn with `cache` now.
-    pub fn taken_over(self, cache: Option<&ImageCache>) -> Self {
-        let here = self.0.into_inner().into_iter().filter_map(|(mark, kept)| {
+    pub fn new(wake: Waker) -> Self {
+        Self { wake: Some(wake), ..Self::default() }
+    }
+
+    /// Takes the pictures that `other` read, drawn with `cache` now.
+    pub fn take_over(&mut self, other: Self, cache: Option<&ImageCache>) {
+        let here = other.marks.into_inner().into_iter().filter_map(|(mark, kept)| {
             let State::Here(picture) = kept.state else { return None };
             let picture = read(cache, picture.png)?;
             Some((mark, Mark { state: State::Here(picture), here: Rc::default() }))
         });
-        Self(RefCell::new(here.collect()))
+        self.marks = RefCell::new(here.collect());
     }
 
     /// The picture `mark` once it can be drawn. One nobody asked for yet is fetched.
     pub fn get(&self, mark: &str) -> Option<Image> {
-        let mut marks = self.0.borrow_mut();
-        let kept = marks.entry(mark.to_owned()).or_insert_with(|| Mark { state: State::Wanted, here: Rc::default() });
+        let mut marks = self.marks.borrow_mut();
+        let kept = marks.entry(mark.to_owned()).or_insert_with(|| {
+            // The poll that fetches it ran before the page that draws it.
+            if let Some(wake) = &self.wake {
+                wake();
+            }
+            Mark { state: State::Wanted, here: Rc::default() }
+        });
         let image = match &kept.state {
             State::Here(picture) => picture.image.clone().filter(Image::is_ready),
             _ => None,
@@ -82,18 +96,18 @@ impl Pictures {
     }
 
     pub fn png(&self, mark: &str) -> Option<Rc<[u8]>> {
-        match &self.0.borrow().get(mark)?.state {
+        match &self.marks.borrow().get(mark)?.state {
             State::Here(picture) => Some(picture.png.clone()),
             _ => None,
         }
     }
 
     pub fn has_failed(&self, mark: &str) -> bool {
-        self.0.borrow().get(mark).is_some_and(|kept| matches!(kept.state, State::Failed))
+        self.marks.borrow().get(mark).is_some_and(|kept| matches!(kept.state, State::Failed))
     }
 
     pub fn take_wanted(&self) -> Vec<String> {
-        let mut marks = self.0.borrow_mut();
+        let mut marks = self.marks.borrow_mut();
         let wanted = marks.iter_mut().filter(|(_, kept)| matches!(kept.state, State::Wanted));
         wanted
             .map(|(mark, kept)| {
@@ -105,14 +119,14 @@ impl Pictures {
 
     pub fn landed(&self, mark: &str, png: Option<Vec<u8>>, cache: Option<&ImageCache>) {
         let state = png.and_then(|png| read(cache, png.into())).map_or(State::Failed, State::Here);
-        let mut marks = self.0.borrow_mut();
+        let mut marks = self.marks.borrow_mut();
         let here = marks.remove(mark).map(|kept| kept.here).unwrap_or_default();
         marks.insert(mark.to_owned(), Mark { state, here });
     }
 
     /// Nobody answers what an old link was asked, and another may have what one could not give.
     pub fn ask_again(&self) {
-        for kept in self.0.borrow_mut().values_mut() {
+        for kept in self.marks.borrow_mut().values_mut() {
             if matches!(kept.state, State::Asked | State::Failed) {
                 kept.state = State::Wanted;
             }
@@ -122,7 +136,7 @@ impl Pictures {
     /// Whether one that a page was built without can be drawn now.
     pub fn arrived(&self) -> bool {
         let mut any = false;
-        for kept in self.0.borrow().values() {
+        for kept in self.marks.borrow().values() {
             let ready = matches!(&kept.state, State::Here(picture) if picture.image.as_ref().is_some_and(Image::is_ready));
             any |= ready && !kept.here.replace(true);
         }
@@ -132,7 +146,7 @@ impl Pictures {
     /// Whether the page was built with every picture that is here.
     pub fn settled(&self) -> bool {
         let drawn = |kept: &Mark| kept.here.get() || !matches!(&kept.state, State::Here(picture) if picture.image.is_some());
-        self.0.borrow().values().all(drawn)
+        self.marks.borrow().values().all(drawn)
     }
 }
 
