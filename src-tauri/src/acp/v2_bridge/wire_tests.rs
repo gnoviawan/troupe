@@ -41,6 +41,15 @@ struct Ran {
 /// Connect to an agent whose shell functions are `functions`, as the host
 /// does, send `requests` at once and wait for all the answers.
 async fn run(functions: &str, limit: Duration, requests: &[(&'static str, Value)]) -> Ran {
+    run_with_grace(functions, limit, Duration::from_secs(10), requests).await
+}
+
+async fn run_with_grace(
+    functions: &str,
+    limit: Duration,
+    exit_grace: Duration,
+    requests: &[(&'static str, Value)],
+) -> Ran {
     let dir = tempfile::tempdir().expect("a folder");
     let log = dir.path().join("log");
     let server = script(&format!("{functions}\n{AGENT}"), &log);
@@ -57,7 +66,7 @@ async fn run(functions: &str, limit: Duration, requests: &[(&'static str, Value)
         },
     };
     let agent = TreeKillAgent::new(server)
-        .with_exit_grace(Duration::from_secs(10))
+        .with_exit_grace(exit_grace)
         .with_v2_offer(Some(offer));
     let connection =
         Builder::new(Client).connect_with(agent, async move |cx: ConnectionTo<Agent>| {
@@ -143,16 +152,37 @@ async fn an_agent_that_answers_v1_starts_again_as_if_never_asked() {
 /// Two at once fight over files that the agent cleans up when it ends.
 #[tokio::test]
 async fn the_second_process_waits_for_the_end_of_the_first() {
-    let slow = r#"offer() { say "{\"jsonrpc\":\"2.0\",\"id\":$1,\"result\":{\"protocolVersion\":1}}"; }
-bye() { sleep 1; echo "end" >> "$log"; }"#;
-    let ran = run(slow, LONG, &[initialize()]).await;
-    let steps: Vec<&str> = ran
-        .log
-        .iter()
-        .map(String::as_str)
-        .filter(|line| ["start", "end"].contains(line))
-        .collect();
-    assert_eq!(steps[..3], ["start", "end", "start"]);
+    for (grace, needs) in [(10, "1"), (1, "0.1")] {
+        let slow = format!(
+            r#"offer() {{ say "{{\"jsonrpc\":\"2.0\",\"id\":$1,\"result\":{{\"protocolVersion\":1}}}}"; }}
+bye() {{ sleep {needs}; echo "end" >> "$log"; }}"#
+        );
+        let grace = Duration::from_secs(grace);
+        let ran = run_with_grace(&slow, LONG, grace, &[initialize()]).await;
+        let steps: Vec<&str> = ran
+            .log
+            .iter()
+            .map(String::as_str)
+            .filter(|line| ["start", "end"].contains(line))
+            .collect();
+        assert_eq!(steps[..3], ["start", "end", "start"], "{grace:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_process_that_does_not_end_is_gone_before_the_second_starts() {
+    let stays = r#"kill -0 "$(cat "$1.pid" 2>/dev/null)" 2>/dev/null && echo "two at once" >> "$1"
+echo $$ > "$1.pid"
+offer() { say "{\"jsonrpc\":\"2.0\",\"id\":$1,\"result\":{\"protocolVersion\":1}}"; }
+bye() { sleep 20; }"#;
+    let grace = Duration::from_secs(1);
+    let ran = run_with_grace(stays, LONG, grace, &[initialize()]).await;
+    assert_started_again_on_v1(&ran);
+    assert!(
+        !ran.log.contains(&"two at once".to_owned()),
+        "{:?}",
+        ran.log
+    );
 }
 
 #[tokio::test]

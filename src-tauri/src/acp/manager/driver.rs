@@ -318,7 +318,13 @@ fn v2_offer(
         return None;
     }
     let initialize = host_initialize(allow_terminal, profile.native_subagents).ok()?;
-    let limit = v2_offer_limit(profile.init_timeout, profile.exit_grace);
+    let Some(limit) = v2_offer_limit(profile.init_timeout, profile.exit_grace) else {
+        log::warn!(
+            "[acp-v2] the start timeout of {:?} leaves no time to offer ACP v2",
+            profile.init_timeout
+        );
+        return None;
+    };
     profile.init_timeout += limit + profile.exit_grace;
     let stderr_ring = stderr_ring.clone();
     Some(Offer {

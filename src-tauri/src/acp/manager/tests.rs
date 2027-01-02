@@ -1210,10 +1210,10 @@ fn antigravity_gets_a_longer_initialize_budget_than_other_agents() {
 fn a_refused_v2_offer_leaves_time_for_the_second_start() {
     let secs = Duration::from_secs;
     for (init, grace, limit) in [(30, 1, 30), (90, 1, 49), (120, 8, 12)] {
-        assert_eq!(v2_offer_limit(secs(init), secs(grace)), secs(limit));
+        assert_eq!(v2_offer_limit(secs(init), secs(grace)), Some(secs(limit)));
         assert!(limit + grace + init < 150, "the web client waits 150 s");
     }
-    assert_eq!(v2_offer_limit(secs(300), secs(1)), secs(10));
+    assert_eq!(v2_offer_limit(secs(145), secs(1)), None);
 }
 
 /// Antigravity's launcher removes its `%TEMP%\_MEI*` unpack folder 2.6-3.6s
