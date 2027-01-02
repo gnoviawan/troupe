@@ -71,7 +71,7 @@ pub struct SelectorUi {
     pub(crate) catalog_refreshes: BTreeSet<String>,
     /// Warm keys whose catalog refresh the user asked for; a non-spawn failure toasts when it settles.
     pub(crate) manual_catalog_refreshes: BTreeSet<String>,
-    pub(crate) opencode_recents: crate::composer_opencode::HeldRecents,
+    pub(crate) opencode_recents: crate::composer_opencode_controls::HeldRecents,
 }
 
 /// `MODEL_CATALOG_STALE_MS`: a cached provider list is re-read after five minutes.

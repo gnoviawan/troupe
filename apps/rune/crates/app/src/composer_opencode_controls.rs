@@ -200,5 +200,5 @@ impl State {
 }
 
 #[cfg(test)]
-#[path = "composer_opencode_tests.rs"]
+#[path = "composer_opencode_controls_tests.rs"]
 mod tests;

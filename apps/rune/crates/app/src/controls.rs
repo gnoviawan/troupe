@@ -39,7 +39,7 @@ impl State {
         match self.session.chat.saved_picks.get_mut(&config_id) {
             Some(SavedPicks::Reading(queued)) => queued.push(patch),
             Some(SavedPicks::Read(saved)) => {
-                let merged = if opencode { crate::composer_opencode::merge_saved(saved, &patch) } else { merge_picks(saved, &patch) };
+                let merged = if opencode { crate::composer_opencode_controls::merge_saved(saved, &patch) } else { merge_picks(saved, &patch) };
                 *saved = merged.clone();
                 log::info!("[chat] saving the composer picks of {config_id}");
                 self.write(&composer_options_key(&config_id), merged, Pending::Write(composer_options_key(&config_id)));
