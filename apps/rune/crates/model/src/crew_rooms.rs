@@ -319,6 +319,13 @@ impl Turn {
         self.text.as_deref().filter(|text| !text.trim().is_empty())
     }
 
+    /// The emoji on the message is all that came of it. Who is asked by name has to answer, and this is
+    /// their answer, so it isn't `quiet`.
+    #[must_use]
+    pub fn only_reacted(&self) -> bool {
+        self.state == TurnState::Done && self.reaction.is_some() && self.said().is_none()
+    }
+
     /// The host takes `crew_turn_retry` for it. Nobody asked for what a member did by themselves.
     #[must_use]
     pub fn can_retry(&self) -> bool {

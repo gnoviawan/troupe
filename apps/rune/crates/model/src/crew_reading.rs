@@ -291,7 +291,7 @@ impl Room {
     #[must_use]
     pub fn only_read(&self, message: &str) -> bool {
         let mut heard = self.all_turns().filter(|turn| turn.request_id == message).peekable();
-        heard.peek().is_some() && heard.all(|turn| turn.quiet)
+        heard.peek().is_some() && heard.all(|turn| turn.quiet || turn.only_reacted())
     }
 
     /// Whether a turn that ended has something of its own to show, and not only a row under who asked.
@@ -302,7 +302,7 @@ impl Room {
         if turn.said().is_some() || reading.plan(&turn.id).next().is_some() {
             return true;
         }
-        if retried {
+        if retried || turn.only_reacted() {
             return false;
         }
         let quiet = turn.state != TurnState::Failed;

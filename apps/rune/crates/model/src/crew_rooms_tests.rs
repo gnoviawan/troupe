@@ -212,6 +212,23 @@ fn a_member_has_one_reaction_on_a_message() {
     assert!(reactions("m2").is_empty());
 }
 
+/// Who is asked by name has to answer, and the emoji is that answer.
+#[test]
+fn who_was_asked_by_name_and_only_reacted_has_no_empty_answer() {
+    let room = room(&[
+        message("m1", 1),
+        turn("t1", 2, json!({"state": "done", "finishedAt": 1500, "reaction": "👍"})),
+        turn("t2", 3, json!({"memberId": "mia", "memberName": "Mia", "state": "done", "finishedAt": 1600, "text": "On it.", "reaction": "🎉"})),
+        message("m2", 4),
+        turn("t3", 5, json!({"requestId": "m2", "state": "done", "finishedAt": 1700, "reaction": "👍"})),
+    ]);
+    for detailed in [false, true] {
+        assert_eq!(shown(&room.read(detailed, &BTreeSet::new(), |_| Known::default())), ["m:m1", "m:m2", "t:t2"], "{detailed}");
+    }
+    assert_eq!((room.reactions("m1").len(), room.reactions("m2").len()), (2, 1));
+    assert!(room.only_read("m2") && !room.only_read("m1"));
+}
+
 #[test]
 fn a_hand_off_is_a_row_until_it_says_something() {
     let mut room = room(&[

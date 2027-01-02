@@ -88,7 +88,8 @@ fn reads(rt: &Runtime<State>) -> Option<String> {
 }
 
 /// How many things turn in the block, without the light over the words. One that is held still stands at its begin.
-fn loops(rt: &Runtime<State>) -> usize {
+fn loops(rt: &mut Runtime<State>) -> usize {
+    rt.frame(0.1);
     rt.elements().iter().filter(|e| !e.exiting && e.path.contains(ROW) && !e.path.contains("shimmer") && e.loop_phase.is_some_and(|at| at > 0.0)).count()
 }
 
@@ -133,9 +134,9 @@ fn who_waits_for_another_job_is_named_in_words() {
     let mut rt = drawn(scenes::two, DESKTOP);
     update(&mut rt, |s| hears(s, &[heard(2, "Nina", "m1", &with(&waits, 20)), heard(4, "Mia", "m1", &with(&waits, 21))], &[]));
     assert!(in_row(&rt, ROW, "Nina and Mia read it when another job is done").is_some());
-    assert_eq!(loops(&rt), 0, "nothing turns while nobody does anything");
+    assert_eq!(loops(&mut rt), 0, "nothing turns while nobody does anything");
     update(&mut rt, |s| hears(s, &[heard(2, "Nina", "m1", &runs(22))], &[]));
-    assert_eq!((reads(&rt).as_deref(), loops(&rt)), (Some("Nina and Mia are reading"), 1));
+    assert_eq!((reads(&rt).as_deref(), loops(&mut rt)), (Some("Nina and Mia are reading"), 1));
 }
 
 fn with(fields: &Value, rev: i64) -> Value {
@@ -152,7 +153,7 @@ fn one_spinner_says_that_it_goes_on() {
             let mut rt = drawn(of, size);
             rt.set_system_reduced_motion(still);
             update(&mut rt, |_| {});
-            assert_eq!(loops(&rt), usize::from(!still), "{size:?} {still}");
+            assert_eq!(loops(&mut rt), usize::from(!still), "{size:?} {still}");
             assert_eq!(present(&rt, "shimmer-band"), !still, "{size:?} {still}: nor does the light go over the words");
         }
     }
@@ -579,7 +580,7 @@ fn a_long_talk_has_the_row_at_its_end_and_only_there() {
         let mut rt = in_place(of, size);
         assert!(!present(&rt, "crew-group-message-f1"), "{size:?}: only the rows near the view are laid out");
         assert_eq!(reads(&rt).as_deref(), Some("Mia, Raka and Nina are reading"), "{size:?}");
-        assert_eq!(loops(&rt), 1, "{size:?}");
+        assert_eq!(loops(&mut rt), 1, "{size:?}");
         let row = rect(&rt, ROW);
         for _ in 0..400 {
             if present(&rt, "crew-group-message-f1") {
@@ -590,13 +591,13 @@ fn a_long_talk_has_the_row_at_its_end_and_only_there() {
         }
         rest(&mut rt);
         assert!(present(&rt, "crew-group-message-f1") && !present(&rt, ROW), "{size:?}");
-        assert_eq!(loops(&rt), 0, "{size:?}");
+        assert_eq!(loops(&mut rt), 0, "{size:?}");
         // Somebody decides while it is out of view.
         update_in_place(&mut rt, |s| hears(s, &[heard(63, "Raka", "m2", &quiet(70))], &[]));
         rt.update(|_, tx| tx.scroll_key_to(place(&scope, ROW), 0.0));
         rest(&mut rt);
         assert!(at_end(&rt), "{size:?}");
-        assert_eq!((reads(&rt).as_deref(), loops(&rt)), (Some("Mia and Nina are reading"), 1), "{size:?}");
+        assert_eq!((reads(&rt).as_deref(), loops(&mut rt)), (Some("Mia and Nina are reading"), 1), "{size:?}");
         let again = rect(&rt, ROW);
         assert!((row[1] - again[1]).abs() < 1.0 && row[3] == again[3], "{size:?}: {row:?} {again:?}");
     }
