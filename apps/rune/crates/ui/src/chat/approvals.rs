@@ -102,8 +102,41 @@ fn detail(title: &str, command: Option<String>) -> Option<(String, bool)> {
     }
 }
 
+/// The longest explanation a request shows.
+const EXPLAINED_CHARS: usize = 2000;
+
+/// The text an agent sent with its request, such as why it asks or the arguments of an MCP
+/// tool. Text that repeats the title or the command is left out.
+pub fn explanation(call: Option<&model::acp::types::Object>, shown: &[&str]) -> Option<String> {
+    let bare = |s: &str| s.trim().trim_matches('`').trim().to_owned();
+    let parts: Vec<String> = call?
+        .get("content")?
+        .as_array()?
+        .iter()
+        .filter(|item| item.get("type").and_then(Value::as_str) == Some("content"))
+        .filter_map(|item| item.pointer("/content/text")?.as_str())
+        .map(|words| {
+            let words = words.trim();
+            // One fenced block reads better without its fences.
+            match words.strip_prefix("```").and_then(|w| w.strip_suffix("```")).and_then(|w| w.split_once('\n')) {
+                Some((_, inner)) if !inner.contains("```") => inner.trim().to_owned(),
+                _ => words.to_owned(),
+            }
+        })
+        .filter(|words| !words.is_empty() && !shown.iter().any(|s| bare(s) == bare(words)))
+        .collect();
+    let all = parts.join("\n\n");
+    if all.is_empty() {
+        return None;
+    }
+    Some(match all.char_indices().nth(EXPLAINED_CHARS) {
+        Some((cut, _)) => format!("{}…", &all[..cut]),
+        None => all,
+    })
+}
+
 /// The terminal block: the whole command, wrapped, scrolling when it is taller than a screenful.
-fn terminal(t: &Tokens, words: String, prompt: bool, phone: bool) -> El {
+fn terminal(t: &Tokens, key: &str, words: String, prompt: bool, phone: bool) -> El {
     let c = &t.colors;
     let font = if phone { MONO_TOUCH } else { MONO_SM };
     let line = row()
@@ -112,7 +145,7 @@ fn terminal(t: &Tokens, words: String, prompt: bool, phone: bool) -> El {
         .items_start()
         .children(prompt.then(|| text("$").font(font).color(c.success).a11y_hidden()))
         .child(text(words).font(font).color(c.foreground).wrap_anywhere().grow(1.0).min_w(0.0));
-    let scroll = col().key("permission-command").w_full().max_h(200.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(line.padding(12.0)).thin_bar(t);
+    let scroll = col().key(key.to_owned()).w_full().max_h(200.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(line.padding(12.0)).thin_bar(t);
     col().w_full().px(INSET).child(inset(t, 12.0).child(scroll))
 }
 
@@ -183,7 +216,9 @@ pub fn permission_prompt<S: 'static>(
     };
 
     let title = permission_tool_title(p.tool_call.as_ref());
-    let block = detail(&title, command(p.tool_call.as_ref()));
+    let run = command(p.tool_call.as_ref());
+    let why = explanation(p.tool_call.as_ref(), &[&title, run.as_deref().unwrap_or_default()]);
+    let block = detail(&title, run);
     // A command is no sentence, and a long title is in the block.
     let does = asker.filter(|_| asking.is_none() && block.is_none()).zip(model::crew_activity::act(&title));
     let lead = match (&asking, asker) {
@@ -242,10 +277,13 @@ pub fn permission_prompt<S: 'static>(
         .child(col().grow(1.0).min_w(0.0).gap(2.0).child(heading).child(line));
     let mut card = col().key(format!("permission-{}", p.request_id)).role("region").label(head_words).w_full().shrink().min_h(0.0);
     // In a window too short for the card what is asked scrolls, and the answers stay, a gap under it.
-    let answers_gap = if block.is_some() { 16.0 } else { 12.0 };
+    let answers_gap = if block.is_some() || why.is_some() { 16.0 } else { 12.0 };
     let mut asked = col().key("permission-asked").w_full().gap(12.0).shrink().min_h(0.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(head);
     if let Some((words, prompt)) = block {
-        asked = asked.child(terminal(t, words, prompt, phone));
+        asked = asked.child(terminal(t, "permission-command", words, prompt, phone));
+    }
+    if let Some(why) = why {
+        asked = asked.child(terminal(t, "permission-detail", why, false, phone));
     }
     let note = |words: &str| text(words.to_owned()).color(c.muted_foreground).wrap();
     if choices.is_empty() {

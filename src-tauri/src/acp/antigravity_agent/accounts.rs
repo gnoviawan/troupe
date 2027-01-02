@@ -17,7 +17,7 @@ use crate::acp::config::AgentConfig;
 
 /// What `troupe-server antigravity account login` prints: there is no
 /// terminal sign-in for Antigravity.
-pub const CLI_LOGIN_UNSUPPORTED: &str = "Antigravity has no terminal sign-in. Sign in to this account from Settings → Provider → Antigravity in the Troupe app or the Troupe web UI.";
+pub const CLI_LOGIN_UNSUPPORTED: &str = "Antigravity has no terminal sign-in. Sign in to this account from Settings → Accounts → Antigravity in the Troupe app or the Troupe web UI.";
 
 /// Whether choosing an Account first checks that its login is confirmed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -288,7 +288,7 @@ impl AntigravityAgentService {
             "could not be checked for a sign-in"
         };
         Err(signed_out_error(format!(
-            "{subject} {state}. Sign in to it in Settings → Provider, then choose it again."
+            "{subject} {state}. Sign in to it in Settings → Accounts, then choose it again."
         )))
     }
 

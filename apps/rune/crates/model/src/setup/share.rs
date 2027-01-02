@@ -18,16 +18,6 @@ pub const LOOPBACK_ONLY: &str = "This server is bound to localhost only (127.0.0
 pub const NO_LAN_ADDRESS: &str = "Could not detect a LAN IP address for this server. Open Troupe using its network address or run `troupe-server qr --host <ip>` on the host.";
 pub const NO_CONFIG: &str = "Open Troupe using this server’s network address or run `troupe-server qr` on the host to generate a phone-scannable QR code.";
 
-/// The panel's trust warning when the link carries a token.
-#[must_use]
-pub fn token_warning(allow_writes: bool) -> &'static str {
-    if allow_writes {
-        "This link carries your access token (after the #). Anyone who has it can prompt agents, run commands, and edit files on this server. Share it only with devices you trust."
-    } else {
-        "This link carries your access token (after the #). Anyone who has it can view sessions on this server. Share it only with devices you trust."
-    }
-}
-
 /// `isIpv4Loopback`: all of 127.0.0.0/8.
 fn is_ipv4_loopback(host: &str) -> bool {
     let parts: Vec<&str> = host.split('.').collect();

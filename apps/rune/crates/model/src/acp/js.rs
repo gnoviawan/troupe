@@ -54,7 +54,7 @@ fn json_len(value: &Value) -> usize {
         Value::Null | Value::Bool(true) => 4,
         Value::Bool(false) => 5,
         Value::Number(number) => len(&number_text(number)),
-        Value::String(text) => len(&Value::String(text.clone()).to_string()),
+        Value::String(text) => string_len(text),
         Value::Array(items) => {
             2 + items.len().saturating_sub(1) + items.iter().map(json_len).sum::<usize>()
         }
@@ -62,12 +62,28 @@ fn json_len(value: &Value) -> usize {
             2 + map.len().saturating_sub(1)
                 + map
                     .iter()
-                    .map(|(key, value)| {
-                        len(&Value::String(key.clone()).to_string()) + 1 + json_len(value)
-                    })
+                    .map(|(key, value)| string_len(key) + 1 + json_len(value))
                     .sum::<usize>()
         }
     }
+}
+
+/// `JSON.stringify(text).length`, counted without building the text.
+fn string_len(text: &str) -> usize {
+    let mut units = 2;
+    for &byte in text.as_bytes() {
+        units += match byte {
+            b'"' | b'\\' | b'\n' | b'\r' | b'\t' | 0x08 | 0x0c => 2,
+            // `\u00XX`
+            0x00..=0x1f => 6,
+            // A continuation byte belongs to the character before it.
+            0x80..=0xbf => 0,
+            // Four UTF-8 bytes are a surrogate pair in UTF-16.
+            0xf0..=0xff => 2,
+            _ => 1,
+        };
+    }
+    units
 }
 
 fn number_text(number: &serde_json::Number) -> String {

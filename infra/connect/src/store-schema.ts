@@ -27,8 +27,6 @@ export class HostLimitExceededError extends Error {
   }
 }
 
-export { HostLimitExceededError as HostQuotaExceededError }
-
 export class HostOwnershipConflictError extends Error {
   readonly code = 'HOST_OWNERSHIP_CONFLICT'
 

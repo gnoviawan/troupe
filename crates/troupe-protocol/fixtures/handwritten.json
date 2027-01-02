@@ -8238,5 +8238,44 @@
         ]
       }
     }
+  },
+  {
+    "file": "terminal-base64-frame.json",
+    "name": "data_base64",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/terminal_ws/output.rs",
+    "frame": {
+      "type": "data_base64",
+      "terminalId": "terminal-fixture",
+      "seq": 8,
+      "data": "ZWNobyBvaw0K/w=="
+    }
+  },
+  {
+    "file": "terminal-base64-frame.json",
+    "name": "replay_base64",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/terminal_ws/output.rs",
+    "frame": {
+      "type": "replay_base64",
+      "terminalId": "terminal-fixture",
+      "chunks": [
+        {
+          "seq": 7,
+          "data": "ZWNobyBvaw0K/w=="
+        }
+      ],
+      "gap": false,
+      "reset": true,
+      "logEpoch": "17af201e-f292-4df9-8c7d-f6b61cca93ad",
+      "latestSeq": 7,
+      "snapshot": {
+        "cwd": "/fixture/work/proj-w",
+        "gitBranch": "main",
+        "gitStatus": null,
+        "exitCode": null,
+        "exited": false
+      }
+    }
   }
 ]

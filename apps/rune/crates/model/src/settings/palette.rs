@@ -8,7 +8,6 @@ use troupe_fuzzy::command_score;
 
 /// This device's recent commands (a device key).
 pub const RECENT_KEY: &str = "settings/recent-commands";
-pub const PINNED_KEY: &str = "settings/pinned-commands";
 const MAX_RECENT: usize = 5;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

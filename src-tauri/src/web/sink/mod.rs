@@ -413,14 +413,6 @@ impl WsRelaySink {
         &self.presence
     }
 
-    /// Create a live relay sink with a custom per-session event-log capacity and
-    /// the default per-subscription channel capacity. Used by
-    /// `termul-server` to thread `ServerConfig::event_log_capacity`.
-    #[must_use]
-    pub fn with_log_capacity(event_log_capacity: usize) -> Self {
-        Self::with_capacity(event_log_capacity, DEFAULT_CLIENT_QUEUE_CAPACITY)
-    }
-
     #[must_use]
     pub fn with_persistence(
         event_log_capacity: usize,

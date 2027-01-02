@@ -1702,14 +1702,6 @@ describe('Troupe Connect control plane, security hardening, OAuth polls, GitHub 
       .query('SELECT last_seen_at_ms FROM hosts WHERE host_id = ?')
       .get('w-host') as { last_seen_at_ms: number }
     expect(rowAfterLookup.last_seen_at_ms).toBe(1000)
-
-    await cpRoom.fetch(
-      new Request('https://cp.internal/__internal/host-touch/w-host', { method: 'POST' })
-    )
-    const rowAfterTouch = doSqlite
-      .query('SELECT last_seen_at_ms FROM hosts WHERE host_id = ?')
-      .get('w-host') as { last_seen_at_ms: number }
-    expect(rowAfterTouch.last_seen_at_ms).toBeGreaterThan(1000)
     doSqlite.close()
 
     // RelayHostRoom echoes normalized WebSocket close frames

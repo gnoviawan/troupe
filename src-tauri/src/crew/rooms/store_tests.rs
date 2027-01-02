@@ -412,23 +412,39 @@ fn a_message_is_kept_as_long_as_one_of_its_turns() {
     assert!(store.entries(&ids).unwrap().is_empty());
 }
 
+/// Adds `count` turns whose member passed on `message`.
+fn pass_on(store: &RoomStore, message: &str, count: i64) {
+    let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+         INSERT INTO entry (id, rev, kind, group_id, request_id, member_id, member_name, hire,
+             cause, state, may_pass, quiet, created_at)
+         SELECT ?3 || '-' || i, 0, 'turn', ?2, ?3, 'ana', 'ANA', 1,
+             'message', 'done', 1, 1, 1 FROM n";
+    let db = store.db.lock();
+    db.execute(sql, params![count, GROUP, message]).unwrap();
+}
+
+/// People see it on the message.
+#[test]
+fn a_reaction_stays_when_the_quiet_turns_around_it_go() {
+    let (store, _dir) = store();
+    fill(&store, 9);
+    pass_on(&store, "old-9", MAX_QUIET + 5);
+    let react = "UPDATE entry SET reaction = '👍' WHERE id = 'old-9-1'";
+    store.db.lock().execute(react, []).unwrap();
+    post(&store, "New", &[], 2);
+    assert!(store.turn("old-9-1").unwrap().is_some());
+    assert!(store.turn("old-9-5").unwrap().is_none());
+    assert!(store.turn("old-9-6").unwrap().is_some());
+}
+
 /// Nobody sees a quiet turn, so it takes no room from what people wrote.
 #[test]
 fn quiet_turns_push_no_message_out() {
     let (store, _dir) = store();
     let first = post(&store, "First", &[], 1);
     fill(&store, MAX_ENTRIES - 2);
-    let pass_on = |message: &str, count: i64| {
-        let sql = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
-             INSERT INTO entry (id, rev, kind, group_id, request_id, member_id, member_name, hire,
-                 cause, state, may_pass, quiet, created_at)
-             SELECT ?3 || '-' || i, 0, 'turn', ?2, ?3, 'ana', 'ANA', 1,
-                 'message', 'done', 1, 1, 1 FROM n";
-        let db = store.db.lock();
-        db.execute(sql, params![count, GROUP, message]).unwrap();
-    };
-    pass_on("old-9", MAX_QUIET + 5);
-    pass_on("old-1", 1);
+    pass_on(&store, "old-9", MAX_QUIET + 5);
+    pass_on(&store, "old-1", 1);
     let count = |which: &str| -> i64 {
         let sql = format!("SELECT COUNT(*) FROM entry WHERE {which}");
         store

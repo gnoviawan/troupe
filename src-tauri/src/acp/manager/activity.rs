@@ -60,22 +60,6 @@ impl AcpManager {
         }
         Ok(activity)
     }
-
-    /// Probe every live agent: `(agent id, activity)` with the `last_active_at`
-    /// stamp. An agent whose driver vanished between listing and probing is
-    /// skipped (it is already gone).
-    pub async fn list_agent_activity(&self) -> Vec<(AgentId, AgentActivity)> {
-        let mut out = Vec::new();
-        for agent_id in self.list_agents() {
-            match self.agent_activity(&agent_id).await {
-                Ok(activity) => out.push((agent_id, activity)),
-                Err(error) => {
-                    log::debug!("[acp] activity probe skipped agent {agent_id}: {error}");
-                }
-            }
-        }
-        out
-    }
 }
 
 /// Count the parent's unsettled runs as evidence and let a newer sub-agent

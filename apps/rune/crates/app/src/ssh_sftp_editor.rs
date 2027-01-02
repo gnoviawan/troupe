@@ -155,23 +155,29 @@ impl State {
         content: String,
         failed: Option<(String, String)>,
     ) {
-        self.ssh.file_saving = false;
+        // The file may have been closed, and another opened, while the write was out.
+        let open = self
+            .ssh
+            .model
+            .editing_file
+            .as_mut()
+            .filter(|f| f.connection_id == conn && f.path == path);
+        let is_open = open.is_some();
+        if is_open {
+            self.ssh.file_saving = false;
+        }
         match failed {
             Some((_, message)) => {
                 log::warn!("[ssh] remote file save failed for {}", sftp::local_file_name(&path));
                 self.toast_error("Couldn't save the file", &message);
             }
             None => {
-                if let Some(file) = self
-                    .ssh
-                    .model
-                    .editing_file
-                    .as_mut()
-                    .filter(|f| f.connection_id == conn && f.path == path)
-                {
+                if let Some(file) = open {
                     file.original_content = content;
                 }
-                self.close(UNSAVED_FILE);
+                if is_open {
+                    self.close(UNSAVED_FILE);
+                }
                 self.toasts.push(
                     self.now,
                     ToastKind::Success,

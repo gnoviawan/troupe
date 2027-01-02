@@ -44,17 +44,14 @@ fn user_urls(text: &str, out: &mut BTreeSet<String>) {
 fn message_urls(message: &ChatMessage, text: &str, out: &mut BTreeSet<String>) {
     match message.role {
         Role::User => user_urls(text, out),
-        Role::Agent if !message.streaming => {
-            out.extend(bare_urls(&ui::markdown::agent_prose(text, false)));
-        }
-        _ => {}
+        _ => out.extend(bare_urls(&ui::markdown::agent_prose(text, false))),
     }
 }
 
 /// A small FNV-1a content version. Scanning the bytes is linear and cheap; the
 /// expensive Markdown parse runs only when this version changes.
-fn content_version(text: &str, streaming: bool) -> u64 {
-    let mut hash = 0xcbf29ce484222325_u64 ^ u64::from(streaming);
+fn content_version(text: &str) -> u64 {
+    let mut hash = 0xcbf29ce484222325_u64;
     for byte in text.as_bytes() {
         hash ^= u64::from(*byte);
         hash = hash.wrapping_mul(0x100000001b3);
@@ -101,18 +98,30 @@ impl LinkScan {
     /// same id, text and streaming state is a cache hit and parses nothing, but
     /// still reports the message's links as currently rendered.
     pub(crate) fn scan_message(&mut self, session: &str, message: &ChatMessage, visible: bool) -> Vec<String> {
-        let text = message_text(message);
-        let version = content_version(&text, message.streaming);
         let key = (session.to_owned(), message.id.clone());
+        // Only these have links to resolve. An answer that still grows is not read for each update.
+        let settled = match message.role {
+            Role::User => true,
+            Role::Agent => !message.streaming,
+            Role::Thought => false,
+        };
+        if !settled {
+            self.entries.remove(&key);
+            if visible {
+                self.reports += 1;
+                self.rendered_keys.insert(key);
+            }
+            return Vec::new();
+        }
+        let text = message_text(message);
+        let version = content_version(&text);
         let urls = if self.entries.get(&key).is_some_and(|entry| entry.version == version) {
             self.entries[&key].urls.clone()
         } else {
             let mut urls = BTreeSet::new();
             message_urls(message, &text, &mut urls);
             #[cfg(test)]
-            if matches!(message.role, Role::User) || matches!(message.role, Role::Agent if !message.streaming) {
-                self.parsed += 1;
-            }
+            (self.parsed += 1);
             self.entries.insert(key.clone(), ScanEntry { version, urls: urls.clone() });
             urls
         };

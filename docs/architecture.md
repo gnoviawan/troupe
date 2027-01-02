@@ -170,7 +170,7 @@ This is a key architectural boundary: components are expected to use adapters, n
 
 ### 2. Tauri Commands Layer
 
-`src-tauri/src/commands.rs` exposes a typed command surface for:
+`src-tauri/src/commands/` exposes a typed command surface for:
 
 - terminal spawn/write/resize/kill/query operations
 - browser tab creation/navigation/show/hide/destroy and annotation actions
@@ -182,7 +182,7 @@ The command layer standardizes responses using an `IpcResult<T>` pattern.
 
 Core files:
 
-- `src-tauri/src/pty/manager.rs`
+- `src-tauri/src/pty/manager/`
 - `src-tauri/src/pty/windows.rs`
 - `src-tauri/src/pty/mod.rs`
 
@@ -449,8 +449,8 @@ The server has two halves, in `src-tauri/src/acp/host_mcp/`. The parent half is 
 1. `src/renderer/components/terminal/ConnectedTerminal.tsx`
 2. `src/renderer/stores/terminal-store.ts`
 3. `src/renderer/lib/tauri-terminal-api.ts`
-4. `src-tauri/src/commands.rs`
-5. `src-tauri/src/pty/manager.rs`
+4. `src-tauri/src/commands/`
+5. `src-tauri/src/pty/manager/`
 
 ### Browser/annotation work
 1. `src/renderer/components/browser/BrowserPanel.tsx`

@@ -4,7 +4,6 @@ import {
   HostKeyConflictError,
   HostLimitExceededError,
   HostOwnershipConflictError,
-  HostQuotaExceededError,
   type SqlDriver,
   type SqlParam,
   type UpsertHostInput
@@ -15,7 +14,6 @@ export {
   HostKeyConflictError,
   HostLimitExceededError,
   HostOwnershipConflictError,
-  HostQuotaExceededError,
   type SqlDriver,
   type SqlParam,
   type UpsertHostInput

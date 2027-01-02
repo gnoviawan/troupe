@@ -65,7 +65,7 @@ const fn said(rating: Rating) -> Rating {
 /// for is missing here: `plan` of Antigravity, Copilot and Cursor, which say
 /// nothing about commands, and of Claude, where the agent may judge them itself
 /// (`useAutoModeDuringPlan`).
-static AGENT_MODES: [(&str, &[(&str, Rating)]); 11] = [
+static AGENT_MODES: [(&str, &[(&str, Rating)]); 12] = [
     ("antigravity-acp", &[("default", said(acts(ASKS))), ("accept-edits", acts(PARTLY))]),
     ("claude-acp", &[
         ("default", said(acts(ASKS))), ("acceptEdits", acts(PARTLY)), ("auto", acts(SELF_REVIEW)),
@@ -88,6 +88,11 @@ static AGENT_MODES: [(&str, &[(&str, Rating)]); 11] = [
     ("goose", &[
         ("approve", acts(ASKS)), ("smart_approve", acts(SELF_REVIEW)), ("auto", acts(NEVER_ASKS)),
         ("chat", ANSWERS),
+    ]),
+    // The modes `vendor::grok_modes` offers. Saved allow rules still apply.
+    ("grok-build", &[
+        ("default", acts(ASKS)), ("auto", acts(SELF_REVIEW)),
+        ("bypassPermissions", acts(NEVER_ASKS)),
     ]),
     // Commands that only read run, all others are refused or asked about.
     ("kilo", &[("ask", ANSWERS), ("plan", ANSWERS)]),

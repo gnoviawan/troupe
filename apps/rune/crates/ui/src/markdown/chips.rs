@@ -46,9 +46,27 @@ pub fn rewrite_chips(
     resolve: bool,
     lookup: &mut dyn FnMut(&str, bool) -> Option<LinkChipView>,
 ) -> String {
+    if !may_have_web_url(src) {
+        return src.to_owned();
+    }
+    rewrite_all(src, resolve, lookup)
+}
+
+/// [`rewrite_chips`] for a text that may hold a web URL.
+pub(super) fn rewrite_all(src: &str, resolve: bool, lookup: &mut dyn FnMut(&str, bool) -> Option<LinkChipView>) -> String {
     let mut replacements = Vec::new();
     parser_replacements(src, resolve, lookup, &mut replacements);
     apply_replacements(src, replacements)
+}
+
+/// Whether `src` can hold a web address at all: one begins with `http` or `www.`. In a link's
+/// destination an entity can stand for a letter, and a tab between angle brackets is skipped.
+fn may_have_web_url(src: &str) -> bool {
+    let bytes = src.as_bytes();
+    let ends = |at: usize, word: &[u8]| at >= word.len() && bytes[at - word.len()..at].eq_ignore_ascii_case(word);
+    memchr::memchr3_iter(b'p', b'P', b'.', bytes).any(|at| if bytes[at] == b'.' { ends(at, b"www") } else { ends(at, b"htt") })
+        || src.contains('&')
+        || src.contains('\t') && src.contains('<')
 }
 
 /// Every bare web URL prose would chip. Streaming replies are complete lines

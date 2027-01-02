@@ -1,0 +1,230 @@
+{
+ "initialize": {
+  "protocolVersion": 1,
+  "agentCapabilities": {
+   "loadSession": true,
+   "mcpCapabilities": {
+    "http": true,
+    "sse": true
+   },
+   "promptCapabilities": {
+    "audio": false,
+    "embeddedContext": false,
+    "image": true
+   },
+   "sessionCapabilities": {
+    "list": {}
+   }
+  },
+  "authMethods": [
+   {
+    "id": "cursor_login",
+    "name": "Cursor Login",
+    "description": "Authenticate using existing Cursor login credentials. Run 'agent login' first if not logged in."
+   }
+  ]
+ },
+ "session": {
+  "sessionId": "cur-1",
+  "modes": {
+   "currentModeId": "agent",
+   "availableModes": [
+    {
+     "id": "agent",
+     "name": "Agent",
+     "description": "Full agent capabilities with tool access"
+    },
+    {
+     "id": "plan",
+     "name": "Plan",
+     "description": "Read-only mode for planning and designing before implementation"
+    },
+    {
+     "id": "ask",
+     "name": "Ask",
+     "description": "Q&A mode - no edits or command execution"
+    }
+   ]
+  },
+  "models": {
+   "currentModelId": "mock-model",
+   "availableModels": []
+  },
+  "configOptions": [
+   {
+    "id": "mode",
+    "name": "Mode",
+    "description": "Controls how the agent executes tasks",
+    "category": "mode",
+    "type": "select",
+    "currentValue": "agent",
+    "options": [
+     {
+      "value": "agent",
+      "name": "Agent",
+      "description": "Full agent capabilities with tool access"
+     },
+     {
+      "value": "plan",
+      "name": "Plan",
+      "description": "Read-only mode for planning and designing before implementation"
+     },
+     {
+      "value": "ask",
+      "name": "Ask",
+      "description": "Q&A mode - no edits or command execution"
+     }
+    ]
+   },
+   {
+    "id": "model",
+    "name": "Model",
+    "description": "Controls which model is used for responses",
+    "category": "model",
+    "type": "select",
+    "currentValue": "mock-model",
+    "options": []
+   }
+  ]
+ },
+ "error_chunk": {
+  "sessionUpdate": "agent_message_chunk",
+  "content": {
+   "type": "text",
+   "text": "\n\nError: RetriableError: [internal] Protocol error"
+  }
+ },
+ "trust_error": {
+  "code": -32600,
+  "message": "Invalid request: Workspace Trust Required: /work/proj is not trusted. Run 'agent' in this folder interactively to decide, or start the ACP server with --trust, --yolo, or -f if you trust it.",
+  "data": {
+   "workspacePath": "/work/proj"
+  }
+ },
+ "_source": "Recorded from cursor-agent 2026.12.29 against a local fake backend. The extension requests follow the shapes in its ACP code.",
+ "ask_question": {
+  "toolCallId": "t-ask",
+  "title": "Setup",
+  "questions": [
+   {
+    "id": "q1",
+    "prompt": "Which db?",
+    "options": [
+     {
+      "id": "o1",
+      "label": "Postgres"
+     },
+     {
+      "id": "o2",
+      "label": "MySQL"
+     }
+    ],
+    "allowMultiple": false
+   },
+   {
+    "id": "q2",
+    "prompt": "Which extras?",
+    "options": [
+     {
+      "id": "a",
+      "label": "Cache"
+     },
+     {
+      "id": "b",
+      "label": "Queue"
+     }
+    ],
+    "allowMultiple": true
+   }
+  ]
+ },
+ "create_plan": {
+  "toolCallId": "t-plan",
+  "name": "Add auth",
+  "overview": "Add sign-in",
+  "plan": "# Add auth\n\n- step one",
+  "todos": [
+   {
+    "id": "1",
+    "content": "step one",
+    "status": "pending"
+   }
+  ],
+  "isProject": false
+ },
+ "todo_call": {
+  "sessionUpdate": "tool_call",
+  "toolCallId": "t-todo",
+  "title": "Update TODOs: One",
+  "kind": "other",
+  "status": "pending",
+  "rawInput": {
+   "_toolName": "updateTodos",
+   "todos": [
+    {
+     "id": "1",
+     "content": "One",
+     "status": "TODO_STATUS_IN_PROGRESS"
+    },
+    {
+     "id": "2",
+     "content": "Two",
+     "status": "TODO_STATUS_PENDING"
+    }
+   ]
+  }
+ },
+ "update_todos": {
+  "toolCallId": "t-todo",
+  "todos": [
+   {
+    "id": "1",
+    "content": "One",
+    "status": "in_progress"
+   },
+   {
+    "id": "2",
+    "content": "Two",
+    "status": "pending"
+   }
+  ],
+  "merge": false
+ },
+ "merge_todos": {
+  "toolCallId": "t-todo2",
+  "todos": [
+   {
+    "id": "1",
+    "content": "One",
+    "status": "completed"
+   }
+  ],
+  "merge": true
+ },
+ "subagent_spawned": {
+  "sessionUpdate": "subagent_spawned",
+  "subagentSessionId": "agent-9",
+  "name": "explore",
+  "task": "Find the refresh code",
+  "capabilities": {},
+  "_meta": {
+   "cursor": {
+    "toolCallId": "t-task",
+    "agentId": "agent-9",
+    "model": "mock-model"
+   }
+  }
+ },
+ "subagent_done": {
+  "sessionUpdate": "subagent_state_update",
+  "subagentSessionId": "agent-9",
+  "state": "completed",
+  "_meta": {
+   "cursor": {
+    "toolCallId": "t-task",
+    "agentId": "agent-9",
+    "model": "mock-model"
+   }
+  }
+ }
+}

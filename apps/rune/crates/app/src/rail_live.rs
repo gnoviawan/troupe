@@ -349,11 +349,6 @@ impl State {
         self.session.chat.acp.session_index.iter().find(of).or_else(|| self.rail.listed.iter().find(of))
     }
 
-    /// The chat's agents in run order (the index's `agents`, consecutive repeats folded).
-    pub(crate) fn chat_agents(&self, session_id: &str) -> Vec<String> {
-        chat_agents_in(self.index_entry(session_id))
-    }
-
     /// A row's agents: a switched conversation's sequence across its sessions
     /// (`mergedAgentSequence`, a member without `agents` counting its `agentConfigId`) when
     /// that names two or more, else the newest session's.

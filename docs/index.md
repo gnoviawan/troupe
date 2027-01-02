@@ -35,9 +35,20 @@ Troupe is a project-aware desktop terminal workspace built with Tauri 2. It comb
 - [Canvas](./canvas.md) - The built-in figcraft design editor: documents, lifecycle, persistence, access control, agent gateway and the pinned bundle
 - [Computer Use (Troupe Comu)](./comu.md) - Local desktop computer use for ACP agents: per-app consent, self-target guard, virtual agent cursor, OS permissions, `comu_*` MCP tools, and pinned Cua driver engine
 
-### Optional / Conditional Documentation
+## Rune Client
 
-- [Data Models](./data-models.md) _(To be generated)_
+- [Rune decisions](./rune/decisions.md) - Answers to the open questions of the Rune migration, with measurements
+- [The ACP chat model in Rust](./rune/acp-model.md) - Map from the TypeScript `acp-store` to `apps/rune/crates/model/src/acp/`
+- [Browser host on the server](./rune/browser-host.md) - Design of the server-hosted browser for the Rune clients
+- [Rune UI audit, December 2026](./audits/rune-ui-audit-2026-12.md) - UI audit of the Rune web client
+
+## Quality
+
+- [Bug catalog](./quality/bug-catalog.md) - Every fixed bug and the test that guards it
+- [Invariants](./quality/invariants.md) - Rules that must always hold, and how each one is checked
+- [Speed baselines](./quality/perf-baselines.md) - Measured speed of the Rune desktop app and `troupe-server`
+- [Speed targets](./quality/perf-targets.md) - Target and limit for each baseline
+- [OpenCode baseline](./perf-opencode-baseline-2026-12-16.md) - Cold start and streaming measurements
 
 ## Existing Documentation
 
@@ -49,7 +60,15 @@ Troupe is a project-aware desktop terminal workspace built with Tauri 2. It comb
 - [Sidebar V2 handoff](./design/sidebar-v2-handoff.md) - Shell Rail with chats under the open project, collapsed rail and hover panels, tool strip and right panel; spec and checklist (P1 to P5)
 - [Composer V2 handoff](./design/composer-v2-handoff.md) - Composer V2 (desktop and phone), phone sheets, status rail counts, long-text rules (`fade-end`); design-only spec and checklist
 - [In-Chat Agent Switch](./in-chat-agent-switch.md) - Mid-conversation agent switching with context handoff, busy behavior, and reopen resolution
+- [Architecture decision records](./adr/README.md) - Index of all ADRs
 - [ADR-0004: Claude accounts use linked config directories](./adr/0004-claude-accounts-linked-config-dirs.md) - Per-account `CLAUDE_CONFIG_DIR` with shared history, settings, and skills; spike results
+- [ADR-0005: Selection contexts are sent as leading quote blocks](./adr/0005-selection-context-prompt-format.md) - Prompt format of selection contexts
+- [ADR-0006: Quick chats use a host-owned folder and an explicit kind](./adr/0006-quick-chats.md) - Storage and identity of quick chats
+- [ACP Agent Plan Compliance](./acp-agent-plan-compliance.md) - How Troupe handles ACP plans, and an audit of the bundled agents
+- [Remote access evidence](./remote-access-evidence.md) - What remote access can do and how each part was proven
+- [Status rail handoff](./design/status-rail-handoff.md) - Historical plan; the agents tray replaced the status rail
+- [Preferences redesign handoff](./preferences-redesign-handoff.md) - Pointer to the full-window Settings plan that replaced it
+- [Feature specs](./pocket/spec/) - Specs and plans for larger features
 - [QA Report 2026-09-15](./qa-report-2026-09-15.md) - termul-server e2e: protocol, ACP UI, persistence (auth/posture findings)
 - [QA Report 2026-09-16](./qa-report-2026-09-16-termul-server-e2e.md) - Combined e2e + mobile UX design audit: WebGL-DPR, editor-save, nav-trap, touch-target findings; merged fix plan
 - [PR Template](../.github/PULL_REQUEST_TEMPLATE.md) - Pull request guidance
