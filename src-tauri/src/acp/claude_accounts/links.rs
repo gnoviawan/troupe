@@ -19,6 +19,8 @@ pub const SHARED_DIRS: &[&str] = &[
     "file-history",
     "agents",
     "commands",
+    "output-styles",
+    "workflows",
 ];
 
 /// Shared files. A missing one is skipped: a link to a missing target would

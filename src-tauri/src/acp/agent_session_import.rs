@@ -175,6 +175,7 @@ where
         worktree_branch: present(request.worktree_branch),
         ..Default::default()
     };
+    crate::acp::vendor::claude_trust::before_import(&request.agent_id.0, &cwd);
     let registered = persistence
         .register_unfinished_import(registration, created_at, request.title)
         .await

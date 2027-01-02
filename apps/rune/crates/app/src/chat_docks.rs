@@ -72,7 +72,7 @@ fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool)
         child,
         glyph: (lenses().agent_glyph)(s, t, &child.agent_id, child.config_id.as_deref(), Some(&child.name), 14.0),
     });
-    let card = ui::chat::approvals::permission_prompt(t, request, asking, phone, lenses());
+    let card = ui::chat::approvals::permission_prompt_with(t, request, asking, phone, lenses(), Some(|s: &mut State, url: &str| s.request_link_open(url)));
     // The one card that gives way in a window too short for it: its details scroll.
     Some(col().key(format!("permission-dock-{session_id}")).w_full().shrink().min_h(0.0).child(card))
 }

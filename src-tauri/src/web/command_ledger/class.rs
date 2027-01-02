@@ -195,6 +195,8 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
         "import_agent_session",
         CommandClass::command(Replay::Payload),
     ),
+    // The fork carries the commandId, so a resend finds it.
+    ("fork_session", CommandClass::create()),
     ("spawn_agent", CommandClass::create()),
     ("list_claude_accounts", CommandClass::read()),
     ("list_claude_usage", CommandClass::read()),
@@ -420,6 +422,7 @@ pub fn class_of(request_type: &str) -> Option<(&'static str, CommandClass)> {
 fn identifying_fields(request_type: &str) -> &'static [&'static str] {
     match request_type {
         "create_session" => &["agentId", "cwd", "projectId", "kind"],
+        "fork_session" => &["sessionId", "beforeMessageId"],
         "rename_session" => &["sessionId"],
         "spawn_agent" => &[
             "config.name",

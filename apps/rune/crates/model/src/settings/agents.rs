@@ -435,6 +435,18 @@ fn managed_npm(agent_id: &str) -> Option<ManagedNpm> {
     })
 }
 
+/// `runtime_launcher` of a Claude entry the host installs as its standalone executable.
+pub const STANDALONE_LAUNCHER: &str = "standalone";
+
+/// Whether the host offers Claude as the standalone executable: it lists a binary and asks
+/// for no runtime.
+#[must_use]
+pub fn is_standalone_claude(agent: &Value) -> bool {
+    agent.get("id").and_then(Value::as_str).is_some_and(is_managed_npm)
+        && agent.get("runtimeRequirements").and_then(Value::as_array).is_some_and(Vec::is_empty)
+        && agent.pointer("/distribution/binary").is_some_and(Value::is_object)
+}
+
 /// Whether the host installs `agent_id` via its pinned managed-npm flow rather than an archive target.
 #[must_use]
 pub fn is_managed_npm(agent_id: &str) -> bool {
@@ -479,6 +491,9 @@ fn catalog_agent<'a>(catalog: Option<&'a Value>, id: &str) -> Option<&'a Value> 
 /// The pinned npm package a managed install takes.
 fn managed_package(entry: &SupportedEntry, catalog: Option<&Value>) -> Option<String> {
     managed_npm(&entry.id)?;
+    if catalog_agent(catalog, &entry.id).is_some_and(is_standalone_claude) {
+        return None;
+    }
     catalog_agent(catalog, &entry.id)?.pointer("/distribution/npx/package").and_then(Value::as_str).map(str::to_owned)
 }
 

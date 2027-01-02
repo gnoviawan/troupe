@@ -123,10 +123,11 @@ pub fn resolve_catalog_entries(
                 Some("manual-install") => AgentStatus::ManualInstall,
                 _ => AgentStatus::Unavailable,
             };
+            let standalone = crate::settings::agents::is_standalone_claude(agent);
             let runtime_launcher = agent
                 .pointer("/distribution/npx/package")
                 .and_then(Value::as_str)
-                .map(|_| "npx".to_owned())
+                .map(|_| if standalone { crate::settings::agents::STANDALONE_LAUNCHER } else { "npx" }.to_owned())
                 .or_else(|| {
                     agent
                         .pointer("/distribution/uvx/package")

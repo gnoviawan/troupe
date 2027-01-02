@@ -32,6 +32,8 @@ const BACKGROUND_AGENTS_RUNNING: &str = "Background agents are still running. Wa
 pub(crate) enum Kind {
     Reload,
     Retry,
+    /// The agent lost the session before it took a prompt (`lost_session`).
+    Recover,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -142,7 +144,7 @@ impl State {
     /// A Retry of the crashed chat is running (`inFlightCrashedRetries`).
     #[must_use]
     pub fn is_retrying_crashed(&self, session_id: &str) -> bool {
-        self.book.restarts.runs.get(session_id).is_some_and(|run| run.kind == Kind::Retry)
+        self.book.restarts.runs.get(session_id).is_some_and(|run| run.kind != Kind::Reload)
     }
 
     /// The background agents and commands still running in the chat, which a reload stops
@@ -331,7 +333,7 @@ impl State {
         }
         match run.kind {
             Kind::Reload => self.cancel_running_subagents(std::slice::from_ref(&session_id), run.started, fx),
-            Kind::Retry => {
+            Kind::Retry | Kind::Recover => {
                 self.suppress_queue_flush.insert(session_id.clone(), Value::Bool(true));
             }
         }
@@ -378,6 +380,9 @@ impl State {
                     None if reopened => fx.push(Effect::info(SOURCE, "Reloaded a chat".into())),
                     None => {}
                 },
+                Kind::Recover => {
+                    self.recovered(&session_id, run, error.map(|error| error.message), env, fx);
+                }
                 Kind::Retry => {
                     let continued = run.superseded || self.book.restarts.continued.contains(&session_id);
                     // Also when the reopen failed: the prompt must not leave the screen.
@@ -427,6 +432,9 @@ fn can_reopen(capabilities: &Value) -> bool {
     capabilities.pointer("/sessionCapabilities/resume").is_some_and(|resume| !resume.is_null())
         || capabilities.get("loadSession") == Some(&Value::Bool(true))
 }
+
+#[path = "lost_session.rs"]
+pub(crate) mod lost_session;
 
 #[cfg(test)]
 impl super::Book {

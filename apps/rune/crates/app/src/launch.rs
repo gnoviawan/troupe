@@ -133,7 +133,11 @@ impl State {
         let doc = field::doc_of(&draft.edit);
         // A skill pill keeps only its name in the field: its path comes from the skills list.
         let skills = self.skill_paths(host);
-        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &draft.attachments) {
+        let attachments = match self.attachments_for_send(host, &draft.attachments) {
+            Ok(attachments) => attachments,
+            Err(why) => return self.toast_error(why, ""),
+        };
+        let send = match ui::composer::compose(&doc, &skills, chats.as_ref(), &attachments) {
             Ok(Some(send)) => send,
             Ok(None) => return,
             Err(e) => {
@@ -348,6 +352,7 @@ impl State {
     /// Starts the launch's agent once its checkout is ready.
     pub(crate) fn launch_spawn(&mut self) {
         let Some(spawn) = self.session.composer.launching.as_ref().map(|l| l.spawn.clone()) else { return };
+        let spawn = self.with_project_env(spawn, true);
         self.command(WsRequestType::SpawnAgent, spawn, Pending::LaunchSpawn(self.session.composer.launch_seq));
     }
 
@@ -417,6 +422,7 @@ impl State {
 
     fn launch_failed(&mut self, step: &str, e: &WsError) {
         log::warn!("[launch] {step} failed: {}: {}", e.code, e.message);
+        self.note_claude_signed_out(e);
         // The chat stays with a banner and Retry (`finalizeChatLaunch`'s catch); only a launch
         // with nowhere to keep it (a hand-off, a chat started again in place) rolls back.
         if let Some(launch) = self.session.composer.launching.clone()
@@ -524,7 +530,7 @@ impl State {
         } else if sends_block(&launch.send, "resource") && !takes("embeddedContext") {
             Some(crate::composer_agents::NO_EMBED)
         } else {
-            None
+            ui::composer::attach_claude::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config"))
         };
         if let Some(refusal) = refusal {
             log::warn!("[launch] {agent_id} takes none of the draft's attachments; the draft stays");
@@ -543,7 +549,8 @@ impl State {
             self.toasts.push(self.now, ui::overlay::ToastKind::Warning, model::acp::MCP_SKIPPED, Some(&detail));
         }
         // `kind: "quick"` asks the host for the chat's folder; the client sends none.
-        let create = create_payload(&agent_id, &launch, &servers);
+        let mut create = create_payload(&agent_id, &launch, &servers);
+        self.offer_trust_question(&mut create, Some(&launch.config_id));
         self.command(WsRequestType::CreateSession, create, Pending::LaunchSession(agent_id, self.session.composer.launch_seq, servers));
     }
 
@@ -594,6 +601,13 @@ impl State {
     fn claim_warm_chat(&mut self, launch: &Launch) -> Option<(String, String)> {
         let key = model::acp::State::prepare_key(&launch.config_id, &launch.cwd);
         let warm = self.session.chat.acp.prepared_sessions.get(&key)?;
+        if !self.agent_auth.trust.none_held_back() {
+            let warm = warm.clone();
+            if self.pass_over_held_back(&key, &warm) {
+                return None;
+            }
+        }
+        let warm = self.session.chat.acp.prepared_sessions.get(&key)?;
         let agent_id = self.session.chat.acp.sessions.get(warm)?.agent_id.clone();
         let takes = |name: &str| {
             self.session.chat
@@ -604,7 +618,10 @@ impl State {
                 .and_then(Value::as_bool)
                 == Some(true)
         };
-        if (sends_block(&launch.send, "image") && !takes("image")) || (sends_block(&launch.send, "resource") && !takes("embeddedContext")) {
+        if (sends_block(&launch.send, "image") && !takes("image"))
+            || (sends_block(&launch.send, "resource") && !takes("embeddedContext"))
+            || ui::composer::attach_claude::launch_refusal(&launch.send, &launch.config_id, launch.spawn.get("config")).is_some()
+        {
             log::info!("[launch] the warm agent {agent_id} takes none of the draft's attachments; starting another");
             return None;
         }
@@ -759,7 +776,8 @@ impl State {
         let doc = field::doc_of(&draft.edit);
         let chats = self.session.composer.launch_chats.as_ref();
         let skills = self.skill_paths(&host);
-        Ok(ui::composer::compose(&doc, &skills, chats, &draft.attachments).ok().flatten())
+        let attachments = self.attachments_for_send(&host, &draft.attachments).map_err(|_| ())?;
+        Ok(ui::composer::compose(&doc, &skills, chats, &attachments).ok().flatten())
     }
 }
 

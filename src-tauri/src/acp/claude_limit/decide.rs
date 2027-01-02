@@ -20,15 +20,14 @@ pub struct Candidate {
     pub percent: Option<f64>,
 }
 
-/// Ready accounts with room left, least used first. An account with an
-/// unknown usage counts as unused.
+/// Ready accounts with room left, least used first. Accounts with an unknown
+/// usage come after those known to have room.
 #[must_use]
 pub fn rank_alternatives(candidates: &[Candidate]) -> Vec<String> {
     let mut ranked: Vec<(&str, f64)> = candidates
         .iter()
-        .filter(|c| c.ready)
-        .map(|c| (c.account_id.as_str(), c.percent.unwrap_or(0.0)))
-        .filter(|(_, percent)| *percent < 100.0)
+        .filter(|c| c.ready && c.percent.is_none_or(|percent| percent < 100.0))
+        .map(|c| (c.account_id.as_str(), c.percent.unwrap_or(f64::INFINITY)))
         .collect();
     ranked.sort_by(|a, b| a.1.total_cmp(&b.1));
     ranked.into_iter().map(|(id, _)| id.to_string()).collect()

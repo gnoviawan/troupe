@@ -8,24 +8,70 @@
  * same key.
  */
 
-import type { AgentId, SessionId } from '@/lib/acp-api'
+import type { AgentId, ElicitationCancelledEvent, SessionId } from '@/lib/acp-api'
 import { logFrontendError } from '@/lib/log-api'
+import { noteRequestClosed } from './pending-permission-sync'
 import { parseSubagent } from './subagent-lifecycle'
 import type { AcpState } from './types'
 
 type PromptKeys = 'pendingPermissions' | 'pendingQuestions' | 'pendingElicitations'
 
-/** Remove the pending prompts `agentId` raised in `sessionId`. */
+/** Remove the pending prompts `agentId` raised in `sessionId`, except those `keep` names. */
 export function dropAgentPromptsInSession<T extends { sessionId: SessionId; agentId: AgentId }>(
+  pending: Record<string, T>,
+  sessionId: SessionId,
+  agentId: AgentId,
+  keep?: (id: string) => boolean
+): Record<string, T> {
+  const next = { ...pending }
+  for (const id of Object.keys(next)) {
+    if (next[id].sessionId === sessionId && next[id].agentId === agentId && !keep?.(id)) {
+      delete next[id]
+    }
+  }
+  return next
+}
+
+/**
+ * Prompts of native subagents (`subagentId`), oldest first. The host announces
+ * the end of each, so a turn end leaves them. A mark outlives its prompt while
+ * an answer is on its way.
+ */
+const nativeChildPrompts = new Set<string>()
+const MAX_NATIVE_CHILD_PROMPTS = 256
+
+export function noteNativeChildPrompt(id: string, subagentId: string | undefined): void {
+  if (!subagentId) return
+  nativeChildPrompts.add(id)
+  if (nativeChildPrompts.size > MAX_NATIVE_CHILD_PROMPTS) {
+    for (const oldest of nativeChildPrompts) {
+      nativeChildPrompts.delete(oldest)
+      break
+    }
+  }
+}
+
+/** Remove the prompts that end with `agentId`'s turn in `sessionId`. */
+export function dropTurnPrompts<T extends { sessionId: SessionId; agentId: AgentId }>(
   pending: Record<string, T>,
   sessionId: SessionId,
   agentId: AgentId
 ): Record<string, T> {
-  const next = { ...pending }
-  for (const id of Object.keys(next)) {
-    if (next[id].sessionId === sessionId && next[id].agentId === agentId) delete next[id]
-  }
-  return next
+  return dropAgentPromptsInSession(pending, sessionId, agentId, (id) => nativeChildPrompts.has(id))
+}
+
+/** `acp:elicitation_cancelled`: drop that elicitation. */
+export function dismissCancelledElicitation(
+  set: (fn: (state: AcpState) => Partial<AcpState>) => void,
+  { requestId }: ElicitationCancelledEvent
+): void {
+  noteRequestClosed('elicitations', requestId)
+  set((s) => {
+    if (!s.pendingElicitations?.[requestId]) return {}
+    const pendingElicitations = { ...s.pendingElicitations }
+    delete pendingElicitations[requestId]
+    return { pendingElicitations }
+  })
 }
 
 /**

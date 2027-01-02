@@ -121,6 +121,22 @@
   },
   {
     "file": "ws-event.json",
+    "name": "elicitation_cancelled",
+    "_handwritten": true,
+    "source": "src-tauri/src/acp/session/child_requests.rs ElicitationCancelledEvent",
+    "frame": {
+      "sid": "sess-fixture",
+      "seq": 9,
+      "type": "elicitation_cancelled",
+      "payload": {
+        "agentId": "agent-fixture",
+        "sessionId": "sess-fixture",
+        "requestId": "elicit-fixture"
+      }
+    }
+  },
+  {
+    "file": "ws-event.json",
     "name": "permission_resolved",
     "_handwritten": true,
     "source": "src-tauri/src/acp/events.rs PermissionResolvedEvent",
@@ -5466,6 +5482,49 @@
         "gitStatus": null,
         "exitCode": null,
         "exited": false
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "fork_session",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/fork_session.rs",
+    "frame": {
+      "id": "req-fork_session",
+      "type": "fork_session",
+      "payload": {
+        "sessionId": "sess-fixture",
+        "beforeMessageId": "turn:turn-2"
+      },
+      "command_id": "cmd-fork_session"
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "fork_session",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/fork_session.rs",
+    "frame": {
+      "id": "req-fork_session",
+      "ok": true,
+      "payload": {
+        "storageKey": "6d3a2354-d760-418e-a24a-8b930bfd194c",
+        "sessionId": "forked-session",
+        "stableAgentNamespace": "config:acp-registry:claude-acp",
+        "projectId": "proj-a",
+        "cwd": "/fixture/work/proj-a",
+        "title": "Plan (fork)",
+        "titleSource": "background_generated",
+        "createdAt": 1795449265444,
+        "lastActivityAt": 1795449265444,
+        "status": "closed",
+        "messageCount": 2,
+        "toolCount": 0,
+        "lastSeq": 4,
+        "discovered": false,
+        "resumeEligible": true,
+        "logEpoch": "5d67d261-9c53-48ff-b1ad-9b36b0839eaa"
       }
     }
   }

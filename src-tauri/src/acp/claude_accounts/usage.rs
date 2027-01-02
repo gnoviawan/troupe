@@ -101,9 +101,17 @@ pub fn parse_probe_output(account_id: &str, output: &str, checked_at: i64) -> Cl
         };
     }
     let rate_limits = value.get("rate_limits").unwrap_or(&Value::Null);
+    // The login has plan limits, but Claude Code could not fetch them.
+    if rate_limits.is_null()
+        && value.get("rate_limits_available").and_then(Value::as_bool) == Some(true)
+    {
+        return ClaudeAccountUsage::error(account_id, "Claude usage could not be read", checked_at);
+    }
     let mut windows = limits_array(rate_limits);
     if windows.is_empty() {
         windows = legacy_windows(rate_limits);
+    } else {
+        super::live::add_model_scoped(&mut windows, rate_limits);
     }
     ClaudeAccountUsage {
         account_id: account_id.to_string(),
@@ -136,9 +144,11 @@ fn limits_array(rate_limits: &Value) -> Vec<ClaudeUsageWindow> {
 }
 
 /// Older SDKs: `five_hour` / `seven_day` / `seven_day_opus` / `seven_day_sonnet`
-/// objects with `utilization` (0–100) and `resets_at`.
+/// objects with `utilization` (0–100) and `resets_at`. `model_scoped` rows,
+/// when listed, stand for the per-model windows.
 fn legacy_windows(rate_limits: &Value) -> Vec<ClaudeUsageWindow> {
-    [
+    let scoped = super::live::lists_model_scoped(rate_limits);
+    let mut windows: Vec<ClaudeUsageWindow> = [
         ("five_hour", "session", "session", None),
         ("seven_day", "weekly_all", "weekly", None),
         ("seven_day_opus", "weekly_scoped", "weekly", Some("Opus")),
@@ -150,6 +160,7 @@ fn legacy_windows(rate_limits: &Value) -> Vec<ClaudeUsageWindow> {
         ),
     ]
     .into_iter()
+    .filter(|(.., scope)| !(scoped && scope.is_some()))
     .filter_map(|(key, kind, group, scope)| {
         let window = rate_limits.get(key)?;
         Some(ClaudeUsageWindow {
@@ -161,7 +172,9 @@ fn legacy_windows(rate_limits: &Value) -> Vec<ClaudeUsageWindow> {
             severity: None,
         })
     })
-    .collect()
+    .collect();
+    windows.extend(super::live::model_scoped_windows(rate_limits));
+    windows
 }
 
 /// Live plan rate-limit state that the Claude ACP adapter attaches to a
@@ -194,6 +207,11 @@ impl ClaudeRateLimit {
 #[must_use]
 pub fn claude_rate_limit(meta: Option<&serde_json::Map<String, Value>>) -> Option<ClaudeRateLimit> {
     let info = meta?.get("_claude/rateLimit")?;
+    Some(super::live::latest_blocking(rate_limit_info(info)?, info))
+}
+
+/// Read one SDK `rate_limit_event` info.
+pub(super) fn rate_limit_info(info: &Value) -> Option<ClaudeRateLimit> {
     let status = info.get("status")?.as_str()?.to_string();
     let overage_allowed = matches!(
         info.get("overageStatus").and_then(Value::as_str),
@@ -255,3 +273,5 @@ fn sanitize_message(message: &str) -> String {
 #[cfg(test)]
 #[path = "usage_tests.rs"]
 mod tests;
+
+pub mod auth;

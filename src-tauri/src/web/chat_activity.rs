@@ -129,6 +129,7 @@ impl ActivityEvent {
             | "permission_resolved"
             | "question_request"
             | "elicitation_request"
+            | "elicitation_cancelled"
             | "question_cancelled"
             | "mcp_install_request"
             | "mcp_install_resolved" => Some(Self::Prompt {

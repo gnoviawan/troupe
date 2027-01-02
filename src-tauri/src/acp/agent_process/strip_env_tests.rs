@@ -108,3 +108,49 @@ fn stdio_env_expands_references_against_host_env() {
         format!("{home}/expanded")
     );
 }
+
+fn child_env(inherited: &[(&str, &str)], env: &[(&str, &str)], show: &str) -> String {
+    let mut command = std::process::Command::new("sh");
+    command.arg("-c").arg(format!("printf '%s' \"{show}\""));
+    command.envs(inherited.iter().copied());
+    let env: Vec<EnvVariable> = env.iter().map(|(k, v)| EnvVariable::new(*k, *v)).collect();
+    apply_stdio_env(&mut command, &env);
+    String::from_utf8(command.output().expect("sh").stdout).unwrap()
+}
+
+#[test]
+fn f11_the_claude_marker_drops_inherited_credentials() {
+    let host = [
+        ("ANTHROPIC_API_KEY", "key"),
+        ("CLAUDE_CODE_OAUTH_TOKEN", "tok"),
+        ("CLAUDE_CODE_USE_BEDROCK", "1"),
+    ];
+    let show = "$ANTHROPIC_API_KEY|$CLAUDE_CODE_OAUTH_TOKEN|$CLAUDE_CODE_USE_BEDROCK|$TERMUL_STRIP_CLAUDE_CREDENTIALS";
+    let marker = "TERMUL_STRIP_CLAUDE_CREDENTIALS";
+    assert_eq!(child_env(&host, &[(marker, "default")], show), "|tok|1|");
+    assert_eq!(
+        child_env(
+            &host,
+            &[(marker, "linked"), ("CLAUDE_CODE_OAUTH_TOKEN", "project")],
+            show
+        ),
+        "|||"
+    );
+    assert_eq!(child_env(&host, &[], show), "key|tok|1|");
+}
+
+#[test]
+fn i12_server_secrets_never_reach_an_agent() {
+    let host = [
+        ("TROUPE_WEB_AUTH_TOKEN", "a"),
+        ("TERMUL_WEB_AUTH_TOKEN", "b"),
+        ("TROUPE_SERVER_TOKEN", "c"),
+        ("TROUPE_HOST_LOCAL_TOKEN", "d"),
+        ("TROUPE_SERVER", "1"),
+    ];
+    let show = "$TROUPE_WEB_AUTH_TOKEN$TERMUL_WEB_AUTH_TOKEN$TROUPE_SERVER_TOKEN$TROUPE_HOST_LOCAL_TOKEN|$TROUPE_SERVER";
+    assert_eq!(
+        child_env(&host, &[("TROUPE_WEB_AUTH_TOKEN", "again")], show),
+        "|1"
+    );
+}

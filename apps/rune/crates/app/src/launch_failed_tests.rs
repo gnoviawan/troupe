@@ -469,3 +469,39 @@ fn only_a_durable_model_session_asks_for_trust() {
     s.answer_folder_trust(true);
     assert!(!s.hold_command_for_trust(&create(false), &untrusted()), "a second refusal is final");
 }
+
+#[test]
+fn a_launch_passes_over_a_warm_session_that_waits_for_trust() {
+    let mut s = ready();
+    let create = model::acp::Effect::NewSession {
+        agent_id: "agent-3".into(),
+        cwd: "/w".into(),
+        mcp_servers: Vec::new(),
+        ephemeral: true,
+        promotable: true,
+        project_id: None,
+        worktree_path: None,
+        worktree_branch: None,
+        session_kind: None,
+        additional_directories: Vec::new(),
+        create: 1,
+        retried: false,
+    };
+    s.note_held_back_session(&create, Some(&json!({ "sessionId": "free" })));
+    assert!(!s.pass_over_held_back("k", "free"));
+    s.agent_command_settled(create, Ok(Some(json!({ "sessionId": "held", "folderTrustPending": true }))));
+    s.session.chat.acp.prepared_sessions.insert("k".into(), "held".into());
+    assert!(s.pass_over_held_back("k", "held"));
+    assert!(!s.session.chat.acp.prepared_sessions.contains_key("k"));
+    assert!(!s.pass_over_held_back("k", "held"));
+}
+
+#[test]
+fn the_trust_question_names_the_agent_that_asks() {
+    use crate::agent_auth::folder_trust::copy;
+    let ask = |why: &str| copy(&format!("Workspace Trust Required: {why}"));
+    let claude = ask("Claude needs your permission to use the settings in /w.");
+    assert!(claude.contains("Claude settings") && !claude.contains("Cursor"));
+    assert!(ask("Cursor needs your permission to work in /w.").starts_with("Cursor can run code"));
+    assert!(ask("Another agent asks").starts_with("The agent can run code"));
+}

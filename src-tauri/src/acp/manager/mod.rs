@@ -82,6 +82,8 @@ pub(crate) use gates::{
     gate_mcp_servers, is_claude_agent_acp, ApiKey, AuthCredential, ConfigOptionValue,
     GatewayAuthInput, SubagentSessions,
 };
+mod fork_launch;
+pub(crate) use fork_launch::{ForkLaunch, NoForkLaunch};
 mod handover;
 mod history;
 mod import_load;
@@ -93,8 +95,19 @@ pub(crate) use ask_rules::{NoAskRules, ACP_SESSION_WORKING};
 pub use chat_mcp::ChatMcpError;
 pub use launch::{AgentLaunch, LaunchRecipe};
 mod import_steps;
+mod child_requests;
 mod native_subagents;
 mod option_restore;
+mod claude_commands;
+mod claude_setup;
+mod initial_options;
+pub use initial_options::InitialOptions;
+mod lost_session;
+pub(crate) use lost_session::{strip_lost_tag, ACP_SESSION_LOST};
+mod mode_restore;
+use mode_restore::Reopener;
+#[cfg(test)]
+mod claude_protocol_loop_tests;
 mod npx_missing_bin;
 mod npx_selfheal;
 mod subagent_settle;
@@ -103,6 +116,8 @@ mod prompt_suggestions;
 #[cfg(test)]
 mod prompt_suggestions_tests;
 mod quota;
+mod claude_status;
+pub(crate) use claude_status::EVENT_CLAUDE_USAGE_UPDATE;
 mod reopen;
 mod reopen_gate;
 #[cfg(test)]
@@ -126,12 +141,13 @@ mod turn;
 #[cfg(test)]
 mod race_turn_props_tests;
 mod update_gate;
+mod claude_signals;
 mod wire;
 mod worktree_branch;
 
 use crate::telemetry::catalog::{AgentFailure, AgentFailureClass, AgentKind, AgentStage};
 use ask_rules::session_meta;
-use briefing::{send_briefed, Briefing, Channel};
+use briefing::{Briefing, Channel};
 use close::*;
 use command_loop::*;
 use driver::*;
@@ -152,6 +168,8 @@ mod agent_tools_loop_tests;
 #[cfg(test)]
 mod vendor_loop_tests;
 #[cfg(test)]
+mod claude_wire_loop_tests;
+#[cfg(test)]
 mod background_commands_tests;
 #[cfg(test)]
 mod legacy_model_switch_tests;
@@ -161,6 +179,10 @@ mod native_subagents_loop_tests;
 mod native_subagents_tests;
 #[cfg(test)]
 mod subagent_settle_tests;
+#[cfg(test)]
+mod child_approval_loop_tests;
+#[cfg(test)]
+mod child_requests_loop_tests;
 #[cfg(test)]
 mod crew_approvals_loop_tests;
 #[cfg(test)]
@@ -276,6 +298,9 @@ pub struct SessionCreationContext {
     /// What the chat asks about whatever the settings of the agent allow. A
     /// child session gets its own from the work it is for.
     pub ask_rules: AskRules,
+    /// Values to open the session with, where the agent takes them with
+    /// `session/new`. The caller sets what the answer does not show.
+    pub initial_options: InitialOptions,
 }
 
 /// Where an orchestrated child session renders: every id the child's route
@@ -334,6 +359,7 @@ enum AcpCommand {
         started_by: Option<String>,
         quota_probe: bool,
         ask_rules: AskRules,
+        initial: InitialOptions,
         reply: oneshot::Sender<Result<NewSessionOutcome, String>>,
     },
     LoadSession {
@@ -1155,7 +1181,6 @@ impl AcpManager {
                 SubagentSessions::Advertise,
             )
             .await?;
-        crate::automation::service::record_spawned_agent(&launch_config);
         self.record_agent_launch(
             &outcome.agent_id,
             AgentLaunch {
@@ -1255,7 +1280,7 @@ impl AcpManager {
         sinks: Vec<Arc<dyn EventSink>>,
         sessions: SubagentSessions,
     ) -> Result<SpawnOutcome, String> {
-        let (host_auth_ready, _, codex, _) = self
+        let (host_auth_ready, claude, codex, _) = self
             .prepare_spawn_config(&mut config, project_id, chat)
             .await?;
         let outcome = self
@@ -1263,6 +1288,7 @@ impl AcpManager {
             .await?;
         // It spends the same Account's limits as a chat's own agent.
         self.codex_agent.note_live_agent(&outcome.agent_id, &codex);
+        claude_status::bind_private(&outcome.agent_id, &claude);
         Ok(outcome)
     }
 
@@ -1481,6 +1507,7 @@ impl AcpManager {
         let thread_persistence = self.persistence.clone();
         let thread_host_plan_server = self.host_plan_server.clone();
         let thread_codex_agent = self.codex_agent.clone();
+        claude_status::attach(&self.claude_agent, &config, host_auth_ready, &agent_id, &sinks);
         let thread_mcp_registry = self.mcp_registry.get().cloned().unwrap_or_else(|| Arc::new(|project| {
             crate::automation::service::installed().map(|service| service.engine().mcp().servers(project)).unwrap_or_default()
         }));
@@ -1963,6 +1990,7 @@ impl AcpManager {
                 started_by: context.started_by,
                 quota_probe: context.quota_probe,
                 ask_rules,
+                initial: context.initial_options.for_agent(&caps),
                 reply,
             })
             .await
@@ -2095,8 +2123,9 @@ impl AcpManager {
             self.prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
                 .await?
         };
-        let saved = self.saved_options(&session_key).await;
-        let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
+        let saved = self
+            .saved_for_reopen(agent_id, &session_id, &mark, &caps, Reopener::of(moving, import_history))
+            .await;
         let mut outcome = send_command(&tx, |reply| AcpCommand::LoadSession {
             session_id: session_id.clone(),
             cwd,
@@ -2111,11 +2140,7 @@ impl AcpManager {
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
         if let Ok(reopen) = &mut outcome {
-            if let Some(restoring) = restoring {
-                restoring.opened();
-                self.restore_options(agent_id, &session_id, &saved, reopen)
-                    .await;
-            }
+            self.restore_saved(agent_id, &session_id, saved, reopen).await;
             let (orig_cwd, mcp_servers, directories) = recipe;
             if let (true, Some(list)) = (client_list, mcp_servers.as_deref()) {
                 self.remember_chat_mcp(&session_key, list).await;
@@ -2287,8 +2312,9 @@ impl AcpManager {
         let (mcp_servers, plan_token) = self
             .prepare_reopen_mcp(agent_id, &session_id.0, &caps, mcp_servers)
             .await?;
-        let saved = self.saved_options(&session_key).await;
-        let restoring = (!saved.is_empty()).then(|| self.begin_restoring(agent_id, &session_id));
+        let saved = self
+            .saved_for_reopen(agent_id, &session_id, &mark, &caps, Reopener::of(moving, false))
+            .await;
         let mut outcome = send_command(&tx, |reply| AcpCommand::ResumeSession {
             session_id: session_id.clone(),
             cwd,
@@ -2301,11 +2327,7 @@ impl AcpManager {
         .await;
         self.settle_reopen_plan_token(&session_key, plan_token.as_deref(), reached_agent(&outcome));
         if let Ok(reopen) = &mut outcome {
-            if let Some(restoring) = restoring {
-                restoring.opened();
-                self.restore_options(agent_id, &session_id, &saved, reopen)
-                    .await;
-            }
+            self.restore_saved(agent_id, &session_id, saved, reopen).await;
             let (orig_cwd, mcp_servers, directories) = recipe;
             if let (true, Some(list)) = (client_list, mcp_servers.as_deref()) {
                 self.remember_chat_mcp(&session_key, list).await;

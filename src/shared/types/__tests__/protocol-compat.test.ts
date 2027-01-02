@@ -39,6 +39,7 @@ type ExtraEventTypes =
   | 'question_cancelled'
   | 'permission_resolved'
   | 'elicitation_request'
+  | 'elicitation_cancelled'
   | 'mcp_install_request'
   | 'mcp_install_resolved'
   | 'mcp_registry_changed'
@@ -253,6 +254,7 @@ describe('generated constants', () => {
       'question_cancelled',
       'permission_resolved',
       'elicitation_request',
+      'elicitation_cancelled',
       'mcp_install_request',
       'mcp_install_resolved',
       'mcp_registry_changed',

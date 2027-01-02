@@ -334,6 +334,7 @@ fn preferences(s: &State, t: &'static Tokens, phone: bool, layer: &mut Vec<El>) 
     let mut page = vec![appearance, notifications];
     page.extend(links);
     page.push(editor);
+    page.push(crate::composer_suggestion::settings_group(s, t));
     page.push(new_projects);
     if !cfg!(target_arch = "wasm32") {
         page.push(background_sync(s, t, phone, layer));

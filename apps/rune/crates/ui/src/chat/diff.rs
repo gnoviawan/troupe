@@ -13,6 +13,7 @@ use rune_kit::syntax::{self, Highlight};
 use theme::Tokens;
 use theme::icons as i;
 
+use super::diff_offset::{Offset, gutter};
 use crate::ThinBar as _;
 use crate::type_::{MONO_XS, MONO_XS_RELAXED, TEXT_XS};
 
@@ -335,6 +336,11 @@ const ROW: rune::TextStyle = MONO_XS_RELAXED;
 /// `DiffRows`: the gutter number, the sign, and the line in its colours, over the red or
 /// green tint.
 pub fn rows(t: &Tokens, lines: &[Line], colours: &Colours) -> Vec<El> {
+    rows_at(t, lines, colours, Offset::default(), 40.0)
+}
+
+/// [`rows`] for a diff that starts `offset` lines into its file.
+fn rows_at(t: &Tokens, lines: &[Line], colours: &Colours, offset: Offset, gutter: f32) -> Vec<El> {
     let c = &t.colors;
     lines
         .iter()
@@ -346,13 +352,13 @@ pub fn rows(t: &Tokens, lines: &[Line], colours: &Colours) -> Vec<El> {
                 Kind::Context if fold => (None, c.muted_foreground.alpha(0.5), " "),
                 Kind::Context => (None, c.muted_foreground, " "),
             };
-            let number = line.new_line.or(line.old_line).map(|n| n.to_string()).unwrap_or_default();
+            let number = offset.number(line).map(|n| n.to_string()).unwrap_or_default();
             let r = row()
                 .w_full()
                 .items_start()
                 .child(
                     row()
-                        .w(40.0)
+                        .w(gutter)
                         .pr(8.0)
                         .justify_end()
                         .child(text(number).font(ROW).color(c.muted_foreground.alpha(0.5)))
@@ -387,6 +393,8 @@ pub struct Block<'a> {
     pub running: bool,
     pub failed: bool,
     pub expanded: bool,
+    /// Where the diff's texts start in the file.
+    pub offset: Offset,
 }
 
 /// `EditDiffBlock`: the file's header (a press opens it at the first change), then four rows
@@ -406,7 +414,7 @@ pub fn edit_block<S: 'static>(
     let more_below = lines.len() > start + COLLAPSED_ROWS;
     let collapsed = (start > 0 || more_below) && !b.expanded;
     let visible = if collapsed { &lines[start..(start + COLLAPSED_ROWS).min(lines.len())] } else { &lines[..] };
-    let open_line = change.map_or(1, |(_, line)| line);
+    let open_line = b.offset.new_line(change.map_or(1, |(_, line)| line));
     let name_ink = if b.failed { c.destructive } else { c.foreground };
     let mut header = row()
         .key(format!("{}-head", b.key))
@@ -442,7 +450,7 @@ pub fn edit_block<S: 'static>(
         .fill(c.background.alpha(0.5))
         .child(header);
     if !lines.is_empty() {
-        let body = col().w_full().padding(8.0).children(rows(t, visible, &colours));
+        let body = col().w_full().padding(8.0).children(rows_at(t, visible, &colours, b.offset, gutter(&lines, b.offset)));
         let body = if collapsed {
             // `mask-image: linear-gradient(to bottom, black 45%, transparent)`.
             let frame = if more_below { el().w_full().child(body).clip_fade_linear(0.0, 0.0, 0.0, 52.0) } else { el().w_full().child(body) };

@@ -75,7 +75,7 @@ fn a_pasted_code_loses_whitespace_and_must_be_printable() {
     );
     assert_eq!(LoginCode::parse(" \n "), None);
     assert_eq!(LoginCode::parse("abc\u{1b}#def"), None);
-    assert_eq!(LoginCode::parse(&"a".repeat(MAX_CODE_CHARS + 1)), None);
+    assert_eq!(LoginCode::parse(&format!("{}#b", "a".repeat(MAX_CODE_CHARS))), None);
 }
 
 fn awaiting_link() -> (Phase, oneshot::Receiver<Result<String, String>>) {
@@ -134,7 +134,7 @@ fn no_link_before_the_cli_stops_or_the_wait_ends_is_an_error() {
 
 #[test]
 fn an_incomplete_code_keeps_the_session_waiting_for_another() {
-    let (phase, mut verdict) = checking("abc");
+    let (phase, mut verdict) = checking("abc#d");
     let complaint =
         Event::Output("Invalid code. Please make sure the full code was copied.\n".into());
     let Step { next, write } = step(phase, complaint, Instant::now());
@@ -309,7 +309,7 @@ async fn the_real_cli_hands_out_a_link_and_judges_pasted_codes() {
     let account = service.add_account("Probe").unwrap();
 
     let link = service.start_link_login(&account.id).await.unwrap();
-    assert!(link.starts_with("https://claude.com/"), "{}", link.len());
+    assert!(link.starts_with("https://claude.com/") || link.starts_with("https://claude.ai/"), "{}", link.len());
     assert!(link.contains("oauth/authorize"));
 
     assert_eq!(
@@ -333,4 +333,50 @@ async fn the_real_cli_hands_out_a_link_and_judges_pasted_codes() {
         service.finish_link_login(&account.id, "x#y").await,
         Err(ended(NO_LINK_LOGIN))
     );
+}
+
+#[test]
+fn f9_newer_cli_wording_keeps_the_session_waiting() {
+    for reply in [
+        "That doesn't look like the full code. Copy all of it, including the # in the middle.\n",
+        "That looks like a verification code. Enter it in your browser, on the page that asks for it. If a page then shows a longer code, paste it here.\n",
+        "That address only works in a browser on this machine. Open the sign-in address shown above instead, and paste the code its last page shows.\n",
+        "That's a web address, not the code. If it's a sign-in link, open it in your browser. If the last page shows a code, paste it here.\n",
+    ] {
+        let (phase, mut verdict) = checking("abc#def");
+        let Step { next, .. } = step(phase, Event::Output(reply.into()), Instant::now());
+        assert!(matches!(next, Some(Phase::AwaitingCode)), "{reply}");
+        assert_eq!(verdict.try_recv().unwrap(), Err(LinkCodeError::Incomplete));
+    }
+    assert!(!reports_incomplete_code(
+        "Couldn't log in: That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier sign-in attempt. Sign in again to get a new code.\n"
+    ));
+}
+
+#[test]
+fn a_code_needs_both_halves_around_the_hash() {
+    assert!(has_code_shape("abc#def"));
+    assert!(has_code_shape("AbC-1_2#x_Y-3"));
+    for code in [
+        "",
+        "abc",
+        "123456",
+        "#",
+        "abc#",
+        "#def",
+        "https://claude.ai/x#y",
+    ] {
+        assert!(!has_code_shape(code), "{code}");
+    }
+}
+
+#[test]
+fn progress_and_fatal_output_do_not_ask_for_another_code() {
+    for output in [
+        "Paste code here if prompted > ",
+        "Login successful.\n",
+        "Input ended before a code was pasted. Sign in again and paste the code shown.\n",
+    ] {
+        assert!(!reports_incomplete_code(output), "{output}");
+    }
 }

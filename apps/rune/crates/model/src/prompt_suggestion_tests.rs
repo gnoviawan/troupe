@@ -74,3 +74,34 @@ fn offers_it_only_on_an_idle_chat_that_sent_nothing_since() {
     assert_eq!(offered(Some(&hold), Some(&session(json!({ "agentId": "agent-2" })))), None);
     assert_eq!(offered(None, Some(&session(json!({})))), None);
 }
+
+#[test]
+fn the_setting_is_on_by_default_and_survives_validation_and_other_saves() {
+    use super::{SETTING, enabled};
+    use crate::settings::{Effect, Event, Read, State, step};
+    use serde_json::json;
+    let written = |fx: Vec<Effect>| {
+        fx.into_iter().find_map(|e| match e {
+            Effect::Write { record, .. } => Some(record),
+            _ => None,
+        })
+    };
+    let mut settings = State::default();
+    step(&mut settings, Event::Loaded { read: Read::Missing, system_dark: true });
+    assert!(enabled(&settings), "on by default");
+    let record = written(step(&mut settings, Event::UpdateSetting(SETTING.into(), json!(false)))).expect("saved");
+    assert_eq!(record[SETTING], json!(false));
+
+    // A stored record that validation rewrites keeps the key.
+    let mut stored = serde_json::Value::Object(record);
+    stored["appearanceMode"] = json!("system");
+    let mut again = State::default();
+    let fx = step(&mut again, Event::Loaded { read: Read::Found(stored), system_dark: true });
+    assert!(!enabled(&again));
+    assert_eq!(written(fx).expect("rewritten")[SETTING], json!(false));
+    let record = written(step(&mut again, Event::UpdateSetting("editorAutoSave".into(), json!(true)))).expect("saved");
+    assert_eq!(record[SETTING], json!(false));
+
+    step(&mut again, Event::Reset);
+    assert!(enabled(&again), "a reset turns it on again");
+}

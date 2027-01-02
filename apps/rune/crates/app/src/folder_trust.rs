@@ -1,6 +1,7 @@
-//! Cursor opens no chat in a folder the user has not trusted. The host refuses the
+//! Cursor and Claude open no chat in a folder the user has not trusted. The host refuses the
 //! `create_session`, this dialog asks once, and a yes sends the same request again with
-//! `trustWorkspace`. Warm sessions in the background never ask.
+//! `trustWorkspace`. Warm sessions in the background never ask: Claude's runs without the
+//! folder's settings, and a launch passes it over so that its own session asks.
 
 use model::acp::{Effect, Event};
 use rune::{El, text};
@@ -15,6 +16,8 @@ use crate::sync::Pending;
 
 /// How the host's refusal starts (`acp::vendor::trust::REQUIRED`).
 const REQUIRED: &str = "Workspace Trust Required: ";
+/// How the host's refusal for Claude goes on (`acp::vendor::claude_trust`).
+const CLAUDE: &str = "Claude needs your permission";
 pub(crate) const DECLINED: &str = "The chat did not start because this folder is not trusted.";
 
 enum Waiting {
@@ -37,6 +40,14 @@ pub struct FolderTrustUi {
     retried: Vec<Retried>,
     /// The next `create_session` of the model carries trust.
     pub(crate) grant_next: bool,
+    /// Warm sessions the host opened without the settings of an untrusted folder.
+    held_back: Vec<String>,
+}
+
+impl FolderTrustUi {
+    pub(crate) fn none_held_back(&self) -> bool {
+        self.held_back.is_empty()
+    }
 }
 
 #[derive(PartialEq)]
@@ -59,6 +70,40 @@ fn asks(e: &WsError) -> bool {
 }
 
 impl State {
+    /// Tells the host that this client can ask the user to trust a folder for Claude.
+    pub(crate) fn offer_trust_question(&self, create: &mut Value, config: Option<&str>) {
+        if create.get("cwd").is_none() || create.get("kind").is_some() {
+            return;
+        }
+        let config = config.map(str::to_owned).or_else(|| crate::agent_icons::live_config_id(self, create["agentId"].as_str()?));
+        if config.is_some_and(|id| self.config_is_claude(&id)) {
+            create["askFolderTrust"] = json!(true);
+        }
+    }
+
+    /// Notes a warm session that runs without its folder's settings.
+    pub(crate) fn note_held_back_session(&mut self, effect: &Effect, reply: Option<&Value>) {
+        if let (Effect::NewSession { ephemeral: true, promotable: true, .. }, Some(reply)) = (effect, reply)
+            && reply["folderTrustPending"] == true
+            && let Some(id) = reply["sessionId"].as_str()
+        {
+            let sessions = &self.session.chat.acp.sessions;
+            let held = &mut self.agent_auth.trust.held_back;
+            held.retain(|id| sessions.contains_key(id));
+            held.push(id.to_owned());
+        }
+    }
+
+    /// Whether the launch must pass over the warm session `id` of slot `key`. The session goes.
+    pub(crate) fn pass_over_held_back(&mut self, key: &str, id: &str) -> bool {
+        let held = &mut self.agent_auth.trust.held_back;
+        let Some(at) = held.iter().position(|held| held == id) else { return false };
+        held.remove(at);
+        log::info!("[folder-trust] the warm session waits for trust; starting a new one");
+        self.acp_step(Event::CancelPreparedChat(key.to_owned()));
+        true
+    }
+
     /// Whether `request` was a retry with trust. Its answer ends the retry.
     fn end_trust_retry(&mut self, request: &Retried) -> bool {
         let retried = &mut self.agent_auth.trust.retried;
@@ -154,6 +199,7 @@ impl State {
                 };
                 let mut create = crate::launch::create_payload(&agent_id, launch, &servers);
                 create["trustWorkspace"] = json!(true);
+                self.offer_trust_question(&mut create, Some(&launch.config_id));
                 self.agent_auth.trust.retried.push(Retried::Launch(agent_id.clone()));
                 self.command(WsRequestType::CreateSession, create, Pending::LaunchSession(agent_id, seq, servers));
             }
@@ -167,11 +213,23 @@ impl State {
     }
 }
 
+/// What trusting the folder lets the agent do.
+pub(crate) fn copy(refusal: &str) -> &'static str {
+    let why = refusal.strip_prefix(REQUIRED).unwrap_or(refusal);
+    if why.starts_with(CLAUDE) {
+        "The Claude settings in this folder can run commands on their own, such as hooks and credential helpers. Trust it only if you know what it contains. Troupe remembers your choice."
+    } else if why.starts_with("Cursor ") {
+        "Cursor can run code and read files in this folder. Trust it only if you know what it contains. Cursor remembers your choice."
+    } else {
+        "The agent can run code and read files in this folder. Trust it only if you know what it contains. Your choice is remembered."
+    }
+}
+
 pub(crate) fn dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
     let Some(asking) = s.folder_trust() else { return };
     let c = &t.colors;
     let folder = text(asking.folder.clone()).key("folder-trust-path").font(MONO_XS).color(c.foreground).wrap_anywhere().w_full().px(10.0).py(8.0).radius(6.0).fill(c.card).border(0.5, c.border);
-    ConfirmDialog::new("folder-trust", "Trust this folder?", "Cursor can run code and read files in this folder. Trust it only if you know what it contains. Cursor remembers your choice.")
+    ConfirmDialog::new("folder-trust", "Trust this folder?", copy(&asking.refusal.message))
         .extra(folder)
         .confirm_label("Trust folder")
         .cancel_label("Cancel")
