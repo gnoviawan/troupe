@@ -924,7 +924,7 @@ pub fn transcript_on<S: 'static>(
     let away = (lenses.reader)(state).is_away(session_id);
     let new = (lenses.reader)(state).new_rows(session_id, count);
     let step = lenses.step;
-    let marks: std::collections::HashMap<_, _> = (lenses.note_marks)(state, session_id).into_iter().map(|(id, color)| (message_key(&id), color)).collect();
+    let marks = (lenses.note_marks)(state, session_id);
     // Cached rows ask the hooks through this recorder, so a row knows what it showed.
     let hooks = crate::markdown::probe::recording(&hooks);
     // The phone has no pointer to slide along the marks, and no gutter to hold them.
