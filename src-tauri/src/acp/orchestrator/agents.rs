@@ -154,14 +154,29 @@ impl OrchestratorEngine {
     }
 
     /// The launch config of `agent` for a chat started outside a parent
-    /// chat (Troupe MCP), or `None` when no launchable agent has that key.
+    /// chat and outside every project (Crew), or `None` when no launchable
+    /// agent has that key.
     pub(crate) fn launch_config(&self, agent: &str) -> Option<AgentConfig> {
-        self.resolve_agent(agent).ok()
+        self.resolve_agent_in(agent, None).ok()
     }
 
-    /// Resolve the launch config of `agent`: the known-agents registry
-    /// first, then the installed-agents overlay.
+    /// [`Self::launch_config`] for a chat in `project_id` (Troupe MCP).
+    pub(crate) fn launch_config_in(&self, agent: &str, project_id: &str) -> Option<AgentConfig> {
+        self.resolve_agent_in(agent, Some(project_id)).ok()
+    }
+
+    #[cfg(test)]
     pub(super) fn resolve_agent(&self, agent: &str) -> Result<AgentConfig, StartError> {
+        self.resolve_agent_in(agent, None)
+    }
+
+    /// Resolve the launch config of `agent` in `project_id`: the
+    /// known-agents registry first, then the installed-agents overlay.
+    pub(super) fn resolve_agent_in(
+        &self,
+        agent: &str,
+        project_id: Option<&str>,
+    ) -> Result<AgentConfig, StartError> {
         // The spawn path records launch configs into the automation
         // service's registry; read the file it writes, not a startup copy.
         self.registry.reload();
@@ -176,15 +191,16 @@ impl OrchestratorEngine {
                 allowed: Vec::new(),
             });
         }
-        if let Some(config) = self.registry.resolve(agent) {
-            return Ok(config);
-        }
-        if let Some(config) = super::stored_agents::read(self.store.as_deref())
+        let stored = super::stored_agents::read(self.store.as_deref())
             .unwrap_or_default()
             .into_iter()
-            .find(|config| config.config_id.as_deref() == Some(agent))
-        {
+            .find(|config| config.config_id.as_deref() == Some(agent));
+        let own = stored.as_ref().map(|config| &config.env);
+        if let Some(config) = self.registry.resolve_in(agent, project_id, own) {
             return Ok(config);
+        }
+        if let Some(config) = stored {
+            return Ok(self.registry.with_project_env(config, project_id));
         }
         if let Some(installed) = &self.installed {
             let registry_id = agent.strip_prefix(REGISTRY_PREFIX).unwrap_or(agent);
@@ -201,7 +217,7 @@ impl OrchestratorEngine {
                     allow_terminal: false,
                 })
             {
-                return Ok(config);
+                return Ok(self.registry.with_project_env(config, project_id));
             }
         }
         Err(StartError::UnknownAgent {

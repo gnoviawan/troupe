@@ -6,6 +6,7 @@
 //! [`step`] applies one event and returns the effects the app runs. The model
 //! reads no clock and draws no randomness: [`Env`] carries both.
 
+mod account_scope;
 mod agent_commands;
 mod agent_update;
 #[cfg(test)]

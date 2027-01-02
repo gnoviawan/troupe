@@ -532,6 +532,7 @@ impl State {
 
     /// Applies one model event and runs its effects.
     pub fn acp_step(&mut self, event: Event) {
+        self.before_acp_step();
         let mut ids = Uuid;
         let mut env = Env { now: crate::ids::now_ms(), ids: &mut ids, server_history: true };
         for effect in acp::step(&mut self.session.chat.acp, event, &mut env) {
@@ -591,6 +592,7 @@ impl State {
                         notice.rejected = true;
                     }
                 }
+                Effect::ActionRejected { request: Some(0), .. } if self.handoff_covers_refusal() => {}
                 Effect::ActionRejected { message, request }
                     if self.accounts_ui.auth_rejection || self.agent_auth.response_rejection || self.mcp_rejected(&message) || self.resume_rejected(request) => {}
                 Effect::ActionRejected { message, .. } => {
@@ -638,6 +640,7 @@ impl State {
                 }
             }
         }
+        self.after_acp_step();
         self.settle_manual_catalog_refreshes();
         self.agent_auth_prune();
         self.arm_when_turn_cleared();

@@ -20,7 +20,7 @@ impl State {
         let (kind, payload) = match &effect {
             Effect::SpawnAgent { config, project_id, session_id, .. } => (
                 WsRequestType::SpawnAgent,
-                json!({ "config": config, "projectId": project_id, "sessionId": session_id }),
+                self.with_project_env(json!({ "config": config, "projectId": project_id, "sessionId": session_id }), false),
             ),
             Effect::NewSession { agent_id, cwd, mcp_servers, ephemeral, promotable, project_id, additional_directories, session_kind, .. } => {
                 let mut payload = json!({ "agentId": agent_id, "cwd": cwd, "mcpServers": mcp_servers, "ephemeral": ephemeral });
@@ -133,7 +133,7 @@ impl State {
             }
             Effect::RemapChatTab { from, to } => {
                 // A switch made here still has the message it sends in the composer: only the note goes along.
-                if self.session.chat.acp.switches_here(from) { self.hand_on_note(from, to) } else { self.hand_on_typed(from, to) }
+                if self.session.chat.acp.switches_here(from) && !self.session.chat.acp.in_account_handoff(from) { self.hand_on_note(from, to) } else { self.hand_on_typed(from, to) }
                 log::info!("[chat] the tab of {from} now shows {to}");
                 self.move_session_temps(from, to);
                 self.move_session_card(from, to);

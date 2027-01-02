@@ -348,6 +348,7 @@ impl State {
     /// Starts the launch's agent once its checkout is ready.
     pub(crate) fn launch_spawn(&mut self) {
         let Some(spawn) = self.session.composer.launching.as_ref().map(|l| l.spawn.clone()) else { return };
+        let spawn = self.with_project_env(spawn, true);
         self.command(WsRequestType::SpawnAgent, spawn, Pending::LaunchSpawn(self.session.composer.launch_seq));
     }
 

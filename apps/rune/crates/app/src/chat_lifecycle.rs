@@ -172,6 +172,9 @@ impl State {
     /// The stopped dock's action: Sign in for a signed-out Codex chat opens the launcher;
     /// Retry after a failed resume; otherwise Resume chat.
     pub(crate) fn stopped_action(&mut self, session_id: &str) {
+        if self.claude_signed_out(session_id).is_some() {
+            return self.claude_sign_in_chat(session_id);
+        }
         let Some(session) = self.session.chat.acp.sessions.get(session_id) else { return };
         let error = session.last_error.as_ref().and_then(Option::as_deref);
         if error == Some(CODEX_SIGNED_OUT) {

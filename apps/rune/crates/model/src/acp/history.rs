@@ -124,6 +124,7 @@ pub(crate) struct HistoryBook {
     /// Opens redirected to their continuation, answered once its queue
     /// flushed.
     pub(crate) redirected: Vec<OpenId>,
+    pub(super) accounts: super::account_scope::AccountScope,
 }
 
 impl HistoryBook {
@@ -392,6 +393,7 @@ impl State {
             return;
         };
         let text = error_text(error);
+        self.note_reopen_failure(&session_id, error);
         if let Some(session) = self.sessions.get_mut(&session_id) {
             let shown = if error.is(&SIGNED_OUT) {
                 SIGNED_OUT
@@ -561,6 +563,12 @@ impl State {
                 format!("Agent config {config_id} of session {} is not here; reading the configs again", open.session_id),
             ));
             return fx.push(Effect::ReadAgentConfigs { open: id });
+        }
+        if !owner_connected
+            && let (Some(config_id), Some(_)) = (text(&meta, "agentConfigId"), text(&meta, "cwd"))
+            && self.hold_for_accounts(id, &open.session_id, &config_id, fx)
+        {
+            return;
         }
         if open.turn_live && !owner_connected {
             fx.push(Effect::warn(

@@ -1155,7 +1155,6 @@ impl AcpManager {
                 SubagentSessions::Advertise,
             )
             .await?;
-        crate::automation::service::record_spawned_agent(&launch_config);
         self.record_agent_launch(
             &outcome.agent_id,
             AgentLaunch {

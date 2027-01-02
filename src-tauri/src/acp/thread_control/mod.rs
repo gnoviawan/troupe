@@ -321,10 +321,10 @@ impl ThreadControl {
         let _ = self.agent_configs.set(configs);
     }
 
-    fn agent_config(&self, agent: &str) -> Option<AgentConfig> {
+    fn agent_config(&self, agent: &str, project_id: &str) -> Option<AgentConfig> {
         match self.agent_configs.get() {
             Some(configs) => configs(agent),
-            None => crate::acp::orchestrator::installed()?.launch_config(agent),
+            None => crate::acp::orchestrator::installed()?.launch_config_in(agent, project_id),
         }
     }
 
@@ -709,7 +709,7 @@ impl ThreadControl {
                 .ok_or_else(|| ThreadControlError::NoAgent(project_id.clone()))?,
         };
         let config = self
-            .agent_config(&agent_key)
+            .agent_config(&agent_key, &project_id)
             .ok_or_else(|| ThreadControlError::UnknownAgent(agent_key.clone()))?;
         let _starting = self.reserve_running(&acp).await?;
         // The project may have been archived or removed while this start

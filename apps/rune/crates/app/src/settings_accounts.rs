@@ -509,6 +509,7 @@ impl State {
         }
         log::info!("[settings.Accounts] {} remove", target.provider.id());
         self.accounts_ui.remove_busy = true;
+        self.account_removal_begins(&target);
         self.call(
             kind(target.provider, Act::Remove),
             json!({ "accountId": target.id }),
@@ -559,6 +560,7 @@ impl State {
                         g.error = Some(e.message);
                     }
                 }
+                self.account_list_settled(p);
             }
             AccountsCall::Usage(p) => {
                 let now = self.now;
@@ -689,6 +691,7 @@ impl State {
                             target.provider.id()
                         );
                         self.accounts_ui.removing = None;
+                        self.account_removed(&target, reply.as_ref());
                         self.accounts_reload(target.provider);
                         self.toasts.push(
                             self.now,
