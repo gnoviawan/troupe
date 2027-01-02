@@ -3,6 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use troupe_crew_words::emoji;
+
 use super::{Cause, Entry, Message, Room, Turn, TurnState};
 
 /// One thing the transcript draws, in reading order.
@@ -13,11 +15,36 @@ pub enum Item<'a> {
     /// The hand-offs that led to a cap turn, oldest first, as one line. `open` also shows what
     /// they said.
     Chain { cap: &'a Turn, turns: Vec<&'a Turn>, open: bool },
-    /// Everybody who read the last messages and still decides whether to answer, as one row. It comes
-    /// last, and there is one at most.
-    Deciding(Vec<&'a Turn>),
+    /// Everybody who reads, works or waits and does not write, those who run first. It comes last, and
+    /// there is one at most.
+    AtWork(Vec<&'a Turn>),
     /// Two or more who were stopped while they decided about one message.
     Stopped(Vec<&'a Turn>),
+}
+
+/// What the app knows of a turn beside what the room has.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Known {
+    /// Something of its own always shows: what it waits for, what was answered here, or what it left.
+    pub shows: bool,
+    /// It waits for the person, so its member does nothing now.
+    pub needs: bool,
+    /// When it asked the person for that, also once they answered.
+    pub asked: Option<i64>,
+    /// Its words stopped coming, and its member does something else.
+    pub pauses: bool,
+    /// It is over, and what came of it is still on its way here.
+    pub ends: bool,
+}
+
+/// Where an entry stands: who wrote, asked or answered by when that was, then who writes by who began
+/// first, then everybody else who is open. So nothing ever comes between two things that were sent.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Place {
+    /// At that time, and a question after an answer of the same moment.
+    Sent(i64, bool),
+    Writes(usize),
+    Open,
 }
 
 /// The transcript, laid out.
@@ -28,6 +55,13 @@ pub struct Reading<'a> {
     handed: BTreeMap<&'a str, Vec<&'a Turn>>,
     /// Hand-offs one collapsed line stands for.
     folded: BTreeSet<&'a str>,
+}
+
+/// One emoji on a message of the person, and who put it there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reaction<'a> {
+    pub emoji: String,
+    pub names: Vec<&'a str>,
 }
 
 impl<'a> Reading<'a> {
@@ -80,14 +114,20 @@ impl Room {
         if chain.len() < 2 { Vec::new() } else { chain }
     }
 
-    /// Lay the conversation out: messages by when they were written, turns by when they started.
-    /// `opened` has the cap turns whose chain is open. `shows` says that a turn has
-    /// something of its own in it, such as a request or a question, so it always shows.
-    pub fn read<'a>(&'a self, detailed: bool, opened: &BTreeSet<String>, shows: impl Fn(&Turn) -> bool) -> Reading<'a> {
+    /// Lay the conversation out as any group chat is: what was sent by when it was, and who is still at
+    /// it under all of that. `opened` has the cap turns whose chain is open.
+    pub fn read<'a>(&'a self, detailed: bool, opened: &BTreeSet<String>, know: impl Fn(&Turn) -> Known) -> Reading<'a> {
         let mut reading = Reading::default();
         let in_talk = |entry: &&Entry| !matches!(entry, Entry::Turn(turn) if turn.quiet);
-        let mut entries: Vec<&Entry> = self.entries.values().filter(in_talk).collect();
-        entries.sort_by_key(|entry| entry.place());
+        let mut entries: Vec<(Place, i64, &Entry)> = Vec::new();
+        for entry in self.entries.values().filter(in_talk) {
+            let place = match entry {
+                Entry::Message(message) => Place::Sent(message.at, false),
+                Entry::Turn(turn) => self.place(turn, &know),
+            };
+            entries.push((place, entry.seq(), entry));
+        }
+        entries.sort_by_key(|(place, seq, _)| (*place, *seq));
         let retried: BTreeSet<&str> = self.turns().filter_map(|t| t.retry_of.as_deref()).collect();
         for turn in self.turns().filter(|t| t.cause == Cause::Handoff && !retried.contains(t.id.as_str())) {
             if let Some(from) = turn.from_turn_id.as_deref() {
@@ -98,18 +138,20 @@ impl Room {
             turns.sort_by_key(|t| t.seq);
         }
         // Detailed lists every hand-off where it was made, so nothing collapses there.
-        let mut chains: BTreeMap<&str, (&Turn, Vec<&Turn>)> = BTreeMap::new();
+        let mut chains: Vec<(&Turn, Vec<&Turn>)> = Vec::new();
         for cap in self.turns().filter(|t| !detailed && t.cause == Cause::Cap) {
             let chain = self.chain(cap);
-            let Some(first) = chain.first() else { continue };
+            if chain.is_empty() {
+                continue;
+            }
             if !opened.contains(&cap.id) {
                 reading.folded.extend(chain.iter().map(|t| t.id.as_str()));
             }
-            chains.insert(first.id.as_str(), (cap, chain));
+            chains.push((cap, chain));
         }
-        let said_nothing = |turn: &Turn| self.only_heard(turn) && !retried.contains(turn.id.as_str()) && !shows(turn);
+        let said_nothing = |turn: &Turn| self.only_heard(turn) && !retried.contains(turn.id.as_str()) && !know(turn).shows;
         let mut stopped: BTreeMap<&str, Vec<&Turn>> = BTreeMap::new();
-        let turns = entries.iter().filter_map(|entry| match entry {
+        let turns = entries.iter().filter_map(|(_, _, entry)| match entry {
             Entry::Turn(turn) => Some(turn.as_ref()),
             Entry::Message(_) => None,
         });
@@ -117,8 +159,8 @@ impl Room {
             stopped.entry(turn.request_id.as_str()).or_default().push(turn);
         }
         stopped.retain(|_, turns| turns.len() > 1);
-        let mut deciding: Vec<&Turn> = Vec::new();
-        for entry in entries {
+        let mut at_work: Vec<&Turn> = Vec::new();
+        for (_, _, entry) in entries {
             let turn = match entry {
                 Entry::Message(message) => {
                     reading.items.push(Item::Message(message));
@@ -126,10 +168,6 @@ impl Room {
                 }
                 Entry::Turn(turn) => turn.as_ref(),
             };
-            if turn.open() && said_nothing(turn) {
-                deciding.push(turn);
-                continue;
-            }
             if let Some(turns) = stopped.get(turn.request_id.as_str())
                 && turns.iter().any(|t| t.id == turn.id)
             {
@@ -139,21 +177,102 @@ impl Room {
                 }
                 continue;
             }
-            if let Some((cap, turns)) = chains.remove(turn.id.as_str()) {
-                let open = opened.contains(&cap.id);
-                reading.items.push(Item::Chain { cap, turns, open });
+            if let Some(nth) = chains.iter().position(|(_, turns)| turns.iter().any(|t| t.id == turn.id)) {
+                let (cap, turns) = chains.remove(nth);
+                reading.items.push(Item::Chain { cap, turns, open: opened.contains(&cap.id) });
+            }
+            let known = know(turn);
+            if turn.open() || self.is_at_work(turn, known) {
+                if known.shows || self.speaks(turn) {
+                    reading.items.push(Item::Turn(turn));
+                }
+                if self.is_at_work(turn, known) {
+                    at_work.push(turn);
+                }
+                continue;
             }
             let folded = reading.folded.contains(turn.id.as_str());
             let retried = retried.contains(turn.id.as_str());
-            if shows(turn) || (!folded && self.stands_alone(&reading, turn, retried, detailed)) {
+            if known.shows || (!folded && self.stands_alone(&reading, turn, retried, detailed)) {
                 reading.items.push(Item::Turn(turn));
             }
         }
-        if !deciding.is_empty() {
-            deciding.sort_by_key(|t| t.seq);
-            reading.items.push(Item::Deciding(deciding));
+        if !at_work.is_empty() {
+            at_work.sort_by_key(|t| (t.state != TurnState::Running, t.started_at.unwrap_or(i64::MAX), t.seq));
+            reading.items.push(Item::AtWork(at_work));
         }
         reading
+    }
+
+    /// One that asked the person stays where it did, also with their answer in it, until more is
+    /// written.
+    fn place(&self, turn: &Turn, know: impl Fn(&Turn) -> Known) -> Place {
+        let (known, writes) = (know(turn), self.speaks(turn));
+        if !turn.open() && !self.is_at_work(turn, known) {
+            return Place::Sent(turn.sent_at(), false);
+        }
+        match known.asked {
+            Some(at) if known.needs || !writes => Place::Sent(at, true),
+            None if known.needs => Place::Sent(i64::MAX, true),
+            _ if writes => Place::Writes(self.live.began(&turn.id)),
+            _ => Place::Open,
+        }
+    }
+
+    /// Whether there are words of `turn` in the talk, all or the first of them.
+    fn speaks(&self, turn: &Turn) -> bool {
+        turn.said().or(self.writing(turn)).is_some()
+    }
+
+    /// Whether the member of `turn` reads, works or waits, so that the last row of the talk says so.
+    #[must_use]
+    pub fn is_at_work(&self, turn: &Turn, known: Known) -> bool {
+        (turn.open() || known.ends) && !known.needs && (known.pauses || !self.speaks(turn))
+    }
+
+    /// When the last thing was sent that is here.
+    #[must_use]
+    pub fn last_sent_at(&self) -> i64 {
+        let at = |entry: &Entry| match entry {
+            Entry::Message(message) => message.at,
+            Entry::Turn(turn) if turn.open() => 0,
+            Entry::Turn(turn) => turn.sent_at(),
+        };
+        self.entries.values().map(at).max().unwrap_or(0)
+    }
+
+    /// The turn whose answer comes last: who writes, of several the one who began last, and once
+    /// nobody works any more the answer that was sent last.
+    #[must_use]
+    pub fn last_answer(&self) -> Option<&Turn> {
+        let writes = self.turns().filter(|turn| turn.open() && self.speaks(turn));
+        let writes = writes.max_by_key(|turn| (self.live.began(&turn.id), turn.seq));
+        let is_busy = || self.turns().any(|turn| turn.state == TurnState::Running);
+        writes.or_else(|| {
+            let sent = self.turns().filter(|turn| turn.said().is_some() && !turn.open());
+            sent.max_by_key(|turn| (turn.sent_at(), turn.seq)).filter(|_| !is_busy())
+        })
+    }
+
+    /// The emoji on the message `message`, in the order its readers were asked.
+    #[must_use]
+    pub fn reactions(&self, message: &str) -> Vec<Reaction<'_>> {
+        let mut turns: Vec<(&Turn, String)> = self
+            .all_turns()
+            .filter(|turn| turn.request_id == message)
+            .filter_map(|turn| Some((turn, emoji::one(turn.reaction.as_deref()?)?)))
+            .collect();
+        turns.sort_by_key(|(turn, _)| turn.seq);
+        // A member has one reaction on a message, the newest.
+        let newest: BTreeMap<&str, i64> = turns.iter().map(|(turn, _)| (turn.member_id.as_str(), turn.seq)).collect();
+        let mut out: Vec<Reaction<'_>> = Vec::new();
+        for (turn, emoji) in turns.into_iter().filter(|(turn, _)| newest[turn.member_id.as_str()] == turn.seq) {
+            match out.iter_mut().find(|one| one.emoji == emoji) {
+                Some(one) => one.names.push(&turn.member_name),
+                None => out.push(Reaction { emoji, names: vec![&turn.member_name] }),
+            }
+        }
+        out
     }
 
     /// Whether its member heard a message and nothing came of it yet, neither words nor work for others.
@@ -168,43 +287,29 @@ impl Room {
         turn.open() && self.only_heard(turn)
     }
 
-    /// How many heard a message and do not decide any more: they answer, or have nothing to say.
-    #[must_use]
-    pub fn decided(&self) -> usize {
-        self.all_turns().filter(|turn| turn.quiet || turn.may_pass && !self.decides(turn)).count()
-    }
-
-    /// Everybody who heard the message `request`, also who has decided, in the order they were asked.
-    #[must_use]
-    pub fn heard(&self, request: &str) -> Vec<&Turn> {
-        let mut heard: Vec<&Turn> = self.all_turns().filter(|turn| turn.request_id == request && (turn.may_pass || turn.quiet)).collect();
-        heard.sort_by(|a, b| (a.seq, &a.id).cmp(&(b.seq, &b.id)));
-        heard
-    }
-
     /// Whether somebody read this message, and nobody said anything to it or is about to.
     #[must_use]
     pub fn only_read(&self, message: &str) -> bool {
         let mut heard = self.all_turns().filter(|turn| turn.request_id == message).peekable();
-        heard.peek().is_some() && heard.all(|turn| turn.quiet)
+        heard.peek().is_some() && heard.all(|turn| turn.quiet || turn.only_reacted())
     }
 
-    /// Whether a turn has something of its own to show, and not only a row under who asked.
+    /// Whether a turn that ended has something of its own to show, and not only a row under who asked.
     fn stands_alone(&self, reading: &Reading<'_>, turn: &Turn, retried: bool, detailed: bool) -> bool {
         if turn.state == TurnState::Refused {
             return false;
         }
-        if turn.said().is_some() || self.live.spoke(&turn.id) || reading.plan(&turn.id).next().is_some() {
+        if turn.said().is_some() || reading.plan(&turn.id).next().is_some() {
             return true;
         }
-        if retried {
+        if retried || turn.only_reacted() {
             return false;
         }
-        let quiet = !turn.open() && turn.state != TurnState::Failed;
+        let quiet = turn.state != TurnState::Failed;
         match turn.cause {
             Cause::Replies if quiet => false,
             Cause::Handoff if turn.from_turn_id.as_deref().is_some_and(|id| self.turn(id).is_some()) => {
-                detailed && turn.state != TurnState::Queued
+                detailed
             }
             _ => true,
         }

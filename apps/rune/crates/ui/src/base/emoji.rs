@@ -1,10 +1,4 @@
-//! Emoji that stand alone in a box of their own, such as the signs of who reads a message: whether
-//! this computer draws them, and one box whose emoji changes softly now and then.
-
-use rune::{Cycle, El, el, row, text};
-use theme::Tokens;
-
-use crate::type_::sans;
+//! Emoji that stand alone, such as a reaction on a message: whether this computer draws them.
 
 /// The colour fonts that systems bring or people install. Any other one that Rune would take for
 /// emoji is not known here, and then the caller's words stay.
@@ -25,7 +19,9 @@ const FONTS: &[&str] = &[
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
 pub fn can_draw(signs: &[&str]) -> bool {
-    let letters: Vec<char> = signs.iter().flat_map(|sign| sign.chars()).collect();
+    // What joins two emoji into one, and what asks for the colours, is a letter of no font.
+    let joins = |letter: &char| matches!(letter, '\u{200d}' | '\u{fe0f}');
+    let letters: Vec<char> = signs.iter().flat_map(|sign| sign.chars()).filter(|letter| !joins(letter)).collect();
     FONTS.iter().any(|font| rune::text::family_coverage(font, &letters) == Some(letters.len()))
 }
 
@@ -61,55 +57,3 @@ pub fn can_draw(signs: &[&str]) -> bool {
     }
     lit.into_iter().all(|is_lit| is_lit)
 }
-
-/// The side of the box: the widest emoji font has room in it at [`SIZE`].
-pub const BOX: f32 = 20.0;
-const SIZE: f32 = 15.0;
-/// An emoji stands on the line of the text, which puts it lower than the middle of its box by this.
-const LOW: f32 = 1.0;
-/// How many signs take turns in one box, for how long each, and how long one takes to go or to come.
-const TURNS: usize = 3;
-const STAYS_S: f32 = 2.4;
-const FADE: f32 = 0.2 / (STAYS_S * TURNS as f32);
-/// How much later the next box changes, as a part of a whole round, and how many do not change with
-/// another one.
-const LATER: f32 = 0.034;
-const APART: usize = 8;
-/// Nobody sees it, and a loop that never goes to nothing is drawn without the rest of the window.
-const GONE: f32 = 0.002;
-/// Steps a second of a change. Between two changes nothing is drawn.
-const FPS: f32 = 20.0;
-const THIRD: f32 = 1.0 / TURNS as f32;
-/// One sign is there for the first third of a round. The one before it is gone when it comes.
-const SHOWS: &[(f32, f32)] = &[
-    (0.0, 1.0),
-    (THIRD - 2.0 * FADE, 1.0),
-    (THIRD - FADE, GONE),
-    (1.0 - FADE, GONE),
-    (1.0, 1.0),
-];
-
-/// One of `signs` in a box that is always as large, whatever is in it. Three of them take turns, and
-/// the boxes `nth` and `nth + 1` do not change at the same moment. With fewer, or where motion is
-/// reduced, the first one stays. Decorative: what it says has to stand somewhere in words.
-#[must_use]
-pub fn changing(t: &Tokens, signs: &[&'static str], nth: usize) -> El {
-    let drawn = |sign: &'static str| text(sign).font(sans(SIZE, 400.0, BOX)).color(t.colors.foreground).single_line().shrink_by(0.0).a11y_hidden();
-    let over = |sign: El| row().absolute(0.0, -LOW).size(BOX, BOX).center().a11y_hidden().child(sign);
-    let place = el().size(BOX, BOX).shrink_by(0.0).a11y_hidden();
-    if signs.len() < TURNS || crate::motion::reduced_motion() {
-        // A key of its own, so that it is no sign that took turns before.
-        return place.children(signs.first().map(|first| over(drawn(*first)).key("still")));
-    }
-    let after = (nth % APART) as f32 * LATER;
-    let turns = signs.iter().take(TURNS).enumerate();
-    // The loop is on the text itself: on a box with something in it the whole window is drawn for it.
-    place.children(turns.map(|(turn, sign)| {
-        let phase = turn as f32 * THIRD - after;
-        over(drawn(*sign).cycle(Cycle { period: STAYS_S * TURNS as f32, phase, stops: SHOWS, still: GONE, fps: FPS }))
-    }))
-}
-
-#[cfg(test)]
-#[path = "emoji_tests.rs"]
-mod tests;

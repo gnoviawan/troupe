@@ -5,6 +5,10 @@ use serde_json::{Value, json};
 
 use super::{at, message, show, turn, with, writing};
 use crate::State;
+use crate::crew::code_scenes::group_tab as in_group;
+
+#[path = "order_scenes.rs"]
+pub mod order;
 
 const GROUP: &str = "shop-team";
 const ASK: &str = "Gayo Wine is 20% off on Saturday. What do we still need before Friday?";
@@ -103,7 +107,7 @@ pub fn stopped(s: &mut State) {
 
 /// `--scene code-crew-group-deciding`.
 pub fn three_code(s: &mut State) {
-    crate::crew::code_scenes::group_tab(s, three);
+    in_group(s, three);
 }
 
 /// `--scene code-crew-group-deciding-light`.
@@ -114,22 +118,22 @@ pub fn three_code_light(s: &mut State) {
 
 /// `--scene code-crew-group-deciding-many`.
 pub fn many_code(s: &mut State) {
-    crate::crew::code_scenes::group_tab(s, many);
+    in_group(s, many);
 }
 
 /// `--scene code-crew-group-deciding-answered`.
 pub fn one_answered_code(s: &mut State) {
-    crate::crew::code_scenes::group_tab(s, one_answered);
+    in_group(s, one_answered);
 }
 
 /// `--scene code-crew-group-deciding-two`.
 pub fn two_answer_code(s: &mut State) {
-    crate::crew::code_scenes::group_tab(s, two_answer);
+    in_group(s, two_answer);
 }
 
 /// `--scene code-crew-group-deciding-nobody`.
 pub fn lead_steps_in_code(s: &mut State) {
-    crate::crew::code_scenes::group_tab(s, lead_steps_in);
+    in_group(s, lead_steps_in);
 }
 
 /// About Shop team, with the setting as `answers`.

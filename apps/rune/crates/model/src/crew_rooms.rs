@@ -16,7 +16,7 @@ use crate::crew_routines::ByRoutine;
 #[path = "crew_reading.rs"]
 mod reading;
 
-pub use reading::{Item, Reading};
+pub use reading::{Item, Known, Reaction, Reading};
 
 /// The watch scope with every group's activity.
 pub const GROUPS_SCOPE: &str = "groups";
@@ -281,6 +281,9 @@ pub struct Turn {
     /// Its member had nothing to say. Nothing of it is in the talk, and [`Room`] does not tell of it.
     #[serde(default)]
     pub quiet: bool,
+    /// The emoji its member put on the message they heard, also when they had nothing to say.
+    #[serde(default, deserialize_with = "soft")]
+    pub reaction: Option<String>,
 }
 
 /// The AI and the model a turn ran on.
@@ -316,6 +319,13 @@ impl Turn {
         self.text.as_deref().filter(|text| !text.trim().is_empty())
     }
 
+    /// The emoji on the message is all that came of it. Who is asked by name has to answer, and this is
+    /// their answer, so it isn't `quiet`.
+    #[must_use]
+    pub fn only_reacted(&self) -> bool {
+        self.state == TurnState::Done && self.reaction.is_some() && self.said().is_none()
+    }
+
     /// The host takes `crew_turn_retry` for it. Nobody asked for what a member did by themselves.
     #[must_use]
     pub fn can_retry(&self) -> bool {
@@ -337,14 +347,10 @@ impl Turn {
         Some((self.finished_at? - self.started_at?).max(0))
     }
 
-    /// Where it sits: at its start, which its reply does not change. One that never started sits
-    /// where it ended, and one that waits comes last.
-    fn at(&self) -> i64 {
-        match (self.started_at.or(self.finished_at), self.state) {
-            (Some(at), _) => at,
-            (None, TurnState::Queued | TurnState::Running) => i64::MAX,
-            (None, _) => self.created_at,
-        }
+    /// When what it says was sent. A turn that is open has said nothing for good yet.
+    #[must_use]
+    pub fn sent_at(&self) -> i64 {
+        self.finished_at.or(self.started_at).unwrap_or(self.created_at)
     }
 }
 
@@ -422,13 +428,6 @@ impl Entry {
         match self {
             Entry::Message(m) => m.rev,
             Entry::Turn(t) => t.rev,
-        }
-    }
-
-    fn place(&self) -> (i64, i64) {
-        match self {
-            Entry::Message(m) => (m.at, m.seq),
-            Entry::Turn(t) => (t.at(), t.seq),
         }
     }
 }
@@ -663,7 +662,7 @@ impl Room {
         self.all_turns().filter(|turn| !turn.quiet)
     }
 
-    fn all_turns(&self) -> impl Iterator<Item = &Turn> {
+    pub fn all_turns(&self) -> impl Iterator<Item = &Turn> {
         self.entries.values().filter_map(|entry| match entry {
             Entry::Turn(turn) => Some(turn.as_ref()),
             Entry::Message(_) => None,

@@ -222,10 +222,14 @@ pub fn view(
         let (reply, typed) = if theirs || is_elsewhere { (None, words.as_str()) } else { model::crew_via::split(&words) };
         // They read a message of a group, and the sign that they have nothing to add is not for a person.
         let answer = (message.role != Role::User).then(|| model::crew_hearing::said(typed, message.streaming));
-        let has_passed = answer.as_ref().is_some_and(|answer| answer.passed);
-        let words = answer.map_or_else(|| typed.to_owned(), |answer| answer.words);
-        let prose = if has_passed {
-            marker_row(look, &i::CHECK, model::crew_hearing::PASSED.to_owned(), false).key("passed")
+        // A reaction can come before the work, and then an answer comes too.
+        let goes_on = shown.get(n + 1).map_or(busy, |next| next.role != Role::User);
+        let (words, passed) = answer.map_or_else(
+            || (typed.to_owned(), None),
+            |answer| (answer.words, answer.reacted.filter(|_| goes_on).or(answer.passed)),
+        );
+        let prose = if let Some(passed) = passed {
+            marker_row(look, &i::CHECK, passed, false).key("passed")
         } else if is_elsewhere {
             super::written::elsewhere(s, look, &words, &crew)
         } else {
@@ -253,7 +257,7 @@ pub fn view(
                 None => (media.is_none() || !words.trim().is_empty()).then_some(prose),
             };
             let body = body.map(|body| super::unseen::words(s, body, session, &message.id));
-            let written = talk::written(look, via, media, copy, body);
+            let written = talk::written(look, via, media, copy, body, None);
             let written = super::unseen::message(s, talk::held(look, written.key(key), own, false), session, &message.id);
             content = content.child(written).children(knows);
             continue;
@@ -443,7 +447,7 @@ struct Over {
 /// Something the member did and said: face, name, time, then `parts`.
 fn said(s: &State, look: Look, member: &CrewMemberView, session: &str, over: Over, parts: Vec<El>) -> El {
     let (face, name) = teller(s, look.t, member, session, FACE);
-    talk::said(look, face, NameLine { name, time: clock(over.at), so_far: None, after: over.after, copy: over.copy }, parts)
+    talk::said(look, face, NameLine { name, time: Some(clock(over.at)), so_far: None, after: over.after, copy: over.copy }, parts)
 }
 
 /// The AI a chat runs on, and the model that is set for it, as a group's turn says it. The chat of

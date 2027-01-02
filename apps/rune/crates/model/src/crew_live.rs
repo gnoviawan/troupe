@@ -13,6 +13,8 @@ type Words = BTreeMap<String, String>;
 pub struct Live {
     came: Words,
     still: Option<Words>,
+    /// The turns in the order in which their first words came.
+    began: Vec<String>,
 }
 
 impl Live {
@@ -20,6 +22,7 @@ impl Live {
     pub fn newest(&mut self, state: &Value) {
         self.came.clear();
         self.changed(state);
+        self.began.retain(|turn| self.came.contains_key(turn));
     }
 
     /// What was said since. Each piece takes the place of everything from `from` on.
@@ -37,6 +40,9 @@ impl Live {
                 // A piece before it is missing. The next state has them all.
                 None => words.clear(),
             }
+            if !words.trim().is_empty() && !self.began.iter().any(|one| one == turn) {
+                self.began.push(turn.to_owned());
+            }
         }
     }
 
@@ -44,6 +50,7 @@ impl Live {
         for words in [Some(&mut self.came), self.still.as_mut()].into_iter().flatten() {
             words.retain(|turn, _| runs(turn));
         }
+        self.began.retain(|turn| runs(turn));
     }
 
     /// Show the words as they are now until this is called with false, whatever comes. True when
@@ -68,6 +75,12 @@ impl Live {
     #[must_use]
     pub fn of(&self, turn: &str) -> Option<&str> {
         said(self.shown(), turn)
+    }
+
+    /// How many others began to write before this turn did.
+    #[must_use]
+    pub fn began(&self, turn: &str) -> usize {
+        self.began.iter().position(|one| one == turn).unwrap_or(self.began.len())
     }
 
     /// Words came, shown or not.
