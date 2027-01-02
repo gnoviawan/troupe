@@ -2,7 +2,9 @@
 //! turn that works out, and in the record of that turn.
 
 use super::*;
+use crate::crew::rooms::store::Works;
 use crate::crew::rooms::test_install;
+use crate::crew::rooms::works::tests::{by_words, new_work, told};
 
 const BLOCK: &str = "<troupe-elsewhere>";
 
@@ -106,6 +108,32 @@ async fn a_member_hears_once_what_it_did_in_another_chat_and_the_record_says_so(
     assert_eq!(times(&ana, text), 1, "the text is what the agent read");
     // What the person wrote is shown as written.
     assert!(!prompts[1]["content"].to_string().contains("elsewhere"));
+}
+
+/// The agent may run a command without the blocks beside it, so the message after
+/// it says what job goes on.
+#[tokio::test]
+async fn a_command_goes_without_the_job_and_the_next_message_tells_it() {
+    const JOB: &str = "You are in the middle of a job";
+    let host = quiet();
+    let _installed = test_install::install(Arc::clone(&host.engine));
+    let ana = host.agent("ana", vec![]);
+    let chat = chat_of("ana");
+    let job = new_work(told(&chat, "answer", by_words()));
+    let added = host
+        .engine
+        .store
+        .change_works(Works::Chat(&chat), 1, |works| {
+            works.push(job);
+            Ok::<_, rusqlite::Error>(Some(0))
+        });
+    added.unwrap();
+
+    assert!(host.own_turn_of("ana", "/plugin list").await.unwrap());
+    assert_eq!(times(&ana, "/plugin list"), 1);
+    assert_eq!(times(&ana, JOB), 0);
+    assert!(host.own_turn_of("ana", "How far are you?").await.unwrap());
+    assert_eq!(times(&ana, JOB), 1);
 }
 
 /// Before the update a group's turns ran in the member's own chat, which holds
