@@ -308,3 +308,7 @@ fn steered(id: Value, mut frame: Value) -> Value {
         _ => frame,
     }
 }
+
+#[cfg(test)]
+#[path = "codex_tests.rs"]
+mod tests;
