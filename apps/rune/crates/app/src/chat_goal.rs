@@ -21,8 +21,8 @@ impl State {
         if !self.writes_admitted() {
             return Access::Gated;
         }
-        let ready = acp.sessions.get(session_id).is_some_and(controllable)
-            && acp.is_opencode(session_id)
+        let live = acp.sessions.get(session_id).is_some_and(controllable) && acp.is_opencode(session_id);
+        let ready = (live || self.resumable_stop(session_id))
             && acp.switch_target_session(session_id).is_none()
             && !acp.goal_control_queued(session_id);
         if ready { Access::Open } else { Access::Off }
@@ -35,6 +35,8 @@ impl State {
             return;
         }
         log::info!("[acp-opencode] goal {} requested", control.word());
+        // A stopped chat resumes first, as for the composer's own send.
+        self.start_auto_resume(session_id);
         self.acp_step(Event::SendPrompt(session_id.to_owned(), control.command()));
     }
 

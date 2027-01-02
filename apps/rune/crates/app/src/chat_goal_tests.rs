@@ -139,17 +139,20 @@ fn the_goal_card_fits_above_the_composer() {
 }
 
 #[test]
-fn a_closed_chat_shows_its_goal_without_live_controls() {
+fn a_control_in_a_stopped_chat_reopens_it_first() {
     let mut rt = chat_at((1280.0, 800.0));
-    event(&mut rt, goal("paused"));
+    event(&mut rt, goal("active"));
     rt.update_if(|s, _| {
         s.session.chat.acp.sessions.get_mut(CHAT).expect("the chat").status = model::acp::types::SessionStatus::Closed;
         true
     });
     settle(&mut rt);
-    assert!(present(&rt, CARD));
+    assert!(shows(&rt, "Paused"), "nothing drives the goal of a stopped chat");
+    assert!(rt.state.resumable_stop(CHAT));
     tap_settled(&mut rt, "goal-chat-1-resume");
     assert!(sent(&rt).is_empty());
+    assert!(rt.state.session.chat.acp.history_opening(CHAT));
+    assert!(rt.state.session.chat.acp.goal_control_queued(CHAT));
 }
 
 #[test]

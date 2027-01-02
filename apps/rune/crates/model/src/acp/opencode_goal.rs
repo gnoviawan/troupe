@@ -120,10 +120,18 @@ impl Goal {
 pub struct Compactions(BTreeMap<String, crate::compact::Outcome>);
 
 impl State {
-    /// The goal of the chat.
+    /// The goal of the chat. Nothing drives the goal of a stopped chat: OpenCode pauses it
+    /// when the chat opens again.
     #[must_use]
     pub fn goal(&self, session_id: &str) -> Option<Goal> {
-        Goal::read(self.sessions.get(session_id)?.rest.get(KEY)?)
+        let session = self.sessions.get(session_id)?;
+        let mut goal = Goal::read(session.rest.get(KEY)?)?;
+        let stopped = matches!(session.status, SessionStatus::Closed | SessionStatus::Error) && !session.active_turn;
+        if stopped && goal.status == GoalStatus::Active {
+            goal.status = GoalStatus::Paused;
+            goal.reason = Some("The chat stopped while the goal was active".into());
+        }
+        Some(goal)
     }
 
     /// The last compaction that ended in the chat.
