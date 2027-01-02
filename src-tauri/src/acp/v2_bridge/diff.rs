@@ -150,6 +150,10 @@ fn path_of(line: &str) -> String {
             Some(b'n') => bytes.push(b'\n'),
             Some(b't') => bytes.push(b'\t'),
             Some(b'r') => bytes.push(b'\r'),
+            Some(b'a') => bytes.push(7),
+            Some(b'b') => bytes.push(8),
+            Some(b'v') => bytes.push(11),
+            Some(b'f') => bytes.push(12),
             Some(digit @ b'0'..=b'3') => {
                 let octal = rest
                     .by_ref()

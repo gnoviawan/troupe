@@ -62,8 +62,9 @@ impl Session {
     }
 
     /// The answer to `session/new` or `session/resume`, in place, and the
-    /// command list v1 sends apart from it.
-    pub(super) fn setup_to_v1(&mut self, result: &mut Value) -> Option<Value> {
+    /// command list v1 sends apart from it. A resumed session without one has
+    /// none, and the host may still show an old list.
+    pub(super) fn setup_to_v1(&mut self, result: &mut Value, is_resumed: bool) -> Option<Value> {
         let result = result.as_object_mut()?;
         if let Some(options) = result.get("configOptions") {
             let options = config::options_to_v1(options);
@@ -73,7 +74,9 @@ impl Session {
             }
             result.insert("configOptions".to_owned(), options);
         }
-        let commands = result.remove("availableCommands")?;
+        let commands = result
+            .remove("availableCommands")
+            .or_else(|| is_resumed.then(|| json!([])))?;
         Some(json!({
             "sessionUpdate": "available_commands_update",
             "availableCommands": config::commands_to_v1(&commands),

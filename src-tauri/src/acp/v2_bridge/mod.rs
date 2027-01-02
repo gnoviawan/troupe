@@ -29,6 +29,8 @@ mod prompts_tests;
 #[cfg(test)]
 mod recorded_tests;
 #[cfg(test)]
+mod reopen_tests;
+#[cfg(test)]
 mod terminals_tests;
 #[cfg(test)]
 mod updates_tests;
@@ -169,6 +171,11 @@ impl Bridge {
                     message["method"] = json!("session/resume");
                     message["params"]["replayFrom"] = json!({ "type": "start" });
                 }
+                // A close that timed out can still be answered. It is not about
+                // this session any more.
+                self.calls.retain(
+                    |_, call| !matches!(call, Call::End { session: closed } if *closed == session),
+                );
                 let known = self.sessions.entry(session.clone()).or_default();
                 let to_host = known.reopen(replays);
                 self.expect(
@@ -299,7 +306,7 @@ impl Bridge {
                 if failed {
                     return vec![message];
                 }
-                let commands = session.setup_to_v1(&mut message["result"]);
+                let commands = session.setup_to_v1(&mut message["result"], resumed.is_some());
                 let mut out = vec![message];
                 out.extend(commands.map(|update| notification(&id, update, None)));
                 out

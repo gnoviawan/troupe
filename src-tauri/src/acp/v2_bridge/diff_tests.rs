@@ -82,3 +82,10 @@ fn changes_without_a_patch_are_named() {
         ["Moved /w/a to /w/b", "Deleted /w/c", "Changed /w/d.png"]
     );
 }
+
+#[test]
+fn every_escape_of_a_quoted_path_is_read() {
+    let patch = "--- /dev/null\n+++ \"/w/\\a\\b\\t\\n\\v\\f\\r\\\\\"\n@@ -0,0 +1 @@\n+a\n";
+    let path = "/w/\u{7}\u{8}\t\n\u{b}\u{c}\r\\";
+    assert_eq!(hunks(patch), [hunk(path, None, "a\n")]);
+}

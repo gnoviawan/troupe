@@ -21,8 +21,9 @@ pub(super) struct Prompts {
     /// User messages that joined since the work began. An agent may report
     /// one, and even end its work, before it answers the prompt.
     joined: HashSet<String>,
-    /// How the work of such a message ended.
-    ended: HashMap<String, Ended>,
+    /// How the work of such a message ended. An end that spares it comes
+    /// before its own.
+    ended: HashMap<String, Vec<Ended>>,
 }
 
 #[derive(Debug)]
@@ -73,10 +74,8 @@ impl Prompts {
     pub(super) fn inserted(&mut self, id: &Value, message: &str) -> Option<Value> {
         let at = self.held.iter().position(|held| held.id == *id)?;
         self.held[at].is_inserted = true;
-        let ended = self.ended.remove(message)?;
-        if !ended.ends(&self.held[at]) {
-            return None;
-        }
+        let mut ends = self.ended.remove(message)?.into_iter();
+        let ended = ends.find(|ended| ended.ends(&self.held[at]))?;
         self.held.remove(at);
         Some(ended.answer(id, true))
     }
@@ -125,9 +124,14 @@ impl Prompts {
             spares_new: std::mem::take(&mut self.is_cancelling)
                 && reason == Some(&json!("cancelled")),
         };
-        let messages = self.joined.drain();
-        self.ended
-            .extend(messages.map(|message| (message, ended.clone())));
+        for message in &self.joined {
+            let ends = self.ended.entry(message.clone()).or_default();
+            ends.push(ended.clone());
+        }
+        // The work of a spared message comes next, and its end counts too.
+        if !ended.spares_new {
+            self.joined.clear();
+        }
         if self.held.iter().all(|held| held.is_inserted) {
             self.ended.clear();
         }

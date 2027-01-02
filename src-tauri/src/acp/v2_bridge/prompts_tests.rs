@@ -248,3 +248,26 @@ fn a_closed_session_ends_what_it_holds_once() {
     let late = json!({ "jsonrpc": "2.0", "id": 2, "error": { "code": -32800 } });
     assert_eq!(prompts.refused(late), None);
 }
+
+/// Both messages joined and both works ended before the agent answered.
+#[test]
+fn a_prompt_sent_after_a_cancel_ends_when_its_answer_comes_last() {
+    let mut prompts = Prompts::default();
+    prompts.sent(json!(1));
+    running(&mut prompts);
+    prompts.joined("m1");
+    prompts.cancel();
+    prompts.sent(json!(2));
+    prompts.joined("m2");
+    assert!(idle(&mut prompts, "cancelled").is_empty());
+    running(&mut prompts);
+    assert!(idle(&mut prompts, "end_turn").is_empty());
+    assert_eq!(
+        prompts.inserted(&json!(1), "m1"),
+        Some(stopped(1, "cancelled"))
+    );
+    assert_eq!(
+        prompts.inserted(&json!(2), "m2"),
+        Some(stopped(2, "end_turn"))
+    );
+}

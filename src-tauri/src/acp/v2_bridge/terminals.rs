@@ -69,7 +69,8 @@ impl Terminals {
             .cloned();
         if exit.is_some() {
             output.push_str(&terminal.decoder.finish());
-            terminal.head = Vec::new();
+            terminal.head.truncate(TAIL_BYTES);
+            terminal.head.shrink_to_fit();
             terminal.exit.clone_from(&exit);
         }
         terminal.tell(id, output, exit)
