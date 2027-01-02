@@ -3,7 +3,7 @@
 //! A command such as the one that adds a plugin runs without the question the
 //! agent has to ask before it uses a tool. So only the person's own text may be
 //! one. Whatever another AI wrote goes through [`no_command`] before it becomes
-//! a prompt.
+//! a prompt, and what a step of an automation brought through [`no_command_of`].
 
 /// Stands before a text of another AI that would be a command.
 const FROM_A_CHAT: &str = "Another chat sent this:";
@@ -36,10 +36,22 @@ pub(crate) fn command_name(text: &str) -> Option<&str> {
     (!name.is_empty()).then_some(name)
 }
 
+/// Whether `text` begins with a command and holds its whole name, so that what
+/// is put behind it makes no other command of it.
+pub(crate) fn has_whole_command(text: &str) -> bool {
+    command_name(text).is_some_and(|name| trim_start(text).len() > "/".len() + name.len())
+}
+
 /// `text` of another AI, as a prompt no agent takes as a command.
 pub(crate) fn no_command(text: String) -> String {
+    no_command_of(FROM_A_CHAT, text)
+}
+
+/// `text` as a prompt no agent takes as a command. `origin` is the line that
+/// then says where it comes from.
+pub(crate) fn no_command_of(origin: &str, text: String) -> String {
     if is_command(&text) {
-        format!("{FROM_A_CHAT}\n{text}")
+        format!("{origin}\n{text}")
     } else {
         text
     }

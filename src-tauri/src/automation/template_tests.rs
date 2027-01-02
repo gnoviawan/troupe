@@ -186,3 +186,28 @@ fn loop_references_render_from_the_current_frame_only() {
         Err(RenderError::NotInLoop(node("each")))
     );
 }
+
+/// Which command an agent gets must not hang on what another step brought.
+#[test]
+fn a_command_is_the_templates_own_only_when_it_names_it_whole_and_first() {
+    for own in [
+        "/review",
+        " \n/review the change",
+        "/review {{nodes.fetch.output}}",
+        "/review\n{{nodes.fetch.output}}",
+    ] {
+        assert!(parse(own).unwrap().begins_with_own_command(), "{own:?}");
+    }
+    for other in [
+        "",
+        "Review {{nodes.fetch.output}}",
+        "{{nodes.fetch.output}}",
+        " \n\u{feff}{{nodes.fetch.output}}",
+        "{{nodes.fetch.output}}/review",
+        "/{{nodes.fetch.output}}",
+        "/ {{nodes.fetch.output}}",
+        "/plu{{nodes.fetch.output}}",
+    ] {
+        assert!(!parse(other).unwrap().begins_with_own_command(), "{other:?}");
+    }
+}

@@ -32,3 +32,13 @@ fn a_slash_alone_names_no_command() {
         assert_eq!(command_name(text), None, "{text:?}");
     }
 }
+
+#[test]
+fn a_command_is_whole_when_something_ends_its_name() {
+    for text in ["/plugin ", " /plugin\ninstall", "/plugin\u{feff}"] {
+        assert!(has_whole_command(text), "{text:?}");
+    }
+    for text in ["", "/", "/ ", "/plugin", "a /plugin "] {
+        assert!(!has_whole_command(text), "{text:?}");
+    }
+}

@@ -10,6 +10,7 @@ use std::fmt;
 use serde_json::Value;
 
 use super::model::{wire_name, NodeId, RunTrigger};
+use crate::acp::slash;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Reference {
@@ -189,6 +190,16 @@ impl ParsedTemplate {
                 Part::Hole(_) => marker,
             })
             .collect()
+    }
+
+    /// Whether the template itself says which command its text begins with. Not
+    /// when a hole stands before the command or gives a part of its name.
+    pub fn begins_with_own_command(&self) -> bool {
+        match self.parts.as_slice() {
+            [Part::Literal(text)] => slash::is_command(text),
+            [Part::Literal(text), ..] => slash::has_whole_command(text),
+            _ => false,
+        }
     }
 
     /// A template that is exactly one hole keeps the referenced JSON value;

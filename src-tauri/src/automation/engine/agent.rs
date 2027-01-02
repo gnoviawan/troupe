@@ -18,9 +18,11 @@ use tokio_util::sync::CancellationToken;
 use super::nodes::{render_text, NodeError, NodeScope};
 use crate::acp::oneshot::{OneShotError, OneShotRequest, OneShotSession};
 use crate::acp::session::ToolAllowlist;
+use crate::acp::slash;
 use crate::automation::mcp::{agent_servers, McpServerEntry};
 use crate::automation::model::{AgentTool, JsonSchemaSubset, Template};
 use crate::automation::schema::{self, Schema};
+use crate::automation::template::{self, RenderContext};
 
 pub(super) struct AgentSpec<'a> {
     pub agent_id: &'a str,
@@ -33,6 +35,22 @@ pub(super) struct AgentSpec<'a> {
     pub mcp_servers: Option<&'a [String]>,
 }
 
+/// Stands before what would be a command of the agent and is none of the person
+/// who wrote the step.
+const FROM_A_STEP: &str = "An earlier step gave this:";
+
+/// What the step asks. The agent may take it as a command only when the person
+/// wrote that command into the step. What a page, a message or another step
+/// brought is none, whatever it begins with.
+fn prompt_of(template: &Template, ctx: &RenderContext<'_>) -> Result<String, NodeError> {
+    let prompt = render_text(template, ctx)?;
+    let parsed = template::parse(template.as_str());
+    if parsed.is_ok_and(|parsed| parsed.begins_with_own_command()) {
+        return Ok(prompt);
+    }
+    Ok(slash::no_command_of(FROM_A_STEP, prompt))
+}
+
 pub(super) async fn run(scope: &NodeScope<'_>, spec: AgentSpec<'_>) -> Result<Value, NodeError> {
     let engine = scope.run.engine;
     let config = engine
@@ -41,7 +59,7 @@ pub(super) async fn run(scope: &NodeScope<'_>, spec: AgentSpec<'_>) -> Result<Va
         .ok_or_else(|| NodeError::failed("agent_unknown"))?;
     let schema = schema::parse(&spec.output_schema.0)
         .map_err(|e| NodeError::failed(format!("invalid_output_schema: {e}")))?;
-    let prompt = render_text(spec.prompt, &scope.render_context(None))?;
+    let prompt = prompt_of(spec.prompt, &scope.render_context(None))?;
     let first = format!(
         "{prompt}\n\nAnswer with exactly one JSON value that matches this JSON Schema, and nothing else. {}\n```json\n{}\n```",
         tool_rule(spec.tools),
