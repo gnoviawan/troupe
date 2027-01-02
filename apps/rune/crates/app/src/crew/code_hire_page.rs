@@ -161,7 +161,7 @@ fn who(s: &State, t: &'static Tokens, stacked: bool) -> El {
             .w_full()
             .gap(14.0)
             .items_end()
-            .child(super::face_picker::preview(s, 56.0))
+            .child(super::face_picker::preview(s, t, 56.0))
             .child(fields.grow(1.0).min_w(0.0)),
     )
 }
@@ -258,7 +258,7 @@ fn aside(s: &State, t: &'static Tokens, e: &Editor) -> El {
         .radius(16.0)
         .fill(c.card)
         .border(1.0, c.border)
-        .child(s.crew_faces.view(e.face, model::crew_face::FaceState::Idle, 96.0, Motion::Still))
+        .child(super::face_picker::now(s, 96.0, Motion::Still))
         .child(line(or(&e.name.text, "Your teammate"), 500.0, c.foreground).mt(10.0))
         .child(line(or(&e.title.text, "Teammate"), 400.0, c.muted_foreground))
         .child(tags.pt(10.0));

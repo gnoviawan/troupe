@@ -391,6 +391,8 @@ export const WS_COMMAND_CLASSES: Readonly<
   crew_list: ['read', null],
   crew_member_upsert: ['idempotent', null],
   crew_member_let_go: ['command', 'payload'],
+  crew_picture_add: ['idempotent', null],
+  crew_picture_get: ['read', null],
   crew_folder_add: ['idempotent', null],
   crew_folder_remove: ['idempotent', null],
   crew_projects_set: ['idempotent', null],

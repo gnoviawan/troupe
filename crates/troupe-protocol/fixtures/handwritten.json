@@ -2235,6 +2235,32 @@
   },
   {
     "file": "ws-request.json",
+    "name": "crew_picture_add",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_pictures.rs",
+    "frame": {
+      "id": "req-crew_picture_add",
+      "type": "crew_picture_add",
+      "payload": {
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP43+DwHwAHAAK/K9fH4gAAAABJRU5ErkJggg=="
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
+    "name": "crew_picture_get",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_pictures.rs",
+    "frame": {
+      "id": "req-crew_picture_get",
+      "type": "crew_picture_get",
+      "payload": {
+        "picture": "02c3dde7051f2bb5b4ee3c6cef81ffa67656caf3881388d065ec3f3e3f039b1b"
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "crew_projects_set",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/crew_projects.rs",
@@ -2395,6 +2421,7 @@
             "id": "ana",
             "name": "Ana",
             "avatar": "avatar-07",
+            "picture": "02c3dde7051f2bb5b4ee3c6cef81ffa67656caf3881388d065ec3f3e3f039b1b",
             "title": "Customer care",
             "brain": {
               "agentId": "claude-acp",
@@ -2479,6 +2506,7 @@
             "place": { "kind": "personal" },
             "name": "Cleo",
             "avatar": "avatar-03",
+            "picture": "02c3dde7051f2bb5b4ee3c6cef81ffa67656caf3881388d065ec3f3e3f039b1b",
             "leftAt": 1766102340000
           },
           {
@@ -2488,6 +2516,7 @@
             "place": { "kind": "group", "id": "front-desk" },
             "name": "Cleo",
             "avatar": "avatar-03",
+            "picture": "02c3dde7051f2bb5b4ee3c6cef81ffa67656caf3881388d065ec3f3e3f039b1b",
             "leftAt": 1766102340000
           },
           {
@@ -2629,6 +2658,33 @@
           "ana": "You answer customer email kindly.\n"
         },
         "readOnly": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_picture_add",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_pictures.rs",
+    "frame": {
+      "id": "req-crew_picture_add",
+      "ok": true,
+      "payload": {
+        "picture": "02c3dde7051f2bb5b4ee3c6cef81ffa67656caf3881388d065ec3f3e3f039b1b"
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "crew_picture_get",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/crew_pictures.rs",
+    "frame": {
+      "id": "req-crew_picture_get",
+      "ok": true,
+      "payload": {
+        "picture": "02c3dde7051f2bb5b4ee3c6cef81ffa67656caf3881388d065ec3f3e3f039b1b",
+        "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP43+DwHwAHAAK/K9fH4gAAAABJRU5ErkJggg=="
       }
     }
   },

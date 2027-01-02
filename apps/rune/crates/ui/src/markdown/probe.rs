@@ -34,6 +34,8 @@ enum Query {
     Formulas(String),
     /// Whether the rasters of a drawing that was left out, until all of them are there, are ready.
     Rasters(Vec<Image>),
+    /// Whether a picture that still had to be read, and was left out, is here.
+    Here(Rc<Cell<bool>>),
     /// How a card's page stands. Asking again also keeps it running.
     Page(super::CardPage),
     /// A clip's face holds an element, which has no digest: a subtree that asked for one
@@ -208,6 +210,12 @@ pub(crate) fn until_ready(rasters: Vec<Image>) {
     record(|| Query::Rasters(rasters), 0);
 }
 
+/// The builds running now left a picture out, because it still has to be read: they are built again
+/// when `here` says it is there.
+pub(crate) fn until_here(here: &Rc<Cell<bool>>) {
+    record(|| Query::Here(here.clone()), 0);
+}
+
 /// What the hooks answer to `query` now, or None when it has no digest to compare.
 fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
     match query {
@@ -224,6 +232,7 @@ fn answer<S>(hooks: &Hooks<S>, query: &Query) -> Option<u64> {
         Query::Page(page) => hooks.cards.as_ref().map(|cards| page_answer((cards.page)(page))),
         Query::Formulas(key) => Some(rune_kit::math::version(key)),
         Query::Rasters(rasters) => Some(u64::from(rasters.iter().all(Image::is_ready))),
+        Query::Here(here) => Some(u64::from(here.get())),
         Query::Clip => None,
     }
 }

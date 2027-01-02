@@ -417,7 +417,7 @@ pub fn pane(s: &State, t: &'static Tokens, id: &str, phone: bool, layer: &mut Ve
     out.child(super::chat_wait::opening(s, t, m, phone)).children(super::chat_wait::waiting_box(s, t, m, phone))
 }
 
-/// The member's face acting out its home chat. A paused member is dimmed and sleeps.
+/// The member's face acting out its home chat. A paused member is dimmed and sleeps. A picture only dims.
 pub fn avatar(
     s: &State,
     m: &model::crew::CrewMemberView,
@@ -433,25 +433,31 @@ pub fn avatar_on_page(s: &State, m: &model::crew::CrewMemberView, side: f32, mot
     face(s, m, side, motion, !s.tokens().dark)
 }
 
+/// The mark of the picture that `m` has instead of a character.
+pub(super) fn picture_of<'a>(s: &State, m: &'a model::crew::CrewMemberView) -> Option<&'a str> {
+    m.rest.get("picture").and_then(serde_json::Value::as_str).filter(|_| s.crew.takes.pictures)
+}
+
+/// Every face of a teammate is drawn here: their picture, or their character as long as it is not here.
 fn face(s: &State, m: &model::crew::CrewMemberView, side: f32, motion: ui::crew_face::Motion, edged: bool) -> El {
+    let paused = super::rail_marks::is_paused(s, m);
+    let picture = picture_of(s, m).and_then(|mark| s.crew_faces.picture(mark, side, edged));
+    picture
+        .unwrap_or_else(|| character(s, m, side, if paused { ui::crew_face::Motion::Asleep } else { motion }, edged))
+        // Beside a long line on a phone it keeps its size.
+        .min_w(side)
+        .opacity(if paused { 0.5 } else { 1.0 })
+}
+
+fn character(s: &State, m: &model::crew::CrewMemberView, side: f32, motion: ui::crew_face::Motion, edged: bool) -> El {
     let face = model::crew_face::Face::of_member(
         &m.id,
         m.rest.get("avatar").and_then(serde_json::Value::as_str),
     );
-    let paused = super::rail_marks::is_paused(s, m);
-    let motion = if paused {
-        ui::crew_face::Motion::Asleep
-    } else {
-        motion
-    };
     let state = match motion {
         ui::crew_face::Motion::Still | ui::crew_face::Motion::Asleep => model::crew_face::FaceState::Idle,
         _ => s.crew_face_state(m.chat_id.as_deref()),
     };
     let faces = &s.crew_faces;
-    let drawn = if edged { faces.view_edged(face, state, side, motion) } else { faces.view(face, state, side, motion) };
-    drawn
-        // Beside a long line on a phone it keeps its size.
-        .min_w(side)
-        .opacity(if paused { 0.5 } else { 1.0 })
+    if edged { faces.view_edged(face, state, side, motion) } else { faces.view(face, state, side, motion) }
 }

@@ -4,8 +4,6 @@
 //!
 //! Notices, counts and links ask here whose a chat is and where it is read.
 
-use std::collections::BTreeMap;
-
 use serde_json::Value;
 use troupe_protocol::ws::{CrewMemberChat, CrewPlace, CrewRetainedChat};
 
@@ -96,7 +94,7 @@ pub struct Seats {
     left: Vec<(CrewRetainedChat, CrewMemberView)>,
 }
 
-/// Somebody who left the crew, for what the app still shows of them: a name and nothing else.
+/// Somebody who left the crew, for what the app still shows of them: a name and a face.
 fn past(chat: &CrewRetainedChat) -> CrewMemberView {
     let name = chat.name.clone().filter(|name| !name.trim().is_empty());
     CrewMemberView {
@@ -105,7 +103,10 @@ fn past(chat: &CrewRetainedChat) -> CrewMemberView {
         job: String::new(),
         paused: false,
         chat_id: None,
-        rest: BTreeMap::new(),
+        rest: [("avatar", &chat.avatar), ("picture", &chat.picture)]
+            .into_iter()
+            .filter_map(|(field, kept)| Some((field.to_owned(), Value::from(kept.clone()?))))
+            .collect(),
     }
 }
 

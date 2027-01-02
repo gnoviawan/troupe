@@ -23,7 +23,8 @@
 //! resolved on launch and saved on its chats for host reopens. What is
 //! changed for the member reaches each open chat before its next turn
 //! ([`picks`]). What a member wrote into its notes while it worked is told and
-//! can be undone ([`remembered`]), and so are the files it made ([`made`]). How a member does a kind of work is in its
+//! can be undone ([`remembered`]), and so are the files it made ([`made`]). Its
+//! own picture, when it has one, is in [`pictures`]. How a member does a kind of work is in its
 //! [`skills`].
 //!
 //! A member's routines are automations in its scope
@@ -72,6 +73,7 @@ pub(crate) mod messenger;
 pub mod offers;
 mod open_agents;
 pub(crate) mod picks;
+pub mod pictures;
 pub mod place;
 pub mod post;
 mod private;
@@ -101,7 +103,7 @@ use troupe_protocol::ws::CrewRetainedChat;
 pub use check::read_saved_talks;
 pub use made::look_after_a_cut;
 pub use model::{
-    Answers, CrewError, CrewGroup, CrewGroupEdit, CrewMember, CrewState, Initiative, MemberBrain, MemberId,
+    Answers, CrewError, CrewGroup, CrewGroupEdit, CrewMember, CrewMemberEdit, CrewState, Initiative, MemberBrain, MemberId,
     Notify, PendingMove, RetainedChat,
 };
 pub(crate) use open_agents::{
@@ -139,6 +141,8 @@ pub fn view_value(view: &CrewView) -> Value {
     fields.insert("takesNewTopic".to_string(), Value::Bool(true));
     // `crew_folder_add` and `crew_folder_remove` are known.
     fields.insert("takesFolders".to_string(), Value::Bool(true));
+    // `crew_picture_add` and `crew_picture_get` are known.
+    fields.insert("takesPictures".to_string(), Value::Bool(true));
     // `crew_projects_set` is known.
     fields.insert("takesProjects".to_string(), Value::Bool(true));
     let members = fields.get_mut("members").and_then(Value::as_array_mut);
@@ -171,6 +175,7 @@ fn retained_on_the_wire(kept: &RetainedChat) -> CrewRetainedChat {
         place: Some(kept.place.clone()),
         name: kept.name.clone(),
         avatar: kept.avatar.clone(),
+        picture: kept.picture.clone(),
         left_at: kept.left_at.or_else(parked),
     }
 }

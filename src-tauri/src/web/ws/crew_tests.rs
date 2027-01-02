@@ -36,7 +36,7 @@ fn the_payloads_parse_with_only_their_required_fields() {
     }))
     .unwrap();
     assert_eq!(upsert.role, None);
-    assert_eq!(upsert.member.brain.agent_id, "claude-acp");
+    assert_eq!(upsert.member.member.brain.agent_id, "claude-acp");
     let group: GroupUpsertPayload = serde_json::from_value(json!({
         "group": { "id": "desk", "name": "Desk" }
     }))

@@ -124,6 +124,7 @@ const SENT_AGAIN: &[WsRequestType] = &[
     CrewTurnStop,
     // The same file, the same mark, the same chat.
     CrewGroupFile,
+    CrewPictureAdd,
     CrewRoutineSeen,
     CrewGroupMarkRead,
     CrewTalkSeen,

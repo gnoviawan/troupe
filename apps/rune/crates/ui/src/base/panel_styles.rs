@@ -70,6 +70,7 @@ pub struct Segmented<'a> {
     options: Option<&'a [bool]>,
     helps: Option<&'a [Option<&'a str>]>,
     touch: Option<rune::TextStyle>,
+    wide: bool,
 }
 
 impl<'a> Segmented<'a> {
@@ -83,6 +84,7 @@ impl<'a> Segmented<'a> {
             options: None,
             helps: None,
             touch: None,
+            wide: false,
         }
     }
 
@@ -117,6 +119,12 @@ impl<'a> Segmented<'a> {
         self
     }
 
+    /// A track as wide as its parent, with equal segments.
+    pub fn wide(mut self) -> Self {
+        self.wide = true;
+        self
+    }
+
     /// A track as tall as a finger needs, its names in `font`.
     pub fn touch(mut self, font: rune::TextStyle) -> Self {
         self.touch = Some(font);
@@ -145,7 +153,8 @@ impl<'a> Segmented<'a> {
             .padding(inset)
             .radius(8.0);
         track = if page { track.fill(c.muted) } else { track.fill(c.card).border(1.0, c.border) };
-        if self.options.is_some() {
+        let wide = self.wide || self.options.is_some();
+        if wide {
             track = track.w_full();
         }
         let stops: Rc<[usize]> = self.options.unwrap_or_default().iter().enumerate().filter(|(_, on)| **on).map(|(i, _)| i).collect();
@@ -183,7 +192,7 @@ impl<'a> Segmented<'a> {
                 Some(g) => icon(g, 14.0).color(ink),
                 None => text(name).font(font).color(ink).single_line(),
             };
-            if self.options.is_some() {
+            if wide {
                 seg = seg.grow(1.0).flex_basis(0.0).min_w(0.0).px(4.0);
                 label = label.truncate().min_w(0.0);
             }
