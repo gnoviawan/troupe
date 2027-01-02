@@ -199,6 +199,12 @@ impl State {
         }
     }
 
+    /// The link was replaced before a Stop was answered: the button works again.
+    pub(crate) fn strips_link_replaced(&mut self) -> usize {
+        let strips = &mut self.session.strips;
+        std::mem::take(&mut strips.comu_stopping).len() + std::mem::take(&mut strips.browser_stopping).len()
+    }
+
     /// `stopComuAgent`: the host ends Computer Use until the next message.
     pub(crate) fn stop_comu_agent(&mut self, session_id: String) {
         if !self.session.strips.comu_stopping.insert(session_id.clone()) {

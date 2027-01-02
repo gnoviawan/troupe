@@ -520,6 +520,13 @@ impl State {
         self.run_canvas_effects();
     }
 
+    /// The link was replaced: a folder read for Open canvas and the rest of a sliced reply
+    /// went with it. Returns how many were out.
+    pub(crate) fn canvas_link_replaced(&mut self) -> usize {
+        let host = &mut self.session.canvas_host;
+        std::mem::take(&mut host.opening_project).len() + std::mem::take(&mut host.slices).len()
+    }
+
     /// Handles `/ws` replies for `canvas_mount`, `canvas_unmount` and chunked `canvas_reply`.
     pub(crate) fn canvas_ws_reply(&mut self, pending: CanvasWsPending, result: Result<Option<Value>, WsError>) {
         match pending {

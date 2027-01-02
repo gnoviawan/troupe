@@ -11,7 +11,7 @@ This page covers the desktop app's **internal IPC contract** between the React r
 
 This contract is implemented through:
 
-- Tauri `invoke` commands defined in `src-tauri/src/commands.rs`
+- Tauri `invoke` commands defined in `src-tauri/src/commands/`
 - Event listeners emitted from the runtime and consumed in renderer adapters
 - Shared TypeScript contracts in `src/shared/types/ipc.types.ts`
 

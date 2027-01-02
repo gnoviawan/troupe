@@ -273,7 +273,7 @@ impl AntigravityAgentService {
                     );
                     let message = match source {
                         HomeSource::Linked => format!(
-                            "The Antigravity account \"{}\" is not signed in. Sign in to it in Settings → Provider → Antigravity, then retry.",
+                            "The Antigravity account \"{}\" is not signed in. Sign in to it in Settings → Accounts → Antigravity, then retry.",
                             account.account_name
                         ),
                         HomeSource::ProjectEnv => "The Antigravity profile set by GEMINI_HOME in the project environment is not signed in. Sign in with that GEMINI_HOME, then retry."

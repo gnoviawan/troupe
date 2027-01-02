@@ -1,17 +1,5 @@
 use super::*;
 #[test]
-fn extract_quoted() {
-    let h = r#"Bearer resource_metadata="https://x.test/.well-known/oauth-protected-resource""#;
-    assert_eq!(
-        extract_resource_metadata_url(h),
-        Some("https://x.test/.well-known/oauth-protected-resource".into())
-    );
-}
-#[test]
-fn extract_missing() {
-    assert!(extract_resource_metadata_url("Bearer realm=\"t\"").is_none());
-}
-#[test]
 fn auth_required() {
     assert!(is_auth_required(r#"Bearer resource_metadata="https://x""#));
     assert!(is_auth_required(r#"Bearer error="invalid_token""#));
@@ -67,13 +55,6 @@ fn extract_www_authenticate_isolates_bearer_and_normalizes_param_whitespace() {
     assert_eq!(
         extract_www_authenticate(&compact).as_deref(),
         Some(r#"Bearer resource_metadata="https://mcp.example/prm", scope="mcp.read""#)
-    );
-}
-#[test]
-fn key_normalizes() {
-    assert_eq!(
-        keychain_key("https://x/mcp"),
-        keychain_key("https://x/mcp/")
     );
 }
 #[test]

@@ -147,3 +147,14 @@ fn decorations_mark_files_and_every_folder_above_a_change() {
     assert_eq!(d.file("/p/other.rs"), None);
     assert_eq!((Mark::Untracked.letter(), Mark::Renamed.label()), ("U", "Renamed"));
 }
+
+#[test]
+fn a_search_whose_answers_were_lost_runs_again() {
+    let mut s = Search::default();
+    s.set_query("main".into(), 0.0);
+    assert!(!s.rerun_lost(10.0), "nothing is out yet");
+    assert_eq!(s.tick(Some("/p"), 1000.0).len(), 2);
+    assert!(s.rerun_lost(1100.0));
+    assert_eq!(s.tick(Some("/p"), 1100.0).len(), 2);
+    assert!(s.loading());
+}

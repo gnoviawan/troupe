@@ -99,6 +99,7 @@ export async function startConnectServer(input: {
 
   const reaperTimer = setInterval(() => {
     const nowMs = runtime.now ? runtime.now() : Date.now()
+    store.deleteExpiredSessions(nowMs)
     void reapIdleTunnels(store, tunnels, nowMs, IDLE_TUNNEL_REAP_MS, runtime.hostLocks)
   }, 60_000)
 
