@@ -80,9 +80,13 @@ pub(crate) fn note(told: Told, cards: bool) -> Option<String> {
         Told::Contract { cards: told } if told == cards => return None,
         Told::Contract { .. } | Told::Reopened => about_cards(cards).to_string(),
     };
-    Some(format!(
-        "\n\n{OPEN}\n{INTRO} Do not mention it.\n\n{text}\n{CLOSE}"
-    ))
+    Some(as_note(&text))
+}
+
+/// `text` of the host for a prompt, in the form that is taken out again where a
+/// person reads the prompt.
+pub(crate) fn as_note(text: &str) -> String {
+    format!("\n\n{OPEN}\n{INTRO} Do not mention it.\n\n{text}\n{CLOSE}")
 }
 
 /// Splits `text` before the first note: what stands before it, and the note with

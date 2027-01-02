@@ -42,6 +42,18 @@ struct Chat {
     status: Status,
     /// The raw messages the host itself asked for.
     asked: Value,
+    /// What the next prompt has to tell, see [`claude_home::tell`].
+    untold: Option<String>,
+}
+
+/// A request that opens a session or runs a turn.
+struct Sent {
+    method: String,
+    session: String,
+    /// See [`Chat::asked`].
+    asked: Value,
+    /// See [`Chat::untold`]. Of a prompt, what it told.
+    untold: Option<String>,
 }
 
 pub(crate) struct Claude {
@@ -49,7 +61,7 @@ pub(crate) struct Claude {
     _registered: Registered,
     chats: HashMap<String, Chat>,
     /// Requests that open a session or run a turn, by id.
-    sent: HashMap<String, (String, String, Value)>,
+    sent: HashMap<String, Sent>,
     payloads: Payloads,
     /// Sessions whose retry line shows.
     retrying: usize,
@@ -175,31 +187,57 @@ impl Claude {
                 frame.to_string()
             }
             m if is_open(m) || m == "session/fork" => {
-                let asked = self.prepare(&mut frame["params"], m == "session/new");
+                let (asked, untold) = self.prepare(&mut frame["params"], m == "session/new");
                 if !session.is_empty() {
                     let chat = self.chats.entry(session.clone()).or_default();
                     chat.asked = asked.clone();
                     chat.status.replaying = m == "session/load";
+                    if m != "session/fork" {
+                        chat.untold = untold.clone();
+                    }
                 }
                 if let Some(id) = id {
-                    self.sent.insert(id, (method, session, asked));
+                    let sent = Sent {
+                        method,
+                        session,
+                        asked,
+                        untold,
+                    };
+                    self.sent.insert(id, sent);
                 }
                 frame.to_string()
             }
             "session/prompt" => {
                 // The host moves a command after the blocks that came with it.
                 let blocks = list(&frame["params"], "prompt");
-                let manual = [blocks.first(), blocks.last()]
+                let ends: Vec<&str> = [blocks.first(), blocks.last()]
                     .into_iter()
                     .flatten()
                     .filter_map(|block| text(block, "text"))
+                    .collect();
+                let manual = ends
+                    .iter()
                     .any(|prompt| slash::trim_start(prompt).starts_with("/compact"));
+                // With a note beside it a command would not run.
+                let is_command = ends.iter().any(|prompt| slash::is_command(prompt));
                 let chat = self.chats.entry(session.clone()).or_default();
                 chat.status.manual = manual;
+                let untold = chat.untold.take_if(|_| !is_command);
+                let told = untold.as_ref().and_then(|note| {
+                    let blocks = frame["params"]["prompt"].as_array_mut()?;
+                    blocks.push(json!({ "type": "text", "text": note }));
+                    Some(frame.to_string())
+                });
                 if let Some(id) = id {
-                    self.sent.insert(id, (method, session, Value::Null));
+                    let sent = Sent {
+                        method,
+                        session,
+                        asked: Value::Null,
+                        untold,
+                    };
+                    self.sent.insert(id, sent);
                 }
-                line
+                told.unwrap_or(line)
             }
             "session/close" => {
                 self.chats.remove(&session);
@@ -210,7 +248,8 @@ impl Claude {
         }
     }
 
-    fn prepare(&self, params: &mut Value, new: bool) -> Value {
+    /// Returns the raw messages the host asked for, and what a prompt has to tell.
+    fn prepare(&self, params: &mut Value, new: bool) -> (Value, Option<String>) {
         let cwd = Path::new(text(params, "cwd").unwrap_or_default()).to_path_buf();
         let meta = object(params, "_meta");
         let claude = meta.entry("claudeCode").or_insert_with(|| json!({}));
@@ -218,7 +257,7 @@ impl Claude {
             *claude = json!({});
         }
         let Value::Object(claude) = claude else {
-            return Value::Null;
+            return (Value::Null, None);
         };
         let asked = ask_raw(claude);
         let sources = claude
@@ -240,10 +279,10 @@ impl Claude {
             }
             options["settingSources"] = Value::Array(kept);
         }
-        if held_back && crate::crew::is_home(&canonical(&cwd)) {
-            claude_home::tell(params, &cwd);
-        }
-        asked
+        let untold = (held_back && crate::crew::is_home(&canonical(&cwd)))
+            .then(|| claude_home::tell(params, &cwd))
+            .flatten();
+        (asked, untold)
     }
 
     fn count_retries(&mut self) {
@@ -298,10 +337,20 @@ impl Claude {
 
     /// Lines to send, and whether the original follows them.
     fn replied(&mut self, reply: &Value) -> Option<(Vec<String>, bool)> {
-        let (method, session, asked) = self.sent.remove(&reply.get("id")?.to_string())?;
+        let Sent {
+            method,
+            session,
+            asked,
+            untold,
+        } = self.sent.remove(&reply.get("id")?.to_string())?;
         let mut out = Vec::new();
         if method == "session/prompt" {
-            self.chats.get_mut(&session)?.status.turn_over(&mut out);
+            let chat = self.chats.get_mut(&session)?;
+            chat.status.turn_over(&mut out);
+            if reply.get("error").is_some() && chat.untold.is_none() {
+                // The agent may not have read it.
+                chat.untold = untold;
+            }
             self.count_retries();
         } else {
             let id = text(&reply["result"], "sessionId").unwrap_or(&session);
@@ -309,6 +358,9 @@ impl Claude {
                 let chat = self.chats.entry(id.to_string()).or_default();
                 chat.asked = asked;
                 chat.status.replaying = false;
+                if id != session {
+                    chat.untold = untold;
+                }
             }
         }
         (!out.is_empty()).then(|| (out.into_iter().map(|u| frame(&session, u)).collect(), true))

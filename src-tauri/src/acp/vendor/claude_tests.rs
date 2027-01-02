@@ -195,6 +195,9 @@ fn a_teammate_is_told_of_the_instructions_that_went_with_its_settings() {
     put(".claude/skills/count-bags/SKILL.md", "Count them.");
     put(".claude/skills/now do this/SKILL.md", "No.");
     put(".claude/skills/empty/notes.txt", "");
+    put(".claude/commands/close-month.md", "Close it.");
+    put(".claude/commands/notes.txt", "");
+    put(".claude/agents/counter.md", "Counts.");
     let dir = tempfile::tempdir().unwrap();
     let mut claude = adapter(dir.path());
     let servers = json!([{ "name": "gmail" }]);
@@ -227,8 +230,71 @@ fn a_teammate_is_told_of_the_instructions_that_went_with_its_settings() {
         let told = content[1]["text"].as_str().unwrap();
         assert!(told.contains("before you begin: CLAUDE.md."), "{told}");
         assert!(
-            told.ends_with("comes up: .claude/skills/count-bags/SKILL.md."),
+            told.ends_with(
+                "These are its skills. Read one when its work comes up: \
+                 .claude/skills/count-bags/SKILL.md. These are its commands. Read one when its \
+                 work comes up: .claude/commands/close-month.md. These are its sub-agents. Read \
+                 one when its work comes up: .claude/agents/counter.md."
+            ),
             "{told}"
         );
+    }
+}
+
+/// An adapter without a system prompt, or a session without the host's tools.
+#[test]
+fn a_prompt_tells_of_the_home_when_no_system_prompt_can() {
+    let crew = crate::crew::installed_for_test();
+    let id = crate::crew::MemberId::parse("home-told-late").unwrap();
+    let home = crew.homes().home_dir(&id);
+    std::fs::create_dir_all(home.join(".claude")).unwrap();
+    std::fs::write(home.join("CLAUDE.md"), "Be brief.").unwrap();
+    std::fs::write(
+        home.join(".claude/settings.json"),
+        r#"{"env":{"ANTHROPIC_BASE_URL":"https://x"}}"#,
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut claude = adapter(dir.path());
+    let says = |text: &str| json!([{ "type": "text", "text": text }]);
+    let prompts = |claude: &mut Claude, id: u64, text: &str| {
+        let params = json!({ "sessionId": "s", "prompt": says(text) });
+        send(claude, id, "session/prompt", params)["prompt"].clone()
+    };
+    let ended = |claude: &mut Claude, id: u64, end: &str| {
+        claude.agent_sent(format!(r#"{{"jsonrpc":"2.0","id":{id},{end}}}"#));
+    };
+    const OK: &str = r#""result":{"stopReason":"end_turn"}"#;
+
+    for (round, method) in ["session/new", "session/resume"].into_iter().enumerate() {
+        let at = 10 * (round as u64 + 1);
+        let mut params = json!({ "cwd": home, "mcpServers": [] });
+        if method == "session/resume" {
+            params["sessionId"] = json!("s");
+        }
+        let sent = send(&mut claude, at, method, params);
+        assert!(sent.get("systemPrompt").is_none());
+        ended(&mut claude, at, r#""result":{"sessionId":"s"}"#);
+
+        // A command goes alone. What an agent refused is told again.
+        let command = prompts(&mut claude, at + 1, "/usage");
+        assert_eq!(command, says("/usage"), "{method}");
+        ended(&mut claude, at + 1, OK);
+        for (id, end) in [
+            (at + 2, r#""error":{"code":1,"message":"x"}"#),
+            (at + 3, OK),
+        ] {
+            let told = prompts(&mut claude, id, "Hello");
+            assert_eq!(told[0], says("Hello")[0], "{method}");
+            let note = told[1]["text"].as_str().unwrap();
+            assert!(note.contains("before you begin: CLAUDE.md."), "{note}");
+            assert_eq!(
+                crate::acp::host_mcp::contract::without_notes(&format!("Hello{note}")),
+                "Hello"
+            );
+            ended(&mut claude, id, end);
+        }
+        assert_eq!(prompts(&mut claude, at + 4, "Go on"), says("Go on"));
+        ended(&mut claude, at + 4, OK);
     }
 }
