@@ -12,21 +12,17 @@ pub(super) fn note_agent(state: &Mutex<DriverState>, agent_id: &AgentId) {
 
 /// Take a signal only the OpenCode adapter sends.
 pub(super) async fn deliver(
-    _state: &Mutex<DriverState>,
-    _persistence: Option<&Arc<SessionPersistence>>,
-    _sinks: &[Arc<dyn EventSink>],
-    _agent_id: &AgentId,
-    _session: &str,
+    state: &Mutex<DriverState>,
+    persistence: Option<&Arc<SessionPersistence>>,
+    sinks: &[Arc<dyn EventSink>],
+    agent_id: &AgentId,
+    session: &str,
     body: &Value,
 ) -> Result<bool, agent_client_protocol::Error> {
     let kind = body.get("kind").and_then(Value::as_str).unwrap_or_default();
     match kind.split('.').next().unwrap_or_default() {
-        "safety" => super::opencode_safety::deliver(_state, _persistence, _sinks, _agent_id, _session, body).await,
-        "sessions" => super::opencode_sessions::deliver(_state, _persistence, _sinks, _agent_id, _session, body).await,
-        "prompt" => super::opencode_prompt::deliver(_state, _persistence, _sinks, _agent_id, _session, body).await,
-        "turns" => super::opencode_turns::deliver(_state, _persistence, _sinks, _agent_id, _session, body).await,
-        "status" => super::opencode_status::deliver(_state, _persistence, _sinks, _agent_id, _session, body).await,
-        "errors" => super::opencode_errors::deliver(_state, _persistence, _sinks, _agent_id, _session, body).await,
+        "turns" => super::opencode_turns::deliver(state, persistence, sinks, agent_id, session, body).await,
+        "status" => super::opencode_status::deliver(state, persistence, sinks, agent_id, session, body).await,
         _ => {
             log::warn!("[acp-opencode] unknown signal {kind:?}");
             Ok(true)

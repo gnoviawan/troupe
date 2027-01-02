@@ -1,4 +1,4 @@
-//! Cursor and Grok Build speak ACP and add methods of their own. An
+//! Cursor, Grok Build and OpenCode speak ACP and add methods of their own. An
 //! [`Adapter`] sits on the wire between the host and such an agent and turns
 //! those methods into the standard ACP the host already handles: elicitations,
 //! subagent sessions, steering, plans, usage and modes. The driver and the
@@ -573,6 +573,11 @@ impl Adapter {
 
     fn relinked(&mut self, mut out: Out) -> Out {
         if let Side::OpenCode(side) = &mut self.side {
+            for frame in out.host.iter().filter(|f| f.get("method").is_none()) {
+                if let Some(id) = frame.get("id") {
+                    self.core.sent.remove(&id.to_string());
+                }
+            }
             if let Some(relink) = &mut side.relink {
                 relink.out(&mut out);
             }
@@ -590,12 +595,10 @@ impl Adapter {
         else {
             match id.and_then(|id| self.core.asked.remove(&id.to_string())) {
                 Some(asked) => self.core.answered(&mut out, asked, &frame),
-                None if self.side.vendor() == Vendor::OpenCode => {
-                    if let Side::OpenCode(side) = &mut self.side {
-                        side.answered(&mut out, frame);
-                    }
-                }
-                None => out.agent.push(frame),
+                None => match &mut self.side {
+                    Side::OpenCode(side) => side.answered(&mut out, frame),
+                    _ => out.agent.push(frame),
+                },
             }
             return out;
         };

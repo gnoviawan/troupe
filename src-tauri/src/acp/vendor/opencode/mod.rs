@@ -5,8 +5,6 @@
 //! OpenCode 1 and anything else behind this id pass untouched: the stages
 //! run only after `initialize` named an OpenCode 2 or later.
 
-#![allow(dead_code, unused_imports)] // SKELETON
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,9 +13,8 @@ use std::time::Instant;
 use agent_client_protocol::v1::schema::{EnvVariable, McpServerStdio};
 use serde_json::{json, Value};
 
-#[allow(unused_imports)]
 use super::{
-    call, fail, is_open, list, note, object, plain, reply, text, text_content, Core, Env, Out,
+    call, fail, is_open, list, note, object, reply, text, text_content, Core, Env, Out,
     Restart, Sent, INTERNAL,
 };
 use crate::acp::config::AgentConfig;
@@ -182,7 +179,7 @@ fn signal(out: &mut Out, session: &str, body: Value) {
 }
 
 /// Tell one area of the driver (`manager::opencode`). `kind` starts with
-/// `safety.`, `sessions.`, `prompt.`, `turns.`, `status.` or `errors.`.
+/// `turns.` or `status.`.
 fn tell(out: &mut Out, session: &str, kind: &str, mut body: Value) {
     if !body.is_object() {
         body = json!({});
@@ -310,7 +307,7 @@ impl OpenCode {
                 Box::new(turns::Turns::default()),
                 Box::new(modes::Modes::default()),
                 Box::new(status::Status::default()),
-                Box::new(errors::Errors::default()),
+                Box::new(errors::Errors),
                 Box::new(tools::Tools::default()),
                 Box::new(asks::Asks::default()),
             ],
@@ -344,10 +341,10 @@ impl OpenCode {
                 out.agent.push(frame);
                 continue;
             }
-            self.to_agent(at + 1, frame, out);
+            self.send_on(at + 1, frame, out);
         }
         for frame in made.host {
-            self.to_host(at + 1, frame, out);
+            self.hand_on(at + 1, frame, out);
         }
     }
 
@@ -363,7 +360,7 @@ impl OpenCode {
         kept
     }
 
-    fn to_agent(&mut self, from: usize, mut frame: Value, out: &mut Out) {
+    fn send_on(&mut self, from: usize, mut frame: Value, out: &mut Out) {
         let Some(method) = text(&frame, "method").map(str::to_string) else {
             for at in from..self.stages.len() {
                 match self.run(at, out, |s, c, o| s.answered(c, o, frame)) {
@@ -383,7 +380,7 @@ impl OpenCode {
         out.agent.push(frame);
     }
 
-    fn to_host(&mut self, from: usize, mut frame: Value, out: &mut Out) {
+    fn hand_on(&mut self, from: usize, mut frame: Value, out: &mut Out) {
         let method = text(&frame, "method").map(str::to_string);
         let id = frame.get("id").filter(|id| !id.is_null()).map(Value::to_string);
         match (method, id) {
@@ -480,19 +477,19 @@ impl OpenCode {
             "session/prompt" => self.ctx.chat(&session).turn = true,
             _ => {}
         }
-        let id = frame.get("id").map(Value::to_string);
+        let id = frame.get("id").cloned();
         let mut made = Out::default();
         if let Some(id) = &id {
             let keep = is_open(method)
                 || matches!(method, "session/set_mode" | "session/set_config_option");
             let params = if keep { frame["params"].clone() } else { Value::Null };
             let asked = Asked { method: method.to_string(), session: session.clone(), params };
-            self.held.insert(id.clone(), asked);
+            self.held.insert(id.to_string(), asked);
         }
-        self.to_agent(0, frame, &mut made);
+        self.send_on(0, frame, &mut made);
         if let Some(id) = id {
-            if made.agent.iter().any(|f| f.get("id").is_some_and(|i| i.to_string() == id)) {
-                self.held.remove(&id);
+            if made.agent.iter().any(|f| f.get("id") == Some(&id)) {
+                self.held.remove(&id.to_string());
             }
         }
         out.host.append(&mut made.host);
@@ -582,7 +579,7 @@ impl OpenCode {
     pub(super) fn answered(&mut self, out: &mut Out, frame: Value) {
         self.ctx.now = Instant::now();
         if self.on {
-            self.to_agent(0, frame, out);
+            self.send_on(0, frame, out);
         } else {
             out.agent.push(frame);
         }
@@ -621,13 +618,13 @@ impl OpenCode {
         if let (Some(mode), Some(chat)) = (mode_in(update), self.ctx.chats.get_mut(session)) {
             chat.mode = mode;
         }
-        self.to_host(0, frame, out);
+        self.hand_on(0, frame, out);
     }
 
     pub(super) fn request(&mut self, _core: &mut Core, out: &mut Out, _method: &str, _id: Value, frame: Value) {
         self.ctx.now = Instant::now();
         if self.on {
-            self.to_host(0, frame, out);
+            self.hand_on(0, frame, out);
         } else {
             out.host.push(frame);
         }
@@ -636,7 +633,7 @@ impl OpenCode {
     pub(super) fn notified(&mut self, _core: &mut Core, out: &mut Out, _method: &str, frame: Value) {
         self.ctx.now = Instant::now();
         if self.on {
-            self.to_host(0, frame, out);
+            self.hand_on(0, frame, out);
         } else {
             out.host.push(frame);
         }

@@ -1,4 +1,3 @@
-#![allow(dead_code)] // SKELETON
 //! What the driver keeps for an agent behind the OpenCode adapter.
 
 use std::sync::Arc;
@@ -10,11 +9,8 @@ use crate::acp::vendor::opencode::Live;
 pub(crate) struct OpenCodeState {
     live: Option<Arc<Live>>,
     pub(crate) safety: Safety,
-    pub(crate) sessions: Sessions,
-    pub(crate) prompt: Prompt,
     pub(crate) turns: Turns,
     pub(crate) status: Status,
-    pub(crate) errors: Errors,
 }
 
 #[derive(Default)]
@@ -22,11 +18,6 @@ pub(crate) struct Safety {
     /// The launch config, until the agent answered `initialize`.
     pub(crate) config: Option<crate::acp::config::AgentConfig>,
 }
-
-#[derive(Default)]
-pub(crate) struct Sessions {}
-
-pub(crate) use super::opencode_prompt::Prompt;
 
 #[path = "opencode_turns.rs"]
 mod turns;
@@ -38,10 +29,6 @@ pub(crate) struct Status {
     pub(crate) goals_seen: std::collections::HashSet<String>,
 }
 
-#[derive(Default)]
-pub(crate) struct Errors {}
-
-#[allow(dead_code)] // SKELETON
 impl OpenCodeState {
     pub(crate) fn set(&mut self, live: Option<Arc<Live>>) {
         self.live = live;
@@ -52,7 +39,6 @@ impl OpenCodeState {
         self.live.is_some()
     }
 
-    #[allow(dead_code)] // SKELETON
     pub(crate) fn live(&self) -> Option<&Arc<Live>> {
         self.live.as_ref()
     }

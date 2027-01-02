@@ -6,9 +6,6 @@ use super::DriverState;
 use crate::acp::host_mcp::contract::{note, Told};
 use crate::acp::vendor::opencode::{leads_with_command, CONTEXT_META};
 
-#[derive(Default)]
-pub(crate) struct Prompt {}
-
 /// `DriverState::brief_prompt` for OpenCode. The adapter sends the note
 /// only when the session has not read that text, so it is always the whole
 /// note. A command behind Troupe's context counts as a command.

@@ -24,18 +24,6 @@ const SUMMARY_PARTS: usize = 4;
 const MODE_WAIT: Duration = Duration::from_secs(10);
 const NOTICE: &str = "Continued in a new OpenCode session";
 
-/// Take a signal of this area.
-pub(super) async fn deliver(
-    _state: &Mutex<DriverState>,
-    _persistence: Option<&Arc<SessionPersistence>>,
-    _sinks: &[Arc<dyn EventSink>],
-    _agent_id: &AgentId,
-    _session: &str,
-    _body: &Value,
-) -> Result<bool, agent_client_protocol::Error> {
-    Ok(true)
-}
-
 /// Leave the sessions of subagents out of a list of chats.
 pub(super) fn drop_children(listed: &mut ListSessionsResponse) {
     let before = listed.sessions.len();

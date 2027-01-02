@@ -9,18 +9,6 @@ use crate::acp::opencode_turn::{ERROR_KEY, Failure, FailureKind, TurnUsage, USAG
 use crate::acp::vendor::opencode::{Role, live};
 use crate::web::sink::AcpEvent;
 
-/// Take a signal of this area.
-pub(super) async fn deliver(
-    _state: &Mutex<DriverState>,
-    _persistence: Option<&Arc<SessionPersistence>>,
-    _sinks: &[Arc<dyn EventSink>],
-    _agent_id: &AgentId,
-    _session: &str,
-    _body: &Value,
-) -> Result<bool, agent_client_protocol::Error> {
-    Ok(true)
-}
-
 /// The tokens a turn used, from its `response`.
 pub(super) fn turn_usage(agent_id: &AgentId, response: &Value) -> Option<TurnUsage> {
     live(&agent_id.0)?;
