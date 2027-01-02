@@ -759,6 +759,12 @@ fn adapter_version(config: &AgentConfig, package: &str) -> Option<(u64, u64, u64
             }
         }
     }
+    if bin == "claude-agent-acp" {
+        let record = crate::acp::claude_agent::bundled::standalone_record(std::path::Path::new(
+            &config.command,
+        ))?;
+        return parse_exact_semver(&record.version);
+    }
     None
 }
 

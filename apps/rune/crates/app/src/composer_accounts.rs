@@ -218,7 +218,7 @@ impl State {
         let mut rows = Vec::new();
         if let Some(follow) = follow_id.as_deref().and_then(|id| chip::find_account(snapshot, id)) {
             let fid = follow.get("id").and_then(Value::as_str).unwrap_or_default();
-            let readiness = Readiness::of(follow, usage_of(fid));
+            let readiness = Readiness::of_provider(provider, follow, usage_of(fid));
             let state = if readiness == Readiness::Ready { String::new() } else { format!(" · {}", readiness.reason().to_lowercase()) };
             let fname = follow.get("name").and_then(Value::as_str).unwrap_or(fid);
             rows.push(AccountRow {
@@ -236,7 +236,7 @@ impl State {
                 title: account.get("name").and_then(Value::as_str).unwrap_or(id).to_owned(),
                 detail: chip::row_detail(provider, account, usage_of(id), now_ms),
                 checked: chosen.as_deref() == Some(id),
-                disabled: Readiness::of(account, usage_of(id)) != Readiness::Ready,
+                disabled: Readiness::of_provider(provider, account, usage_of(id)) != Readiness::Ready,
             });
         }
         let ui = &self.session.composer.account_chips;
@@ -246,7 +246,7 @@ impl State {
             chat_only,
             readings: readings.into_iter().map(|r| ChipReading { short: r.short, label: r.label, percent: r.percent, tone: r.tone }).collect(),
             dot,
-            not_ready: signed_out.then(|| Readiness::of(current, usage_of(&current_id)).reason()),
+            not_ready: signed_out.then(|| Readiness::of_provider(provider, current, usage_of(&current_id)).reason()),
             aria,
             switching: ui.switching.contains(&(host.clone(), provider.id())),
             open: ui.open.as_ref().is_some_and(|(h, p)| h == host && *p == provider.id()),

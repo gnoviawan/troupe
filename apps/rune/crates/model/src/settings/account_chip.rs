@@ -291,7 +291,7 @@ pub fn antigravity_chip_usage(usage: Option<&Value>, now_ms: f64) -> Option<Read
 /// signed in. The Claude chip shows the other window only when it is not calm.
 #[must_use]
 pub fn chip_readings(provider: Provider, account: &Value, usage: Option<&Value>, live: Option<&Value>, now_ms: f64) -> (Vec<Reading>, bool) {
-    if Readiness::of(account, usage) != Readiness::Ready {
+    if Readiness::of_provider(provider, account, usage) != Readiness::Ready {
         return (Vec::new(), true);
     }
     let segments = match provider {
@@ -314,12 +314,15 @@ pub fn chip_tone(readings: &[Reading]) -> UsageTone {
 /// why it cannot be picked.
 #[must_use]
 pub fn row_detail(provider: Provider, account: &Value, usage: Option<&Value>, now_ms: f64) -> String {
-    let readiness = Readiness::of(account, usage);
+    let readiness = Readiness::of_provider(provider, account, usage);
     if readiness != Readiness::Ready {
         return match provider {
             Provider::Claude => format!("{} · sign in from Manage accounts", readiness.reason()),
             _ => readiness.reason().to_owned(),
         };
+    }
+    if provider == Provider::Claude && super::accounts::claude_usage_contradicts(usage) {
+        return "Signed in · usage unavailable".to_owned();
     }
     let plan_key = if provider == Provider::Claude { "subscriptionType" } else { "planType" };
     let plan = plan_label(usage.and_then(|u| u.get(plan_key)).and_then(Value::as_str));

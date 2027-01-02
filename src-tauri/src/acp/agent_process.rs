@@ -39,6 +39,8 @@ use futures::future::Either;
 mod bounded_lines;
 mod side_process;
 pub(crate) use side_process::{SideError, SideProcess};
+pub(crate) mod child_env;
+mod claude_oneshot;
 mod spare_null;
 mod vendor_link;
 
@@ -66,12 +68,11 @@ pub(super) fn apply_stdio_env(
     // env, the same expansion the PTY spawn path applies in
     // `merge_environment`, so an ACP agent does not receive a literal `$HOME`.
     // Non-Unicode entries are skipped: they cannot be named by a reference.
-    let base: HashMap<String, String> = std::env::vars_os()
-        .filter_map(|(key, value)| {
-            Some((key.to_str()?.to_string(), value.to_str()?.to_string()))
-        })
-        .collect();
+    let base: HashMap<String, String> = child_env::expansion_base();
     for env_var in env {
+        if child_env::withheld(env, &env_var.name) {
+            continue;
+        }
         if strip_codex && is_stripped_codex_credential(&env_var.name) {
             continue;
         }
@@ -96,6 +97,7 @@ pub(super) fn apply_stdio_env(
             command.env_remove(name);
         }
     }
+    child_env::scrub(command, env);
 }
 
 fn is_stripped_codex_credential(name: &str) -> bool {
@@ -124,6 +126,7 @@ pub struct TreeKillAgent {
     debug_callback: Option<DebugCallback>,
     exit_grace: Duration,
     vendor: Option<crate::acp::vendor::Setup>,
+    oneshot_auth: Option<Arc<claude_oneshot::OneshotAuth>>,
 }
 
 impl TreeKillAgent {
@@ -135,6 +138,7 @@ impl TreeKillAgent {
             debug_callback: None,
             exit_grace: SHUTDOWN_GRACE_PERIOD,
             vendor: None,
+            oneshot_auth: None,
         }
     }
 
@@ -154,6 +158,17 @@ impl TreeKillAgent {
     #[must_use]
     pub fn with_vendor(mut self, vendor: Option<crate::acp::vendor::Setup>) -> Self {
         self.vendor = vendor;
+        self
+    }
+
+    /// Give the isolated Claude sessions of this agent the auth settings of
+    /// the user's `settings.json`. They are added after the debug callback.
+    #[must_use]
+    pub(crate) fn with_claude_oneshot_auth(mut self, on: bool) -> Self {
+        self.oneshot_auth = on
+            .then(|| claude_oneshot::OneshotAuth::of(&self.server))
+            .flatten()
+            .map(Arc::new);
         self
     }
 
@@ -177,7 +192,14 @@ impl ConnectTo<Client> for TreeKillAgent {
         if let Some(vendor) = self.vendor {
             return vendor_link::connect(self.server, self.debug_callback, vendor, client).await;
         }
-        connect(self.server, self.debug_callback, self.exit_grace, client).await
+        connect(
+            self.server,
+            self.debug_callback,
+            self.exit_grace,
+            self.oneshot_auth,
+            client,
+        )
+        .await
     }
 }
 
@@ -670,6 +692,7 @@ async fn connect(
     server: McpServer,
     debug_callback: Option<DebugCallback>,
     exit_grace: Duration,
+    oneshot_auth: Option<Arc<claude_oneshot::OneshotAuth>>,
     client: impl ConnectTo<<Client as Role>::Counterpart>,
 ) -> Result<(), agent_client_protocol::Error> {
     use futures::io::BufReader;
@@ -723,12 +746,16 @@ async fn connect(
     let outgoing_sink: std::pin::Pin<
         Box<dyn futures::Sink<String, Error = std::io::Error> + Send>,
     > = Box::pin(futures::sink::unfold(
-        (child_stdin, debug_callback, Some(stdout_eof_rx), false),
-        async move |(mut writer, callback, mut stdout_eof_rx, mut stdout_eof_seen),
+        (child_stdin, debug_callback, Some(stdout_eof_rx), false, oneshot_auth),
+        async move |(mut writer, callback, mut stdout_eof_rx, mut stdout_eof_seen, oneshot_auth),
                     line: String| {
             if let Some(callback) = callback.as_ref() {
                 callback(&line, LineDirection::Stdin);
             }
+            let line = match oneshot_auth.as_deref() {
+                Some(auth) => auth.carry(line),
+                None => line,
+            };
             write_line_with_shutdown_timeout(
                 &mut writer,
                 line,
@@ -736,7 +763,7 @@ async fn connect(
                 &mut stdout_eof_seen,
             )
             .await?;
-            Ok::<_, std::io::Error>((writer, callback, stdout_eof_rx, stdout_eof_seen))
+            Ok::<_, std::io::Error>((writer, callback, stdout_eof_rx, stdout_eof_seen, oneshot_auth))
         },
     ));
 

@@ -273,3 +273,5 @@ fn sanitize_message(message: &str) -> String {
 #[cfg(test)]
 #[path = "usage_tests.rs"]
 mod tests;
+
+pub mod auth;

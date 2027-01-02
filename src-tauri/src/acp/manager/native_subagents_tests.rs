@@ -1412,3 +1412,71 @@ fn a_codex_failed_turn_ends_failed_with_its_message() {
         json!({ "reason": "failed", "error": "Subagent work failed" })
     );
 }
+
+mod claude_standalone {
+    use super::super as manager;
+    use std::collections::HashMap;
+    use std::path::Path;
+
+    use manager::gates::{is_claude_agent_acp, AgentRuntimeProfile};
+    use crate::acp::claude_agent::bundled::{StandaloneRecord, STANDALONE_RECORD};
+    use crate::acp::config::AgentConfig;
+
+    fn config(command: &str) -> AgentConfig {
+        AgentConfig {
+            config_id: Some("custom".to_string()),
+            name: "Claude".to_string(),
+            command: command.to_string(),
+            args: Vec::new(),
+            env: HashMap::new(),
+            allow_terminal: false,
+        }
+    }
+
+    fn installed(dir: &Path, version: &str) -> AgentConfig {
+        let record = StandaloneRecord {
+            version: version.to_string(),
+            command: "claude-agent-acp".to_string(),
+            sha256: "a".repeat(64),
+        };
+        std::fs::write(
+            dir.join(STANDALONE_RECORD),
+            serde_json::to_vec(&record).unwrap(),
+        )
+        .unwrap();
+        config(dir.join("claude-agent-acp").to_str().unwrap())
+    }
+
+    #[test]
+    fn the_standalone_executable_is_a_claude_agent() {
+        for command in [
+            "/state/acp-registry-binaries/claude-acp/claude-agent-acp",
+            r"C:\state\claude-acp\claude-agent-acp.exe",
+            "claude-agent-acp",
+        ] {
+            assert!(is_claude_agent_acp(&config(command)), "{command}");
+            assert!(AgentRuntimeProfile::resolve(&config(command)).takes_ask_rules);
+        }
+        assert!(!is_claude_agent_acp(&config("/usr/bin/codex-acp")));
+    }
+
+    #[test]
+    fn native_subagents_follow_the_recorded_standalone_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let gated = |version: &str| {
+            AgentRuntimeProfile::resolve(&installed(dir.path(), version)).native_subagents
+        };
+        assert!(gated("0.120.1"));
+        assert!(!gated("0.70.0"));
+        assert!(!gated("1.0.0"));
+        assert!(!gated("0.121.0-beta.1"));
+    }
+
+    #[test]
+    fn a_standalone_executable_without_a_record_keeps_the_legacy_form() {
+        let dir = tempfile::tempdir().unwrap();
+        let command = dir.path().join("claude-agent-acp");
+        let profile = AgentRuntimeProfile::resolve(&config(command.to_str().unwrap()));
+        assert!(!profile.native_subagents);
+    }
+}
