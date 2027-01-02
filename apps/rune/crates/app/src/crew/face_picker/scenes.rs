@@ -99,6 +99,22 @@ pub fn light_scene(s: &mut State) {
     s.dark = false;
 }
 
+fn opens(s: &mut State) {
+    s.crew_ui.editor.as_mut().expect("open editor").own.begin(1);
+}
+
+/// `--scene crew-face-picture-opens`: the first one is still opening.
+pub fn opens_scene(s: &mut State) {
+    empty_scene(s);
+    opens(s);
+}
+
+/// `--scene crew-face-picture-opens-another`: another one opens, and the one before shows through.
+pub fn opens_another_scene(s: &mut State) {
+    moved_scene(s);
+    opens(s);
+}
+
 fn refuse(s: &mut State) {
     s.crew_ui.editor.as_mut().expect("open editor").own.problem = Some(UNREADABLE);
 }

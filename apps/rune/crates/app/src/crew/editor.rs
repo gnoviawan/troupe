@@ -158,7 +158,9 @@ pub(super) fn name_input(s: &State, t: &'static Tokens, phone: bool) -> El {
         .key("crew-hire-name")
         .max_len(MAX_NAME)
         .on_edit_menu(|s: &mut State| &mut s.crew_ui.editor.as_mut().expect("open editor").name)
-        .on_input_paste(|s: &mut State, content, _| s.paste_face_picture(content))
+        .on_input_paste(|s: &mut State, content, _| {
+            super::group_composer::brings_only_a_file(content) && s.paste_face_picture(content)
+        })
         .on_input_key(|s: &mut State, key, _| {
             if key.key == rune::Key::Enter {
                 s.save_crew_member(false);

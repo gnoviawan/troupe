@@ -202,6 +202,7 @@ pub fn pick(answer: Arrival, kind: PickKind, inbox: Inbox, wake: Waker) -> bool 
             own.borrow_mut().take();
         });
         match files {
+            Some(files) if files.length() > 0 && kind == PickKind::Picture => read_face(list(&files), inbox, wake),
             Some(files) if files.length() > 0 => read_into(answer, list(&files), inbox, wake),
             _ => {
                 inbox.borrow_mut().push(answer);
@@ -251,7 +252,7 @@ pub fn install_drop(wake: Waker) {
         let (x, y) = event_point(&event);
         if let Some(inbox) = face_under(x, y) {
             if let Some(wake) = WAKE.with(|w| w.borrow().clone()) {
-                read_into(Arrival::default(), files, inbox, wake);
+                read_face(files, inbox, wake);
             }
             return;
         }
@@ -337,6 +338,16 @@ fn transfer_files(data: &DataTransfer) -> Vec<File> {
         log::info!("[composer] {} repeated transfer file(s) dropped", candidates.len() - keep.len());
     }
     candidates.into_iter().enumerate().filter(|(n, _)| keep.contains(n)).map(|(_, f)| f).collect()
+}
+
+/// Reads a picture for a teammate's face. The form hears at once that it comes, as reading it can take
+/// a while.
+fn read_face(mut files: Vec<File>, inbox: Inbox, wake: Waker) {
+    files.truncate(1);
+    let started = Arrival { epoch: crate::ids::random_u64(), reading: true, ..Arrival::default() };
+    inbox.borrow_mut().push(started.clone());
+    wake();
+    read_into(Arrival { reading: false, ..started }, files, inbox, wake);
 }
 
 /// Reads each file's bytes up to its kind's limit (none past it, none of a type the rule

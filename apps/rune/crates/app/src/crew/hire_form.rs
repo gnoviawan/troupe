@@ -7,6 +7,7 @@ use model::crew_requests::APPROVE_NOT_ALLOWED;
 use rune::TextEdit;
 use troupe_protocol::ws::WsError;
 
+use super::face_picker::own::DROPPED;
 use super::members::{UNFINISHED, UNFINISHED_DETAIL};
 use super::refusals::lasting;
 use crate::State;
@@ -116,6 +117,10 @@ impl Editor {
 
     /// The link closed under the form. A save on its way may have landed.
     pub(crate) fn link_lost(&mut self) {
+        // Nothing of it was on its way yet.
+        if self.own.stop_waiting() {
+            (self.saving, self.error) = (false, Some(DROPPED.to_owned()));
+        }
         if std::mem::take(&mut self.saving) {
             let name = self.name.text.trim();
             self.error = Some(if self.id.is_none() {

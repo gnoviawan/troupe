@@ -6,7 +6,7 @@ use theme::Tokens;
 use theme::icons as i;
 use ui::crew_face::Motion;
 use ui::type_::sans;
-use ui::{Button, ButtonSize, ButtonVariant};
+use ui::{Button, ButtonSize, ButtonVariant, Spinner};
 
 use super::own::Photo;
 use super::{DROP, editor, locked};
@@ -20,6 +20,9 @@ const CORNER: f32 = 12.0;
 /// the picture.
 const LEFT_OUT: f32 = 0.65;
 const LINE: f32 = 0.85;
+/// How much of a picture is left while another one opens over it.
+const REPLACED: f32 = 0.35;
+const OPENS: &str = "Opening the picture…";
 
 /// What of the picture is in the square, in a place of `side` points.
 fn drawn(s: &State, photo: &Photo, side: f32) -> El {
@@ -44,7 +47,7 @@ pub(super) fn face(s: &State, side: f32) -> Option<El> {
 
 pub(super) fn tab(s: &State, t: &'static Tokens, phone: bool) -> El {
     let own = &editor(s).own;
-    let comes = own.awaited().is_some_and(|mark| !s.crew_faces.picture_failed(mark));
+    let comes = own.opens() || own.awaited().is_some_and(|mark| !s.crew_faces.picture_failed(mark));
     let out = if own.photo().is_some() || comes { chosen(s, t, phone) } else { empty(s, t, phone) };
     let out = out.key(DROP).w_full();
     if locked(s) {
@@ -110,11 +113,12 @@ fn empty(s: &State, t: &'static Tokens, phone: bool) -> El {
     if editor(s).own.over { place.fill(c.row_hover) } else { place }
 }
 
-/// One is open, or the saved one is on its way here.
+/// One is open or opens, or the saved one is on its way here.
 fn chosen(s: &State, t: &'static Tokens, phone: bool) -> El {
     let c = &t.colors;
-    let photo = editor(s).own.photo();
-    let off = locked(s) || photo.is_none();
+    let own = &editor(s).own;
+    let photo = own.photo();
+    let off = locked(s) || photo.is_none() || own.opens();
     let sign = |glyph| icon(glyph, 14.0).color(c.muted_foreground).a11y_hidden();
     let zoom = photo.map_or(1.0, |photo| photo.crop.zoom());
     let slider = rune_kit::Slider::new("crew-face-zoom", zoom)
@@ -132,19 +136,25 @@ fn chosen(s: &State, t: &'static Tokens, phone: bool) -> El {
     let another = button(s, t, "Choose another", "crew-face-choose", phone)
         .on_press(|s: &mut State, tx: &mut Tx| s.pick_face_picture(tx));
     let remove = button(s, t, "Remove", "crew-face-remove", phone).on_press(|s: &mut State| s.remove_face_picture());
+    let hint = match problem(s, t, phone) {
+        Some(problem) => problem,
+        None if own.opens() => note(t, OPENS, phone).role("status"),
+        None => note(t, "Drag to move it", phone),
+    };
     col()
         .gap(8.0)
         .items_center()
         .child(square(s, t, photo, off))
         .child(row().w(BOX).gap(8.0).items_center().child(sign(&i::MINUS)).child(slider).child(sign(&i::PLUS)))
         // In the hint's place, where it is in view on a phone too and moves nothing.
-        .child(problem(s, t, phone).unwrap_or_else(|| note(t, "Drag to move it", phone)))
+        .child(hint)
         .child(row().gap(8.0).justify_center().child(another).child(remove))
 }
 
 fn square(s: &State, t: &'static Tokens, photo: Option<&Photo>, off: bool) -> El {
     let cover = || el().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).a11y_hidden();
     let half = BOX / 2.0;
+    let opens = editor(s).own.opens();
     let area = el()
         .key("crew-face-crop")
         .size(BOX, BOX)
@@ -152,9 +162,10 @@ fn square(s: &State, t: &'static Tokens, photo: Option<&Photo>, off: bool) -> El
         .radius(CORNER)
         .clip_rounded(CORNER)
         .fill(t.colors.muted)
-        .children(photo.map(|photo| drawn(s, photo, BOX)))
+        .children(photo.map(|photo| drawn(s, photo, BOX).opacity(if opens { REPLACED } else { 1.0 })))
         .child(cover().fill(Color::BLACK.alpha(LEFT_OUT)).cutout_circle([half, half], half - 0.5, half + 0.5))
-        .child(cover().radius(half).border(1.5, Color::WHITE.alpha(LINE)));
+        .child(cover().radius(half).border(1.5, Color::WHITE.alpha(LINE)))
+        .children(opens.then(|| cover().center().child(Spinner::new().size(20.0).decorative().build(t.colors.foreground, false))));
     if off {
         return area.a11y_hidden();
     }
@@ -167,7 +178,8 @@ fn square(s: &State, t: &'static Tokens, photo: Option<&Photo>, off: bool) -> El
         .on_drag(|s: &mut State, d: &mut Drag, tx: &mut Tx| {
             match d.phase {
                 Phase::Down => d.set_data_xy(editor(s).own.photo().map_or([0.0; 2], |photo| photo.crop.at())),
-                Phase::Up if d.cancelled() => s.move_face_picture(|crop| crop.move_to(d.data_xy())),
+                // A second finger ends the drag of the first. The picture stays where that one left it.
+                Phase::Up if d.cancelled() => {}
                 Phase::Move | Phase::Up => {
                     let [x, y] = d.data_xy();
                     s.move_face_picture(|crop| crop.move_to([x + d.dx, y + d.dy]));
@@ -176,11 +188,15 @@ fn square(s: &State, t: &'static Tokens, photo: Option<&Photo>, off: bool) -> El
             tx.instant();
         })
         .on_wheel(|s: &mut State, e: rune::WheelEvent, tx: &mut Tx| {
-            // With Ctrl it comes as a pinch.
-            if !e.mods.ctrl {
+            // With Ctrl it comes as a pinch. Two fingers on a screen say here how far they moved, and in a
+            // pinch how far apart they are.
+            if e.touch {
+                s.move_face_picture(|crop| crop.move_by([e.dx, e.dy]));
+                tx.instant();
+            } else if !e.mods.ctrl {
                 zoom(s, [e.x, e.y], (e.dy / 400.0).exp(), tx);
             }
-            !e.mods.ctrl
+            e.touch || !e.mods.ctrl
         })
         .on_magnify(|s: &mut State, e: rune::MagnifyEvent, tx: &mut Tx| {
             zoom(s, [e.x, e.y], (1.0 + e.delta).max(0.01), tx);

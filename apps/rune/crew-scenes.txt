@@ -336,6 +336,8 @@ crew-face-picture-error-kept
 crew-face-picture-group 1440x900 390x844 320x640
 crew-face-picture-light 1440x900 390x844
 crew-face-picture-moved 1440x900 390x844 320x640
+crew-face-picture-opens 1440x900 390x844 320x640
+crew-face-picture-opens-another 1440x900 390x844
 crew-face-picture-saved
 crew-faces-done
 crew-faces-idle

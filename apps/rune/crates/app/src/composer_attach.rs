@@ -77,6 +77,8 @@ pub struct Arrival {
     pub files: Vec<ReadFile>,
     /// Files the browser could not read.
     pub failed: usize,
+    /// A picture for a teammate's face is being read. What comes of it has the same `epoch`.
+    pub reading: bool,
     /// A picker answered (files, or a cancel) for a press that asked for the prompt back, as
     /// React's add menu does when it closes.
     pub refocus: bool,
@@ -90,7 +92,8 @@ pub enum PickKind {
     Photos,
     Camera,
     /// One picture, of a kind Troupe opens by itself: a phone turns its own into one of these, and its
-    /// sheet has the camera too.
+    /// sheet has the camera too. The system's own picker needs no kind.
+    #[cfg(target_arch = "wasm32")]
     Picture,
 }
 

@@ -2029,6 +2029,8 @@ fn window_spec() -> AppSpec<State> {
             ("crew-face-picture-light", crew::face_picker::scenes::light_scene),
             ("crew-face-picture-error", crew::face_picker::scenes::error_scene),
             ("crew-face-picture-error-kept", crew::face_picker::scenes::error_kept_scene),
+            ("crew-face-picture-opens", crew::face_picker::scenes::opens_scene),
+            ("crew-face-picture-opens-another", crew::face_picker::scenes::opens_another_scene),
             ("crew-face-picture-saved", crew::face_picker::scenes::saved_scene),
             ("crew-face-picture-chat", crew::face_picker::scenes::chat_scene),
             ("crew-face-picture-chat-light", crew::face_picker::scenes::chat_light_scene),

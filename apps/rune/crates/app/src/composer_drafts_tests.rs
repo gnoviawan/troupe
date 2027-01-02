@@ -375,7 +375,7 @@ fn pasted_files_attach_as_a_drop_and_win_over_the_clipboard_text() {
 #[test]
 fn files_pasted_on_the_web_land_only_in_the_focused_composer() {
     let (mut s, host) = chat();
-    let arrival = || Arrival { host: None, epoch: 0, files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], failed: 0, refocus: false };
+    let arrival = || Arrival { files: vec![ReadFile { name: "a.txt".into(), mime: Some("text/plain".into()), size: 2, bytes: b"hi".to_vec() }], ..Arrival::default() };
     s.session.composer.attach.focused = None;
     assert!(s.pasted_arrivals(vec![arrival()]).is_empty(), "a paste into another field attaches nothing");
     show(&s, &host);

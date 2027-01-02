@@ -86,6 +86,7 @@ impl Editor {
                 || !self.works.is_empty()
                 || self.allow
                 || self.face_picked
+                || self.own.picked()
                 || self.agent_picked
                 || self.options.is_some()
                 || self.model != model)
