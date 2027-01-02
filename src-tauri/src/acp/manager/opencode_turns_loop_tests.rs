@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::*;
+use crate::acp::manager::*;
 
 const MOCK: &str = r#"
 import json, os, subprocess, sys, threading, time
@@ -71,7 +71,7 @@ for line in sys.stdin:
                   "agentCapabilities": {"loadSession": True, "sessionCapabilities": {"close": {}, "resume": {}}, "_meta": {"opencode/child-session-updates": True}}})
     elif m == "session/new":
         reply(i, {"sessionId": sid})
-        update({"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "review", "description": ""}, {"name": "compact", "description": ""}]})
+        update({"sessionUpdate": "available_commands_update", "availableCommands": [{"name": "review", "description": ""}, {"name": "goal", "description": ""}, {"name": "compact", "description": ""}]})
     elif m == "_session/steering":
         if busy: send({"id": i, "error": {"code": -32602, "message": "Invalid params: image content has no data or uri"}})
         else: reply(i, {"outcome": "promptRequired", "reason": "noRunningTurn"})
@@ -81,7 +81,9 @@ for line in sys.stdin:
         reply(i, {})
     elif m == "session/prompt":
         text = p["prompt"][0].get("text", "")
-        if text.startswith("/review hang"):
+        if text.startswith("/goal"):
+            busy = True; end(i); later(work)
+        elif text.startswith("/review hang"):
             busy = True; end(i); later(hang)
         elif text.startswith("/review"):
             busy = True; end(i); later(work)
@@ -125,7 +127,7 @@ struct Mock {
 
 impl Mock {
     async fn start(sessions: SubagentSessions) -> Option<Self> {
-        let python = super::real_loop_tests::find_python()?;
+        let python = crate::acp::manager::real_loop_tests::find_python()?;
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name).to_string_lossy().into_owned();
         std::fs::write(path("mock.py"), MOCK).unwrap();
@@ -250,7 +252,9 @@ impl Mock {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_child_request_outlives_the_turn() {
-    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
     let Some(mock) = Mock::start(SubagentSessions::Advertise).await else {
         return;
     };
@@ -291,7 +295,9 @@ async fn a_child_request_outlives_the_turn() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn one_child_can_be_stopped() {
-    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
     let Some(mock) = Mock::start(SubagentSessions::Advertise).await else {
         return;
     };
@@ -308,7 +314,9 @@ async fn one_child_can_be_stopped() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn command_turns_hold_and_stop() {
-    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
     let Some(mock) = Mock::start(SubagentSessions::Advertise).await else {
         return;
     };
@@ -339,7 +347,9 @@ async fn command_turns_hold_and_stop() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_background_shell_is_listed_until_it_ends() {
-    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
     let Some(mock) = Mock::start(SubagentSessions::Advertise).await else {
         return;
     };
@@ -357,7 +367,9 @@ async fn a_background_shell_is_listed_until_it_ends() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_orchestrated_run_waits_for_the_follow_up() {
-    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
     let Some(mock) = Mock::start(SubagentSessions::Orchestrated).await else {
         return;
     };
@@ -556,6 +568,23 @@ async fn live_opencode() {
     );
     assert!(m.said().concat().contains("after stop"));
     println!("stop works and the chat goes on");
+    if forwards {
+        let began = std::time::Instant::now();
+        let goal = script(
+            json!([{ "text": "goal work", "tool": "shell", "args": { "command": "sleep 6" } }]),
+        );
+        assert_eq!(m.turn(&format!("/goal {goal}")).await, StopReason::EndTurn);
+        println!("/goal turn took {:?}", began.elapsed());
+        assert!(began.elapsed() < Duration::from_secs(5));
+        m.until("goal work", |m| m.working().last() == Some(&true))
+            .await;
+        assert_eq!(m.turn("/goal pause").await, StopReason::EndTurn);
+        m.until("goal paused", |m| m.working().last() == Some(&false))
+            .await;
+        assert_eq!(m.turn("/goal clear").await, StopReason::EndTurn);
+        assert_eq!(notices(&m), 1);
+        println!("goal paused and cleared");
+    }
     let _ = m.acp.kill(&m.agent).await;
 
     let (m, _) = live(SubagentSessions::Orchestrated).await;
@@ -568,4 +597,18 @@ async fn live_opencode() {
     assert!(m.said().concat().contains("FOLLOW-UP"));
     assert!(!m.said().concat().contains("kid done"));
     let _ = m.acp.kill(&m.agent).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_goal_goes_on_outside_its_turn() {
+    let _serial = crate::acp::manager::real_loop_tests::TIMEOUT_TEST_LOCK
+        .lock()
+        .await;
+    let Some(mock) = Mock::start(SubagentSessions::Advertise).await else {
+        return;
+    };
+    assert_eq!(mock.turn("/goal ship it").await, StopReason::EndTurn);
+    mock.until("idle", |m| m.working() == [true, false]).await;
+    assert_eq!(mock.said(), ["reviewed"]);
+    let _ = mock.acp.kill(&mock.agent).await;
 }

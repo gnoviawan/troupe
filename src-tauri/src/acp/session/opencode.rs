@@ -26,8 +26,9 @@ pub(crate) struct Sessions {}
 #[derive(Default)]
 pub(crate) struct Prompt {}
 
-#[derive(Default)]
-pub(crate) struct Turns {}
+#[path = "opencode_turns.rs"]
+mod turns;
+pub(crate) use turns::Turns;
 
 #[derive(Default)]
 pub(crate) struct Status {}

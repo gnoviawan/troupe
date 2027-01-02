@@ -1453,6 +1453,7 @@ pub(super) async fn run_command_loop(
                             &outcome,
                         );
                     }
+                    super::opencode_turns::handed_over(&turn_state, &turn_sinks, &turn_agent_id, &session_id.0);
                     // After the terminator, so counting never delays it. An
                     // answer can still be a failed turn: a plan limit, or a
                     // cancel that a host timeout sent.

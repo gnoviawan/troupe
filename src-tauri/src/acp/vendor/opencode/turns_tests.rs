@@ -227,12 +227,13 @@ fn a_command_with_no_output_is_reported() {
 
 #[test]
 fn quiet_commands_are_no_failure() {
-    let mut rig = rig(Role::Chat);
-    rig.prompt(2, "/goal pause");
-    let probe = end(&mut rig, 2);
-    let out = idle(&mut rig, &probe);
-    assert!(replied(&out, 2).is_some());
-    assert!(traces(&out).is_empty());
+    for words in ["/goal pause", "/goal clear", "/goal"] {
+        let mut rig = rig(Role::Chat);
+        rig.prompt(2, words);
+        let out = end(&mut rig, 2);
+        assert!(replied(&out, 2).is_some());
+        assert!(traces(&out).is_empty());
+    }
 
     let mut rig = self::rig(Role::Chat);
     let out = silent(&mut rig, "/mine");
@@ -572,4 +573,69 @@ fn a_steer_voids_the_idle_answer_of_a_probe() {
     assert_eq!(rig.host(9, "_session/steering", steer).agent.len(), 1);
     assert!(!ended(&idle(&mut rig, &probe)));
     assert!(chat(&rig).working);
+}
+
+fn handed(out: &Out) -> bool {
+    signals(out)
+        .iter()
+        .any(|s| s["opencode"]["kind"] == "turns.handover")
+}
+
+#[test]
+fn a_goal_turn_ends_when_its_work_starts() {
+    let mut rig = rig(Role::Chat);
+    rig.prompt(2, "/goal ship it");
+    let probe = end(&mut rig, 2);
+    assert!(replied(&busy(&mut rig, &probe), 2).is_none());
+    let out = say(&mut rig, "on it");
+    assert!(handed(&out));
+    assert_eq!(out.host[1]["id"], 2, "the reply comes before the output");
+    assert!(chat(&rig).working && !chat(&rig).turn);
+    assert_eq!(say(&mut rig, " more").host.len(), 1, "no divider");
+    let probe = rig.tick(secs(1));
+    assert!(ended(&idle(&mut rig, &probe)));
+}
+
+#[test]
+fn a_slow_goal_turn_ends_after_a_short_wait() {
+    let mut rig = rig(Role::Chat);
+    rig.prompt(2, "/goal resume");
+    let probe = end(&mut rig, 2);
+    busy(&mut rig, &probe);
+    let out = rig.tick(secs(3));
+    assert!(replied(&out, 2).is_some() && handed(&out));
+    assert!(traces(&out).is_empty());
+    assert!(chat(&rig).working);
+}
+
+#[test]
+fn pausing_a_goal_keeps_watching_its_work() {
+    let mut rig = rig(Role::Chat);
+    rig.prompt(2, "/goal ship it");
+    end(&mut rig, 2);
+    tool(&mut rig, "t1");
+    rig.prompt(3, "/goal pause");
+    let out = end(&mut rig, 3);
+    assert!(replied(&out, 3).is_some() && handed(&out));
+    assert!(traces(&out).is_empty());
+
+    rig.prompt(4, "/goal resume");
+    let out = rig
+        .agent(json!({ "jsonrpc": "2.0", "id": 4, "error": { "code": -32603, "message": "no" } }));
+    assert!(handed(&out));
+    let out = cancel(&mut rig);
+    sent(&out, "session/close");
+    assert!(out
+        .host
+        .iter()
+        .any(|f| f["params"]["update"]["toolCallId"] == "t1"));
+}
+
+#[test]
+fn a_run_holds_its_goal_turn_to_the_end() {
+    let mut rig = rig(Role::Orchestrated);
+    rig.prompt(2, "/goal ship it");
+    end(&mut rig, 2);
+    assert!(replied(&say(&mut rig, "on it"), 2).is_none());
+    assert!(replied(&rig.tick(secs(3)), 2).is_none());
 }

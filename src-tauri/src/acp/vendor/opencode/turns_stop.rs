@@ -14,6 +14,16 @@ const ANSWER: Duration = Duration::from_secs(3);
 /// After this the queued requests go on, whatever OpenCode did.
 const GIVE_UP: Duration = Duration::from_secs(30);
 
+const DIRECT: &str = "troupe-opencode-direct-";
+
+/// Whether `frame` is a request of this stage that goes straight to
+/// OpenCode. Later stages must not take its close for the end of the chat.
+pub(in crate::acp::vendor::opencode) fn is_direct(frame: &Value) -> bool {
+    frame["id"]
+        .as_str()
+        .is_some_and(|id| id.starts_with(DIRECT))
+}
+
 pub(super) struct Stop {
     /// The held reply, until the driver has it.
     reply: Option<Value>,
@@ -140,13 +150,20 @@ impl Turns {
             retried: false,
         });
         self.kids.lock().lost(ctx, out, session);
-        self.ask(
+        self.direct(
             ctx,
             out,
             "session/close",
             json!({ "sessionId": session }),
             Own::Close(session.to_string()),
         );
+    }
+
+    fn direct(&mut self, ctx: &mut Ctx, out: &mut Out, method: &str, params: Value, own: Own) {
+        ctx.next += 1;
+        let id = json!(format!("{DIRECT}{}", ctx.next));
+        self.own.insert(id.to_string(), own);
+        out.agent.push(crate::acp::vendor::call(id, method, params));
     }
 
     fn resume(&mut self, ctx: &mut Ctx, out: &mut Out, session: &str) {
@@ -164,7 +181,7 @@ impl Turns {
         if open["additionalDirectories"].is_array() {
             params["additionalDirectories"] = open["additionalDirectories"].clone();
         }
-        self.ask(
+        self.direct(
             ctx,
             out,
             "session/resume",

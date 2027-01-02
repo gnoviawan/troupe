@@ -2,8 +2,8 @@
 
 use serde_json::Value;
 
-use super::types::{Object, SessionStatus};
-use super::{Effect, State};
+use crate::acp::types::{Object, SessionStatus};
+use crate::acp::{Effect, State};
 
 /// How the id of the trace starts that the host records before such work.
 const FOLLOW_UP: &str = "troupe-trace:info:followup-";
@@ -13,7 +13,7 @@ const FOLLOW_UP: &str = "troupe-trace:info:followup-";
 #[must_use]
 pub fn is_follow_up(call: &Object) -> bool {
     let Some(mut id) = call.get("toolCallId").and_then(Value::as_str) else { return false };
-    while let Some(spliced) = id.strip_prefix(super::splice::SPLICE_PREFIX) {
+    while let Some(spliced) = id.strip_prefix(crate::acp::splice::SPLICE_PREFIX) {
         let Some((_, rest)) = spliced.split_once(':') else { return false };
         id = rest;
     }
@@ -34,7 +34,7 @@ impl State {
         if !self.is_opencode(session_id) {
             return;
         }
-        super::turn::finalize_streaming(self.messages.get_mut(session_id));
+        crate::acp::turn::finalize_streaming(self.messages.get_mut(session_id));
         if let Some(session) = self.sessions.get_mut(session_id) {
             session.opencode_notice = None;
         }

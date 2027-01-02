@@ -15,10 +15,13 @@ use super::{is_open, notice, signal, tell, text, Asked, Ctx, Kind, Out, Role, St
 use crate::acp::session_trace;
 use crate::logging::redact_session_id as short;
 
+#[path = "turns_goal.rs"]
+mod goal;
 #[path = "turns_shells.rs"]
 pub(super) mod shells;
 #[path = "turns_stop.rs"]
 mod stop;
+pub(super) use stop::is_direct;
 #[path = "turns_watch.rs"]
 mod watch;
 
@@ -71,6 +74,8 @@ struct Turn {
     watch: Option<Watch>,
     /// The driver was told that work goes on outside a turn.
     working: bool,
+    /// The work came out of a goal turn.
+    handed: bool,
     /// The follow-up marker of this stretch is out.
     marked: bool,
     /// Open tool calls of the root session.
@@ -89,6 +94,8 @@ struct Sent {
     cancelled: bool,
     /// What came before the reply.
     early: Vec<Sign>,
+    /// Work that went on when a goal command came.
+    carried: Option<Watch>,
 }
 
 struct Command {
@@ -104,7 +111,7 @@ struct Held {
     command: Option<Command>,
     /// A run waits for background work until then.
     limit: Option<Instant>,
-    /// When to look at that work again.
+    /// When to look at that work again, or to let a goal turn go.
     check: Option<Instant>,
 }
 
@@ -206,18 +213,23 @@ impl Stage for Turns {
         let Some(turn) = self.chats.get_mut(session) else {
             return Some(frame);
         };
-        let Some(sent) = turn.sent.take() else {
+        let Some(mut sent) = turn.sent.take() else {
             return Some(frame);
         };
         turn.asks.clear();
         let woke = std::mem::take(&mut turn.woke);
         let Some(reason) = text(&frame["result"], "stopReason") else {
-            turn.calls.clear();
+            if let Some(watch) = sent.carried.take().filter(|_| !sent.cancelled) {
+                self.carry_on(ctx, out, session, watch, sent.early);
+            } else {
+                turn.calls.clear();
+            }
             return Some(frame);
         };
         // A reply with usage means the command ran inside the prompt.
         let command = sent
             .command
+            .take()
             .filter(|_| reason == "end_turn" && frame["result"]["usage"].is_null());
         if sent.cancelled || reason == "cancelled" {
             turn.calls.clear();
@@ -234,6 +246,12 @@ impl Stage for Turns {
             Role::Headless => Some(now + HEADLESS_LIMIT),
         };
         let command = command.filter(|c| self.forwards || (self.probing && !c.quiet));
+        let command = match command {
+            Some(command) if goal::brief(self.role, &command) => {
+                return self.goal(ctx, out, session, command, sent, frame);
+            }
+            other => other,
+        };
         if let Some(command) = &command {
             let mut watch = Watch::new(now, &self.times, self.probing, true);
             if command.quiet || !self.forwards {
@@ -381,6 +399,12 @@ impl Stage for Turns {
                 }
                 watch.saw(sign, now, &self.times);
             }
+            if sign.works() && self.goal_due(ctx, session) {
+                self.hand_over(ctx, out, session);
+            }
+            let Some(turn) = self.chats.get_mut(session) else {
+                return Some(frame);
+            };
             if sign.works() && turn.held.is_none() {
                 if !turn.marked
                     && self.role == Role::Chat
@@ -509,11 +533,6 @@ impl Turn {
 }
 
 impl Turns {
-    fn ask(&mut self, ctx: &mut Ctx, out: &mut Out, method: &str, params: Value, own: Own) {
-        let id = ctx.ask(out, method, params);
-        self.own.insert(id.to_string(), own);
-    }
-
     fn take(
         &mut self,
         ctx: &mut Ctx,
@@ -530,20 +549,25 @@ impl Turns {
             "session/prompt" => {
                 let command = command_of(ctx, session, &frame["params"]["prompt"]);
                 self.kids.lock().news(session);
+                let brief = command.as_ref().is_some_and(|c| goal::brief(self.role, c));
                 let turn = self.chats.entry(session.to_string()).or_default();
                 turn.prompted = true;
+                let carried = turn.watch.take().filter(|_| brief && turn.working);
+                if carried.is_none() {
+                    turn.calls.clear();
+                }
                 turn.sent = Some(Sent {
                     command,
                     cancelled: false,
                     early: Vec::new(),
+                    carried,
                 });
-                turn.watch = None;
                 turn.working = false;
+                turn.handed = false;
                 turn.marked = false;
                 turn.said = false;
                 turn.gap = false;
                 turn.woke = false;
-                turn.calls.clear();
                 turn.asks.clear();
                 if let Some(chat) = ctx.chats.get_mut(session) {
                     chat.working = false;
@@ -640,6 +664,9 @@ impl Turns {
         if on {
             tell(out, session, "turns.working", json!({}));
         } else {
+            if std::mem::take(&mut turn.handed) {
+                tell(out, session, "turns.rests", json!({}));
+            }
             signal(out, session, json!({ "ended": true }));
         }
     }
@@ -703,6 +730,12 @@ impl Turns {
             }
             return;
         };
+        if self.role == Role::Chat && over.is_none() && held.check.is_some() {
+            if self.goal_due(ctx, session) {
+                self.hand_over(ctx, out, session);
+            }
+            return;
+        }
         let expired = held.limit.is_some_and(|limit| limit <= now);
         held.check = held.limit.map(|limit| limit.min(now + shells::POLL));
         if let Some(watch) = over {
@@ -735,6 +768,7 @@ impl Turns {
         if !expired && (turn.watch.is_some() || (held.limit.is_some() && pending)) {
             return;
         }
+        turn.marked = false;
         let Some(held) = turn.held.take() else { return };
         if expired {
             log::warn!(

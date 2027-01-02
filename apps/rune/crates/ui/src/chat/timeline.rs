@@ -347,7 +347,7 @@ impl Grouper<'_> {
         let last = items.len().checked_sub(1);
         for (n, item) in items.into_iter().enumerate() {
             match item {
-                Item::Tool(i) if model::acp::opencode_turns::is_follow_up(&self.tools[i]) => {
+                Item::Tool(i) if model::acp::opencode::turns::is_follow_up(&self.tools[i]) => {
                     if self.has_work(&turn) {
                         self.flush(&mut user, &mut turn, &mut turn_index, false);
                         self.out.push(followup::divider(tool_id(&self.tools[i]), i));
