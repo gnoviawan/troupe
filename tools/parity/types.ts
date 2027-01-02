@@ -210,7 +210,8 @@ export interface CheckLog {
   step: string
   text: string
   expect: 'present' | 'gone'
-  pass: boolean
+  /** `null` when the client cannot read this, which neither passes nor fails. */
+  pass: boolean | null
   /** How long the check waited for its text, so a late paint reads apart from a missing one. */
   ms?: number
 }

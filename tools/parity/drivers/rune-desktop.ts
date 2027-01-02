@@ -147,9 +147,8 @@ export function runeDesktopDriver(socket: RuneSocket, points: Points): Driver {
         }
       }
       if (check.switchOn !== undefined) {
-        // The run must go on; the other lanes read the state.
-        const text = `${check.switchOn} is on (not read: the live tree has no switch state)`
-        return { step, text, expect: 'present', pass: true }
+        // The live tree has no switch state.
+        return { step, text: `${check.switchOn} is on`, expect: 'present', pass: null }
       }
       const want = normalize(check.text)
       const painted = async () => normalize(await treeText(socket)).includes(want)
