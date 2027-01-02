@@ -44,7 +44,7 @@ impl RoomsEngine {
             Ok(records) => records,
             Err(error) => {
                 log::warn!(
-                    "[crew-rooms] whether turn {} ran is not known: {error}",
+                    "[crew-rooms] whether turn {} ran is not known: {error:?}",
                     turn.id
                 );
                 return false;
