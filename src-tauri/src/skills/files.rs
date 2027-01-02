@@ -35,8 +35,11 @@ const PROJECT_SKILL_DIRS: &[&str] = &[
     ".codex/skills",
     ".cursor/skills",
     ".gemini/skills",
-    ".grok/skills",
 ];
+
+/// Grok Build's skill folder, under a project and under the home. It comes
+/// after every other root, so a name those roots know keeps its file.
+const GROK_SKILL_DIR: &str = ".grok/skills";
 
 /// Skill folders under the XDG config dir (`~/.config` by default).
 const CONFIG_SKILL_DIRS: &[&str] = &["opencode/skills", "opencode/skill"];
@@ -48,7 +51,6 @@ const HOME_HARNESS_SKILL_DIRS: &[&str] = &[
     ".codex/skills",
     ".cursor/skills",
     ".gemini/skills",
-    ".grok/skills",
 ];
 
 /// Join a `/`-separated folder from the lists above one part at a time, so a
@@ -144,6 +146,7 @@ pub fn list_skill_files_with_roots(
     project_root: Option<&str>,
 ) -> Result<Vec<SkillFileEntry>, String> {
     let mut roots: Vec<PathBuf> = Vec::new();
+    let mut last: Vec<PathBuf> = Vec::new();
     if let Some(root) = project_root.filter(|s| !s.is_empty()) {
         let root_path = PathBuf::from(root);
         if !root_path.is_absolute() {
@@ -151,6 +154,7 @@ pub fn list_skill_files_with_roots(
         }
         for dir in project_dirs(&root_path) {
             roots.extend(PROJECT_SKILL_DIRS.iter().map(|rel| join_rel(&dir, rel)));
+            last.push(join_rel(&dir, GROK_SKILL_DIR));
         }
     }
     if let Some(home) = home {
@@ -161,7 +165,9 @@ pub fn list_skill_files_with_roots(
     }
     if let Some(home) = home {
         roots.extend(HOME_HARNESS_SKILL_DIRS.iter().map(|rel| join_rel(home, rel)));
+        last.push(join_rel(home, GROK_SKILL_DIR));
     }
+    roots.extend(last);
 
     let mut seen = HashSet::new();
     let mut entries = Vec::new();

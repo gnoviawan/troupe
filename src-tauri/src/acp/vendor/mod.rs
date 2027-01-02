@@ -697,4 +697,6 @@ fn plain(path: &Path) -> String {
 }
 
 #[cfg(test)]
+mod edge_tests;
+#[cfg(test)]
 mod tests;

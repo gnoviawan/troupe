@@ -26,6 +26,10 @@ struct Child {
     /// pipe does not stop the reading of its stdout.
     stdin: Option<mpsc::UnboundedSender<String>>,
     _writer: AbortOnDropHandle<()>,
+    /// Why the writer stopped.
+    broken: futures::channel::oneshot::Receiver<std::io::Error>,
+    /// When a failed write ends the connection, and why.
+    give_up: Option<(tokio::time::Instant, String)>,
     stdout: Lines,
     guard: process::TreeGuard,
     stderr: futures::channel::oneshot::Receiver<String>,
@@ -38,11 +42,12 @@ fn spawn(
 ) -> Result<Child, agent_client_protocol::Error> {
     let (mut pipe, stdout, stderr, guard) = process::spawn(server)?;
     let (stdin, mut lines) = mpsc::unbounded::<String>();
+    let (fail, broken) = futures::channel::oneshot::channel();
     let writer = tokio::spawn(async move {
         while let Some(line) = lines.next().await {
             if let Err(error) = write_line(&mut pipe, line).await {
-                // The exit of the process says more than a broken pipe.
                 log::debug!("[acp-vendor] write to the agent failed: {error}");
+                let _ = fail.send(error);
                 return;
             }
         }
@@ -54,6 +59,8 @@ fn spawn(
     Ok(Child {
         stdin: Some(stdin),
         _writer: AbortOnDropHandle::new(writer),
+        broken,
+        give_up: None,
         stdout: Box::pin(bounded_lines::bounded_lines(
             futures::io::BufReader::new(stdout),
             bounded_lines::MAX_AGENT_STDOUT_LINE_BYTES,
@@ -62,6 +69,13 @@ fn spawn(
         stderr: rx,
         _drain: AbortOnDropHandle::new(drain),
     })
+}
+
+async fn until(deadline: Option<tokio::time::Instant>) {
+    match deadline {
+        Some(at) => tokio::time::sleep_until(at).await,
+        None => std::future::pending().await,
+    }
 }
 
 fn trace(debug: &Option<DebugCallback>, line: &str, direction: LineDirection) {
@@ -116,7 +130,19 @@ impl Link {
         mut host_sent: mpsc::UnboundedReceiver<String>,
     ) -> Result<(), agent_client_protocol::Error> {
         loop {
+            let deadline = self.child.give_up.as_ref().map(|(at, _)| *at);
             tokio::select! {
+                // A write fails when the agent exits, and its exit says more.
+                // An agent that lives on without reading gets this long.
+                Ok(error) = &mut self.child.broken, if deadline.is_none() => {
+                    let at = tokio::time::Instant::now() + SHUTDOWN_GRACE_PERIOD;
+                    self.child.give_up = Some((at, error.to_string()));
+                }
+                () = until(deadline) => {
+                    let why = self.child.give_up.take().map(|(_, why)| why).unwrap_or_default();
+                    log::warn!("[acp-vendor] the agent takes no more input: {why}");
+                    return Err(internal_error(format!("Failed to write to the agent: {why}")));
+                }
                 line = host_sent.next() => match line {
                     Some(line) => match serde_json::from_str::<Value>(&line) {
                         Ok(frame) if frame.is_object() => {
@@ -156,7 +182,14 @@ impl Link {
                     let status = status.map_err(|e| internal_error(format!("Failed to wait for process: {e}")))?;
                     // What the agent wrote last still counts.
                     let _ = tokio::time::timeout(LAST_WORDS, async {
-                        while let Some(Ok(line)) = self.child.stdout.next().await {
+                        while let Some(line) = self.child.stdout.next().await {
+                            let line = match line {
+                                Ok(line) => line,
+                                Err(error) => {
+                                    let _ = self.to_host.unbounded_send(Err(error));
+                                    break;
+                                }
+                            };
                             trace(&self.debug, &line, LineDirection::Stdout);
                             let line = spare_null::without_spare_null(line);
                             if let Ok(frame) = serde_json::from_str::<Value>(&line) {

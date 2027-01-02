@@ -89,11 +89,17 @@ fn plan<S: 'static>(t: &'static Tokens, id: &str, message: &str, field: &Field, 
     head = head.child(text(title.to_owned()).key("plan-review-title").font(TEXT_BASE_MEDIUM).color(c.foreground).wrap());
 
     let open = hooks.request_link;
+    let request = id.to_owned();
     let links = markdown::Hooks::<S> {
-        on_link: Rc::new(move |s: &mut S, target: LinkTarget, _: &mut Tx| {
-            if let LinkTarget::Url(url) = target {
-                open(s, &url);
+        on_link: Rc::new(move |s: &mut S, target: LinkTarget, _: &mut Tx| match target {
+            LinkTarget::Url(url) => open(s, &url),
+            LinkTarget::File(path) => {
+                let pending = &(lenses.acp)(s).pending_elicitations;
+                if let Some(session) = pending.values().find(|e| e.request_id == request).map(|e| e.session_id.clone()) {
+                    (lenses.open_file)(s, &session, None, path);
+                }
             }
+            LinkTarget::Fragment(_) => {}
         }),
         ..markdown::Hooks::default()
     };

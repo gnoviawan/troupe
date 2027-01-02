@@ -11,45 +11,49 @@ use super::{note, text, Out, Vendor};
 /// A tool call that starts a subagent, held back until the subagent shows.
 struct Held {
     session: String,
+    call: String,
     frames: Vec<Value>,
     input: Value,
 }
 
 /// Both vendors send the tool call that starts a subagent and the subagent's
 /// own session. The chat gets one card: the session's. A call that ends
-/// without a session is shown as it came.
+/// without a session is shown as it came. A call id is unique in its session
+/// only.
 #[derive(Default)]
 pub(super) struct Dispatches {
-    held: Vec<(String, Held)>,
-    merged: HashSet<String>,
+    held: Vec<Held>,
+    /// Session and call id.
+    merged: HashSet<(String, String)>,
 }
 
 const MAX_MERGED: usize = 1024;
 
 impl Dispatches {
-    pub(super) fn knows(&self, call: &str) -> bool {
-        self.merged.contains(call) || self.held.iter().any(|(id, _)| id == call)
+    fn at(&self, session: &str, call: &str) -> Option<usize> {
+        self.held
+            .iter()
+            .position(|held| held.session == session && held.call == call)
+    }
+
+    pub(super) fn knows(&self, session: &str, call: &str) -> bool {
+        self.is_merged(session, call) || self.at(session, call).is_some()
     }
 
     pub(super) fn hold(&mut self, session: &str, call: &str, frame: Value) {
-        if self.merged.contains(call) {
+        if self.is_merged(session, call) {
             return;
         }
-        let at = match self.held.iter().position(|(id, _)| id == call) {
-            Some(at) => at,
-            None => {
-                self.held.push((
-                    call.to_string(),
-                    Held {
-                        session: session.to_string(),
-                        frames: Vec::new(),
-                        input: Value::Null,
-                    },
-                ));
-                self.held.len() - 1
-            }
-        };
-        let held = &mut self.held[at].1;
+        let at = self.at(session, call).unwrap_or_else(|| {
+            self.held.push(Held {
+                session: session.to_string(),
+                call: call.to_string(),
+                frames: Vec::new(),
+                input: Value::Null,
+            });
+            self.held.len() - 1
+        });
+        let held = &mut self.held[at];
         let input = &frame["params"]["update"]["rawInput"];
         if input.is_object() {
             held.input = input.clone();
@@ -57,48 +61,51 @@ impl Dispatches {
         held.frames.push(frame);
     }
 
-    pub(super) fn input(&self, call: &str) -> Option<&Value> {
-        self.held
-            .iter()
-            .find(|(id, _)| id == call)
-            .map(|(_, held)| &held.input)
+    pub(super) fn input(&self, session: &str, call: &str) -> Option<&Value> {
+        self.at(session, call).map(|at| &self.held[at].input)
     }
 
     /// The held call of `session` that best fits `description`.
     pub(super) fn find(&self, session: &str, description: Option<&str>) -> Option<String> {
-        let own = || self.held.iter().filter(|(_, held)| held.session == session);
+        let own = || self.held.iter().filter(|held| held.session == session);
         own()
-            .find(|(_, held)| {
-                description.is_some() && text(&held.input, "description") == description
-            })
+            .find(|held| description.is_some() && text(&held.input, "description") == description)
             .or_else(|| own().next())
-            .map(|(id, _)| id.clone())
+            .map(|held| held.call.clone())
     }
 
     /// A subagent took the place of `call`. Returns the call's input.
-    pub(super) fn merge(&mut self, call: &str) -> Value {
+    pub(super) fn merge(&mut self, session: &str, call: &str) -> Value {
         if self.merged.len() >= MAX_MERGED {
             self.merged.clear();
         }
-        self.merged.insert(call.to_string());
-        match self.held.iter().position(|(id, _)| id == call) {
-            Some(at) => self.held.remove(at).1.input,
+        self.merged.insert((session.to_string(), call.to_string()));
+        match self.at(session, call) {
+            Some(at) => self.held.remove(at).input,
             None => Value::Null,
         }
     }
 
-    pub(super) fn is_merged(&self, call: &str) -> bool {
-        self.merged.contains(call)
+    pub(super) fn is_merged(&self, session: &str, call: &str) -> bool {
+        self.merged
+            .contains(&(session.to_string(), call.to_string()))
+    }
+
+    /// Whether `call` was merged in a session that `within` accepts.
+    pub(super) fn merged_within(&self, call: &str, within: impl Fn(&str) -> bool) -> bool {
+        self.merged
+            .iter()
+            .any(|(session, id)| id == call && within(session))
     }
 
     /// A permission request about a held call. The call stays held, and the
     /// request carries what the host would have read from it.
-    pub(super) fn describe(&self, call: &mut Value) {
+    pub(super) fn describe(&self, session: &str, call: &mut Value) {
         let id = text(call, "toolCallId").unwrap_or_default();
-        let Some((_, held)) = self.held.iter().find(|(held, _)| held == id) else {
+        let Some(at) = self.at(session, id) else {
             return;
         };
-        for frame in held.frames.iter().rev() {
+        for frame in self.held[at].frames.iter().rev() {
             for key in ["title", "kind", "rawInput", "locations"] {
                 let known = &frame["params"]["update"][key];
                 if call[key].is_null() && !known.is_null() {
@@ -108,19 +115,19 @@ impl Dispatches {
         }
     }
 
-    pub(super) fn release(&mut self, out: &mut Out, call: &str) {
-        if let Some(at) = self.held.iter().position(|(id, _)| id == call) {
-            out.host.extend(self.held.remove(at).1.frames);
+    pub(super) fn release(&mut self, out: &mut Out, session: &str, call: &str) {
+        if let Some(at) = self.at(session, call) {
+            out.host.extend(self.held.remove(at).frames);
         }
     }
 
     pub(super) fn release_all(&mut self, out: &mut Out, session: &str) {
         let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
             .into_iter()
-            .partition(|(_, held)| held.session == session);
+            .partition(|held| held.session == session);
         self.held = later;
         out.host
-            .extend(now.into_iter().flat_map(|(_, held)| held.frames));
+            .extend(now.into_iter().flat_map(|held| held.frames));
     }
 }
 

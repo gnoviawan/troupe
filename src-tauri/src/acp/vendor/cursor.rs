@@ -44,6 +44,8 @@ pub(super) struct Cursor {
     retried: Vec<Value>,
     /// An error Cursor wrote as text, held until the turn ends.
     errors: HashMap<String, Value>,
+    /// Sessions whose turn has shown text of the reply.
+    spoke: std::collections::HashSet<String>,
     todos: HashMap<String, Vec<Todo>>,
     native: bool,
     dispatches: Dispatches,
@@ -62,6 +64,7 @@ impl Cursor {
             restarting: None,
             retried: Vec::new(),
             errors: HashMap::new(),
+            spoke: Default::default(),
             todos: HashMap::new(),
             native: false,
             dispatches: Dispatches::default(),
@@ -144,6 +147,7 @@ impl Cursor {
             "session/prompt" => {
                 if let Some(session) = text(&frame["params"], "sessionId") {
                     self.errors.remove(session);
+                    self.spoke.remove(session);
                 }
             }
             _ => {}
@@ -225,10 +229,11 @@ impl Cursor {
             }
             "session/prompt" => {
                 self.dispatches.release_all(out, &sent.session);
+                self.spoke.remove(&sent.session);
                 if let Some(held) = self.errors.remove(&sent.session) {
                     let said =
                         text(&held["params"]["update"]["content"], "text").unwrap_or_default();
-                    match turn_error(said) {
+                    match turn_error(said, false) {
                         Some((code, message))
                             if frame.get("result").and_then(|r| text(r, "stopReason"))
                                 == Some("end_turn") =>
@@ -279,13 +284,18 @@ impl Cursor {
             "subagent_state_update" => {
                 let child = text(update, "subagentSessionId").unwrap_or_default();
                 if let Some(parent) = self.parents.get(child) {
-                    let state = shared::ended(text(update, "state").unwrap_or_default(), None);
+                    let state = match text(update, "state").unwrap_or_default() {
+                        // Cursor lost sight of the child. How it ended is not known.
+                        "disconnected" => json!({ "state": "unknown" }),
+                        other => shared::ended(other, None),
+                    };
                     shared::settle(out, parent, child, state);
                 }
                 return;
             }
             "agent_message_chunk" | "agent_thought_chunk" | "tool_call" | "tool_call_update" => {
                 if let Some(held) = self.errors.remove(session) {
+                    self.spoke.insert(session.to_string());
                     out.host.push(held);
                 }
             }
@@ -293,12 +303,13 @@ impl Cursor {
         }
         match kind.as_str() {
             "agent_message_chunk" if core.in_turn(session) => {
-                if text(&update["content"], "text")
-                    .and_then(turn_error)
-                    .is_some()
-                {
+                let said = text(&update["content"], "text").unwrap_or_default();
+                if turn_error(said, self.spoke.contains(session)).is_some() {
                     self.errors.insert(session.to_string(), frame);
                     return;
+                }
+                if !said.is_empty() {
+                    self.spoke.insert(session.to_string());
                 }
             }
             "tool_call" | "tool_call_update" => {
@@ -322,11 +333,14 @@ impl Cursor {
                 }
                 normalize_output(update, &core.cwd(session));
                 let background = update["rawOutput"]["isBackground"] == json!(true);
-                if self.native && !replaying && (tool == "task" || self.dispatches.knows(&call)) {
+                if self.native
+                    && !replaying
+                    && (tool == "task" || self.dispatches.knows(session, &call))
+                {
                     self.dispatches.hold(session, &call, frame);
                     // A background subagent may show after its call ended.
                     if done && !background {
-                        self.dispatches.release(out, &call);
+                        self.dispatches.release(out, session, &call);
                     }
                     return;
                 }
@@ -342,7 +356,7 @@ impl Cursor {
         };
         let meta = &update["_meta"]["cursor"];
         let input = text(meta, "toolCallId")
-            .map(|call| self.dispatches.merge(call))
+            .map(|call| self.dispatches.merge(parent, call))
             .unwrap_or_default();
         let task = text(update, "task").or_else(|| text(&input, "prompt"));
         let role = text(update, "name").filter(|name| *name != "unspecified");
@@ -375,8 +389,11 @@ impl Cursor {
     ) {
         if !method.starts_with("cursor/") {
             let mut frame = frame;
+            let session = text(&frame["params"], "sessionId")
+                .unwrap_or_default()
+                .to_string();
             if let Some(call) = frame.get_mut("params").and_then(|p| p.get_mut("toolCall")) {
-                self.dispatches.describe(call);
+                self.dispatches.describe(&session, call);
             }
             out.host.push(frame);
             return;
@@ -386,7 +403,14 @@ impl Cursor {
         let session = core.session_of(call);
         match method {
             "cursor/task" => {
-                if call.is_some_and(|call| self.dispatches.is_merged(call)) {
+                let merged = |call: &str| {
+                    self.dispatches.merged_within(call, |owner| {
+                        session
+                            .as_ref()
+                            .is_none_or(|root| core.root(owner) == *root)
+                    })
+                };
+                if call.is_some_and(merged) {
                     out.agent.push(reply(id, json!({})));
                 } else {
                     out.host.push(frame);
@@ -498,8 +522,21 @@ fn todo_status(status: Option<&str>) -> &'static str {
     }
 }
 
-/// The error in the chunk Cursor ends a failed turn with.
-fn turn_error(chunk: &str) -> Option<(i64, String)> {
+/// Whether `detail` reads as an error object Cursor threw: `RetriableError: ...`
+/// or `[unauthenticated] ...`.
+fn thrown(detail: &str) -> bool {
+    if let Some((code, _)) = detail.strip_prefix('[').and_then(|d| d.split_once(']')) {
+        return !code.is_empty() && code.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+    }
+    detail.split_once(": ").is_some_and(|(name, _)| {
+        name.chars().all(|c| c.is_ascii_alphanumeric())
+            && (name == "LostConnection" || (name.ends_with("Error") && name != "Error"))
+    })
+}
+
+/// The error in the chunk Cursor ends a failed turn with. After text of the
+/// reply (`spoke`), a plain `Error: ...` is more likely part of that reply.
+fn turn_error(chunk: &str, spoke: bool) -> Option<(i64, String)> {
     let said = chunk.strip_prefix("\n\n")?.trim();
     match said {
         "Please sign in to continue" => Some((AUTH_REQUIRED, format!("Cursor: {said}"))),
@@ -508,6 +545,9 @@ fn turn_error(chunk: &str) -> Option<(i64, String)> {
         | "Check your settings to continue" => Some((INTERNAL, format!("Cursor: {said}"))),
         _ => {
             let detail = said.strip_prefix("Error: ")?.trim();
+            if spoke && !thrown(detail) {
+                return None;
+            }
             let code = if detail.starts_with("[unauthenticated]") {
                 AUTH_REQUIRED
             } else {

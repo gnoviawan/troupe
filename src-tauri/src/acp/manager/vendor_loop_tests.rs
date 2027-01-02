@@ -78,6 +78,11 @@ for line in sys.stdin:
         if "subagents" in (caps.get("_meta") or {}):
             init["agentCapabilities"]["sessionCapabilities"]["subagents"] = {}
         reply(rid, init)
+    elif method == "session/new" and os.environ.get("MOCK_DEAF"):
+        os.close(0)
+        reply(rid, fx["session"])
+        import time
+        time.sleep(600)
     elif method == "session/new":
         if vendor == "cursor" and os.environ.get("MOCK_TRUST") and "--trust" not in args:
             send({"id": rid, "error": fx["trust_error"]})
@@ -702,4 +707,19 @@ async fn grok_gets_the_contract_as_rules_and_time_to_start() {
         };
         assert_eq!(initialize_timeout(&config), Duration::from_secs(120));
     }
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_agent_that_stops_reading_ends_its_connection() {
+    let _serial = super::real_loop_tests::TIMEOUT_TEST_LOCK.lock().await;
+    let Some(mock) = Mock::spawn("grok", &[("MOCK_DEAF", "1")]).await else {
+        return;
+    };
+    let sid = mock.open().await.unwrap().session_id;
+    let ended = tokio::time::timeout(Duration::from_secs(20), mock.prompt(&sid, "hello"))
+        .await
+        .expect("the failed write ends the turn")
+        .unwrap();
+    assert!(ended.is_err(), "{ended:?}");
 }

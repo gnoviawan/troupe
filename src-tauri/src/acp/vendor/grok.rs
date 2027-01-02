@@ -388,16 +388,16 @@ impl Grok {
                     || text(&update["rawInput"], "variant") == Some("Task");
                 if !core.headless
                     && !core.replaying(&wire)
-                    && (dispatch || self.dispatches.knows(&call))
+                    && (dispatch || self.dispatches.knows(&wire, &call))
                 {
                     let status = text(update, "status").unwrap_or_default().to_string();
                     self.dispatches.hold(&wire, &call, frame);
                     // A background subagent shows after its call ended.
-                    let later = self.dispatches.input(&call).is_some_and(|i| {
+                    let later = self.dispatches.input(&wire, &call).is_some_and(|i| {
                         i["run_in_background"] == json!(true) || i["background"] == json!(true)
                     });
                     if status == "failed" || (status == "completed" && !later) {
-                        self.dispatches.release(out, &call);
+                        self.dispatches.release(out, &wire, &call);
                     }
                     return;
                 }
@@ -425,7 +425,7 @@ impl Grok {
                     frame["params"]["sessionId"] = json!(session);
                 }
                 if let Some(call) = frame["params"].get_mut("toolCall") {
-                    self.dispatches.describe(call);
+                    self.dispatches.describe(&session, call);
                     grok_tools::name_mcp(call);
                 }
             }
@@ -563,7 +563,7 @@ impl Grok {
         let input = self
             .dispatches
             .find(&parent, description)
-            .map(|call| self.dispatches.merge(&call))
+            .map(|call| self.dispatches.merge(&parent, &call))
             .unwrap_or_default();
         // A resumed subagent keeps its session; the chat gets a new card.
         let runs = self.children.get(child).map_or(1, |c| c.runs + 1);

@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use parking_lot::Mutex;
 
-use crate::acp::antigravity_cli::{parse_agy_version, read_version};
+use crate::acp::antigravity_cli::{parse_agy_version, read_version_on};
 use crate::acp::catalog::{AcpCatalog, InstalledCatalogInfo, SupportedAcpAgentStatus};
 use crate::acp::config::{resolve_runtime_executable, runtime_resolution_path};
 
@@ -57,8 +57,14 @@ pub(super) fn is_managed(command: &Path, args: &[String]) -> bool {
 pub(super) fn usable(id: &str, version: &str) -> bool {
     CLIS.iter().find(|cli| cli.id == id).is_some_and(|cli| {
         version.trim_start().starts_with(cli.banner)
-            && parse_agy_version(version).is_some_and(|v| v >= cli.floor)
+            // The `grok` regex tool prints `grok 1.20171018.1`.
+            && parse_agy_version(version).is_some_and(|v| v >= cli.floor && v.1 < 10_000)
     })
+}
+
+#[cfg(all(test, unix))]
+pub(super) fn find_grok(path: &str, home: Option<&Path>) -> Option<PathBuf> {
+    find(&CLIS[1], path, home)
 }
 
 fn find(cli: &Cli, path: &str, home: Option<&Path>) -> Option<PathBuf> {
@@ -77,7 +83,7 @@ fn find(cli: &Cli, path: &str, home: Option<&Path>) -> Option<PathBuf> {
     }
     candidates
         .into_iter()
-        .find(|candidate| match read_version(candidate) {
+        .find(|candidate| match read_version_on(candidate, Some(path)) {
             Ok(version) => usable(cli.id, &version),
             Err(why) => {
                 log::warn!(
@@ -89,9 +95,9 @@ fn find(cli: &Cli, path: &str, home: Option<&Path>) -> Option<PathBuf> {
         })
 }
 
-fn probe() -> Found {
+fn probe(refresh: bool) -> Found {
     if let Some((at, found)) = FOUND.lock().as_ref() {
-        if at.elapsed() < KEEP {
+        if !refresh && at.elapsed() < KEEP {
             return found.clone();
         }
     }
@@ -130,8 +136,9 @@ pub(super) fn apply(catalog: &mut AcpCatalog, found: &[(&str, PathBuf)]) {
     }
 }
 
-/// Offer installed CLIs for the rows Troupe has no install of.
-pub(crate) async fn apply_installed(catalog: &mut AcpCatalog) {
+/// Offer installed CLIs for the rows Troupe has no install of. `refresh`
+/// looks for them again.
+pub(crate) async fn apply_installed(catalog: &mut AcpCatalog, refresh: bool) {
     let wanted = catalog
         .agents
         .iter()
@@ -140,7 +147,7 @@ pub(crate) async fn apply_installed(catalog: &mut AcpCatalog) {
     if !wanted || cfg!(test) {
         return;
     }
-    match tokio::task::spawn_blocking(probe).await {
+    match tokio::task::spawn_blocking(move || probe(refresh)).await {
         Ok(found) => apply(catalog, &found),
         Err(_) => log::warn!("[acp-vendor] the search for installed CLIs failed"),
     }

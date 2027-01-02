@@ -15,15 +15,15 @@ fn config(id: Option<&str>, command: &str, args: &[&str]) -> AgentConfig {
     }
 }
 
-struct Rig {
+pub(super) struct Rig {
     adapter: Adapter,
-    fx: Value,
+    pub fx: Value,
     dir: tempfile::TempDir,
-    sid: String,
+    pub sid: String,
 }
 
 impl Rig {
-    fn new(vendor: &str, headless: bool) -> Self {
+    pub fn new(vendor: &str, headless: bool) -> Self {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir(dir.path().join("work")).unwrap();
         let (fx, args): (&str, &[&str]) = if vendor == "cursor" {
@@ -62,15 +62,15 @@ impl Rig {
         rig
     }
 
-    fn cwd(&self) -> String {
+    pub fn cwd(&self) -> String {
         self.dir.path().join("work").to_string_lossy().into_owned()
     }
 
-    fn host(&mut self, id: i64, method: &str, params: Value) -> Out {
+    pub fn host(&mut self, id: i64, method: &str, params: Value) -> Out {
         self.adapter.host_sent(call(json!(id), method, params))
     }
 
-    fn agent(&mut self, frame: Value) -> Out {
+    pub fn agent(&mut self, frame: Value) -> Out {
         let out = self.adapter.agent_sent(frame);
         for frame in &out.host {
             check(frame);
@@ -94,13 +94,13 @@ impl Rig {
         out.restart
     }
 
-    fn open(&mut self) -> Value {
+    pub fn open(&mut self) -> Value {
         self.try_open(2);
         let session = self.fx["session"].clone();
         self.agent(reply(json!(2), session)).host.remove(0)["result"].clone()
     }
 
-    fn prompt(&mut self, text: &str) -> Out {
+    pub fn prompt(&mut self, text: &str) -> Out {
         let sid = self.sid.clone();
         self.host(
             3,
@@ -109,11 +109,11 @@ impl Rig {
         )
     }
 
-    fn end(&mut self) -> Out {
+    pub fn end(&mut self) -> Out {
         self.agent(reply(json!(3), json!({ "stopReason": "end_turn" })))
     }
 
-    fn update(&mut self, update: Value) -> Vec<Value> {
+    pub fn update(&mut self, update: Value) -> Vec<Value> {
         let sid = self.sid.clone();
         updates(self.agent(note(
             "session/update",
@@ -121,7 +121,7 @@ impl Rig {
         )))
     }
 
-    fn ask(&mut self, method: &str, params: Value) -> Out {
+    pub fn ask(&mut self, method: &str, params: Value) -> Out {
         self.agent(call(json!(90), method, params))
     }
 
@@ -133,7 +133,7 @@ impl Rig {
     }
 }
 
-fn updates(out: Out) -> Vec<Value> {
+pub(super) fn updates(out: Out) -> Vec<Value> {
     out.host
         .into_iter()
         .map(|f| f["params"]["update"].clone())

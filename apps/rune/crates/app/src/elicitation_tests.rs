@@ -286,3 +286,18 @@ fn a_folder_trust_card_starts_on_the_safe_answer() {
     tap(&mut rt, "folder-trust-yes");
     assert_eq!(sent(&rt.state)[0]["content"], json!({ "troupe_folder_trust": "trust" }));
 }
+
+#[test]
+fn a_file_link_in_a_plan_goes_to_the_chats_file_resolver() {
+    let mut rt = chat_at((1280.0, 800.0));
+    rt.update(|s, _| {
+        let chat = &mut s.session.chat.acp.sessions.get_mut("chat-1").expect("the chat").rest;
+        chat.insert("projectId".into(), json!("p-a"));
+        chat.insert("cwd".into(), json!("/w/alpha"));
+    });
+    let mut request = review(&["approve", "reject"]);
+    request["fields"][0]["description"] = json!("[route](src/auth.ts)");
+    ask(&mut rt, request);
+    tap(&mut rt, "src/auth.ts");
+    assert_eq!(rt.state.session.chat.next_file_link, 1);
+}
