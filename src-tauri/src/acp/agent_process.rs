@@ -44,7 +44,7 @@ type DebugCallback = Arc<dyn Fn(&str, LineDirection) + Send + Sync + 'static>;
 
 /// Apply ACP stdio env entries. When the Codex account gate set
 /// [`STRIP_CODEX_API_CREDENTIALS`](crate::acp::codex_agent::STRIP_CODEX_API_CREDENTIALS),
-/// also drop that marker and the two credential names from the child,
+/// also drop that marker and the Codex credential names from the child,
 /// including values inherited from this process. The Antigravity account gate
 /// does the same with
 /// [`STRIP_ANTIGRAVITY_API_CREDENTIALS`](crate::acp::antigravity_agent::STRIP_ANTIGRAVITY_API_CREDENTIALS)
@@ -85,8 +85,7 @@ pub(super) fn apply_stdio_env(
     }
     if strip_codex {
         command.env_remove(codex_marker);
-        command.env_remove("OPENAI_API_KEY");
-        command.env_remove("CODEX_ACCESS_TOKEN");
+        crate::acp::codex_agent::credentials::strip_command(command);
     }
     if strip_antigravity {
         command.env_remove(antigravity_marker);
@@ -97,8 +96,7 @@ pub(super) fn apply_stdio_env(
 }
 
 fn is_stripped_codex_credential(name: &str) -> bool {
-    name == "OPENAI_API_KEY"
-        || name == "CODEX_ACCESS_TOKEN"
+    crate::acp::codex_agent::credentials::is_credential(name)
         || name == crate::acp::codex_agent::STRIP_CODEX_API_CREDENTIALS
 }
 

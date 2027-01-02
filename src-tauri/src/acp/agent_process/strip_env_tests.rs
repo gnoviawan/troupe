@@ -108,3 +108,35 @@ fn stdio_env_expands_references_against_host_env() {
         format!("{home}/expanded")
     );
 }
+
+#[test]
+fn account_mode_removes_every_inherited_codex_credential() {
+    let names = [
+        "CODEX_API_KEY",
+        "DEFAULT_AUTH_REQUEST",
+        "OPENAI_FEDERATION_RULE_ID",
+        "OPENAI_IDENTITY_TOKEN_FILE",
+        "OPENAI_IDENTITY_TOKEN_SOURCE",
+        "OPENAI_SPIFFE_AUDIENCE",
+        "OPENAI_SPIFFE_ID",
+        "OPENAI_WORKLOAD_IDENTITY_CONTEXT",
+    ];
+    let mut command = std::process::Command::new("env");
+    let mut env = vec![EnvVariable::new(
+        crate::acp::codex_agent::STRIP_CODEX_API_CREDENTIALS,
+        "1",
+    )];
+    for name in names {
+        command.env(name, "host-secret");
+        env.push(EnvVariable::new(name, "project-secret"));
+    }
+    apply_stdio_env(&mut command, &env);
+    let output = command.output().expect("env");
+    let output = String::from_utf8(output.stdout).unwrap();
+    for name in names {
+        assert!(
+            !output.lines().any(|line| line.starts_with(&format!("{name}="))),
+            "{name} reached the child"
+        );
+    }
+}

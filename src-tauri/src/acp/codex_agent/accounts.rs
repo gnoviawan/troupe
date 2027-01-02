@@ -302,6 +302,7 @@ impl CodexAgentService {
             return Err("That Codex account does not exist".to_string());
         }
         let dir = self.account_store()?.config_dir(id);
+        self.ensure_cli_for_login();
         log::info!("[codex-accounts] terminal login started");
         crate::acp::commands::run_codex_device_login(dir.as_deref())
     }
@@ -338,6 +339,8 @@ impl CodexAgentService {
                 return Err("Could not create the Codex home folder".to_string());
             }
         }
+        let env = super::launch_env::LaunchEnv::read(&config.env);
+        self.use_managed_install(config, &env).await;
         strip_api_credentials(&mut config.env);
         config.env.insert(
             super::STRIP_CODEX_API_CREDENTIALS.to_string(),
