@@ -32,6 +32,10 @@ use crate::acp::manager::{
 use crate::acp::session::ToolAllowlist;
 use crate::web::sink::{AcpEvent, EventSink};
 
+#[path = "oneshot_codex.rs"]
+mod codex;
+pub use codex::RefusedTool;
+
 /// How long a timed-out turn may take to settle after its cancel. The driver
 /// force-resolves a cancelled turn after its own 5 s grace, so this bound is
 /// only reached by a wedged driver.
@@ -85,6 +89,9 @@ pub enum OneShotError {
     Timeout(Duration),
     /// The agent ended the turn as cancelled.
     Cancelled,
+    /// The agent ended the turn as cancelled after the host refused this
+    /// tool, also when asked once more.
+    ToolRefused(RefusedTool),
     /// The agent used a tool in a session that forbids them.
     ToolUsed,
     /// The agent failed the turn, or its process went away.
@@ -99,6 +106,10 @@ impl fmt::Display for OneShotError {
             Self::ModelUnavailable(detail) => write!(f, "model unavailable: {detail}"),
             Self::Timeout(budget) => write!(f, "agent turn timed out after {budget:?}"),
             Self::Cancelled => f.write_str("agent cancelled the turn"),
+            Self::ToolRefused(tool) => write!(
+                f,
+                "agent stopped because {tool} was refused; allow that kind of tool or change the prompt"
+            ),
             Self::ToolUsed => f.write_str("agent used a tool"),
             Self::Agent(detail) => write!(f, "agent turn failed: {detail}"),
         }
@@ -134,6 +145,7 @@ impl OneShotSession {
             forbid_tools,
         } = request;
         let agent_name = config.name.clone();
+        let codex = codex::is_codex(&config);
         let collector = Arc::new(ReplyCollector::default());
         let spawned = manager
             .spawn_private(
@@ -172,6 +184,7 @@ impl OneShotSession {
                 SessionCreationContext {
                     project_id,
                     ephemeral: true,
+                    throwaway: true,
                     tool_allowlist: Some(tools),
                     initial_options: InitialOptions::for_new(model.as_deref(), ASKING_MODES[0]),
                     ..SessionCreationContext::default()
@@ -187,7 +200,7 @@ impl OneShotSession {
             })?;
         let session_id = created.session_id;
         let _ = collector.session_id.set(session_id.0.clone());
-        ensure_asking_mode(manager, &agent.agent_id, &session_id, created.modes).await?;
+        ensure_asking_mode(manager, &agent.agent_id, &session_id, created.modes, codex).await?;
         if let Some(model) = &model {
             select_model(manager, &agent.agent_id, &session_id, created.models, model).await?;
         }
@@ -218,11 +231,16 @@ impl OneShotSession {
     /// running after `timeout` is cancelled and fails with
     /// [`OneShotError::Timeout`]; the session stays usable afterwards. After
     /// [`OneShotError::ToolUsed`] the turn may still run: dispose the session.
+    /// A turn the agent cancelled over a refused tool is tried once more.
     pub async fn prompt(
         &mut self,
         text: &str,
         timeout: Duration,
     ) -> Result<OneShotReply, OneShotError> {
+        self.prompt_past_refusal(text, timeout).await
+    }
+
+    async fn turn(&mut self, text: &str, timeout: Duration) -> Result<OneShotReply, OneShotError> {
         let AgentLease { manager, agent_id } = &self.agent;
         let session = crate::logging::redact_session_id(&self.session_id.0);
         let began = Instant::now();
@@ -266,7 +284,8 @@ impl OneShotSession {
                 log::warn!(
                     "[acp-oneshot] agent {agent_id} session {session} turn cancelled by the agent after {elapsed_ms} ms"
                 );
-                Err(OneShotError::Cancelled)
+                let refused = self.collector.turn.lock().refused.take();
+                Err(refused.map_or(OneShotError::Cancelled, OneShotError::ToolRefused))
             }
             Ok(stop_reason) => {
                 let Some(text) = self.collector.take_reply() else {
@@ -368,16 +387,22 @@ async fn ensure_asking_mode(
     agent_id: &AgentId,
     session_id: &SessionId,
     modes: Option<SessionModeState>,
+    codex: bool,
 ) -> Result<(), OneShotError> {
     let Some(modes) = modes else {
         return Ok(());
     };
     let current = modes.current_mode_id.0.as_ref();
-    let preferred = ASKING_MODES
-        .into_iter()
-        .find(|id| modes.available_modes.iter().any(|m| m.id.0.as_ref() == *id));
+    let offers = |id: &&str| modes.available_modes.iter().any(|m| m.id.0.as_ref() == *id);
+    let preferred = if codex {
+        Some(codex::CODEX_ASKING_MODE).filter(offers)
+    } else {
+        ASKING_MODES.into_iter().find(offers)
+    };
     let target = match preferred {
-        Some(target) if target == current => return Ok(()),
+        // Codex keeps the approvals of the user's configuration until a mode
+        // is selected, also when it shows this one.
+        Some(target) if target == current && !codex => return Ok(()),
         None if ASKING_MODES.contains(&current) => return Ok(()),
         target => target,
     };
@@ -395,6 +420,9 @@ async fn ensure_asking_mode(
         .await
         .map_err(|error| {
             log::warn!("[acp-oneshot] agent {agent_id} mode switch failed: {error}");
+            if target == current {
+                return OneShotError::Spawn(format!("could not select mode `{target}`: {error}"));
+            }
             OneShotError::Spawn(format!("could not leave mode `{current}`: {error}"))
         })?;
     // An agent may take the switch and say that it is in another mode.
@@ -474,6 +502,8 @@ struct TurnCapture {
     message_closed: bool,
     auth_required: bool,
     tokens_used: Option<u64>,
+    /// The last tool the host refused in the turn.
+    refused: Option<RefusedTool>,
 }
 
 impl ReplyCollector {
@@ -538,6 +568,9 @@ impl EventSink for ReplyCollector {
                 }
             }
             events::EVENT_TOOL_CALL => turn.message_closed = true,
+            events::EVENT_PERMISSION_RESOLVED => {
+                turn.refused = RefusedTool::of_event(payload).or(turn.refused.take());
+            }
             events::EVENT_USAGE_UPDATE => turn.tokens_used = payload["used"].as_u64(),
             events::EVENT_AGENT_ERROR
                 if payload["code"].as_i64()
@@ -555,3 +588,6 @@ impl EventSink for ReplyCollector {
 #[cfg(test)]
 #[path = "oneshot_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "oneshot_codex_tests.rs"]
+mod codex_tests;

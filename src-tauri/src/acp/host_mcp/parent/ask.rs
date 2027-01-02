@@ -12,6 +12,10 @@ use crate::acp::events::{self, AskUserQuestionEvent, QuestionCancelledEvent, Que
 use crate::acp::host_mcp::{FrameReply, TermulAskUserInput};
 use crate::acp::orchestrator::CallerRef;
 
+#[path = "ask_hold.rs"]
+mod hold;
+pub(super) use hold::HeldAsks;
+
 /// How a parked `ask_user` call ended (issue #784).
 #[derive(Debug)]
 pub(crate) enum AskOutcome {
@@ -78,6 +82,7 @@ impl HostPlanServer {
         if input.options.is_empty() && !input.allow_free_text {
             return FrameReply::err("ask_user needs options or free text");
         }
+        let asked = input.question.clone();
         let question_id = format!("q-{}", Uuid::new_v4());
         let cardinality = if input.multi_select {
             "multi"
@@ -156,6 +161,26 @@ impl HostPlanServer {
             crate::logging::redact_session_id(card_session_id)
         );
 
+        let open = hold::OpenAsk {
+            question_id,
+            agent_id: agent_id.to_string(),
+            session_id: session_id.to_string(),
+            card_session_id: card_session_id.to_string(),
+            asked,
+            option_labels,
+            waiting,
+        };
+        self.await_answer(open, hung_up).await
+    }
+
+    async fn await_answer(
+        &self,
+        mut open: hold::OpenAsk,
+        hung_up: impl Future<Output = ()>,
+    ) -> FrameReply {
+        let agent_id = open.agent_id.clone();
+        let session_id = open.session_id.clone();
+        let (agent_id, session_id) = (agent_id.as_str(), session_id.as_str());
         // The user can take a long time. A configured idle timeout would
         // otherwise cancel the turn (and with it this call) while they answer,
         // so keep the session's idle deadline alive for as long as the call is
@@ -168,11 +193,12 @@ impl HostPlanServer {
         if let Some(signal) = &idle_signal {
             signal(session_id);
         }
-        let mut waiting = waiting;
         tokio::pin!(hung_up);
+        let limit = hold::limit_reached(self.held_asks.limit(agent_id));
+        tokio::pin!(limit);
         let outcome = loop {
             tokio::select! {
-                answered = &mut waiting => {
+                answered = &mut open.waiting => {
                     break match answered {
                         Ok(outcome) => outcome,
                         // The sender is gone only when the server itself is dropped.
@@ -180,9 +206,10 @@ impl HostPlanServer {
                     };
                 }
                 () = &mut hung_up => {
-                    self.withdraw_ask(agent_id, card_session_id, &question_id);
+                    self.withdraw_ask(agent_id, &open.card_session_id, &open.question_id);
                     break AskOutcome::Cancelled;
                 }
+                () = &mut limit => return self.hold_ask(open).await,
                 () = tokio::time::sleep(heartbeat) => {
                     if let Some(signal) = &idle_signal {
                         signal(session_id);
@@ -190,17 +217,8 @@ impl HostPlanServer {
                 }
             }
         };
-        self.pending_asks.lock().remove(&question_id);
-        match outcome {
-            AskOutcome::Answered(values) => {
-                FrameReply::ok_with(ask_answer_result(&option_labels, values))
-            }
-            AskOutcome::Cancelled => FrameReply::ok_with(serde_json::json!({
-                "answers": [],
-                "free_text": null,
-                "cancelled": true,
-            })),
-        }
+        self.pending_asks.lock().remove(&open.question_id);
+        outcome_reply(&open.option_labels, outcome)
     }
 
     /// The agent's MCP client gave up on a parked `ask_user` call, so nobody
@@ -318,6 +336,7 @@ impl HostPlanServer {
             self.drop_wake(&ask, &question_id);
             let _ = ask.responder.send(AskOutcome::Cancelled);
         }
+        self.held_asks.forget(real_session_id, agent_id);
         self.cancel_mcp_installs(real_session_id, agent_id);
     }
 
@@ -343,6 +362,19 @@ impl HostPlanServer {
     #[cfg(test)]
     pub(crate) fn open_ask_ids(&self) -> Vec<String> {
         self.pending_asks.lock().keys().cloned().collect()
+    }
+}
+
+fn outcome_reply(option_labels: &[String], outcome: AskOutcome) -> FrameReply {
+    match outcome {
+        AskOutcome::Answered(values) => {
+            FrameReply::ok_with(ask_answer_result(option_labels, values))
+        }
+        AskOutcome::Cancelled => FrameReply::ok_with(serde_json::json!({
+            "answers": [],
+            "free_text": null,
+            "cancelled": true,
+        })),
     }
 }
 

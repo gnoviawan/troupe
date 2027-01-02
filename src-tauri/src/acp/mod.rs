@@ -50,6 +50,7 @@ pub mod limit_runtime;
 pub mod manager;
 pub mod mcp_oauth;
 pub mod mcp_probe;
+pub mod no_browser;
 pub mod oneshot;
 pub mod opencode_version;
 pub mod orchestrator;
@@ -118,3 +119,4 @@ pub use session_persistence::{
 mod antigravity_cli_tests;
 #[cfg(test)]
 mod tests;
+pub(crate) mod async_answer;

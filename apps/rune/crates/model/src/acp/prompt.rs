@@ -173,6 +173,12 @@ impl State {
         self.run_prompt_turn(session_id, turn, env, fx);
     }
 
+    /// Put a prompt at the front of the queue.
+    pub(super) fn queue_first(&mut self, session_id: &str, blocks: &[Value], display: Option<&Vec<Value>>, env: &mut Env<'_>) {
+        let item = queue_item(blocks, display, env);
+        self.prompt_queues.entry(session_id.to_owned()).or_default().insert(0, item);
+    }
+
     /// An agent switch's handoff prompt to its new session: the summary and
     /// the draft on the wire, the draft alone as the bubble.
     pub(crate) fn send_handoff_prompt(

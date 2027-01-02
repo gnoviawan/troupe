@@ -4,7 +4,7 @@
 //! A Project's Account chooses the `CODEX_HOME` of that spawn. An absolute
 //! `CODEX_HOME` in the project env wins, then the linked Account directory,
 //! then the host home with the variable unset. ChatGPT-login mode strips
-//! `OPENAI_API_KEY` and `CODEX_ACCESS_TOKEN`. The Codex CLI must already see
+//! the credentials in [`credentials::STRIPPED_CREDENTIALS`]. The Codex CLI must already see
 //! the home as a directory, so the directory is created before `codex login
 //! status` and before the agent process starts.
 
@@ -24,10 +24,8 @@ use super::config::AgentConfig;
 pub const CODEX_ACP_CONFIG_ID: &str = "acp-registry:codex-acp";
 /// Codex home override. Unset means the host default (`~/.codex`).
 pub const CODEX_HOME_ENV: &str = "CODEX_HOME";
-const OPENAI_API_KEY_ENV: &str = "OPENAI_API_KEY";
-const CODEX_ACCESS_TOKEN_ENV: &str = "CODEX_ACCESS_TOKEN";
 /// Set on the agent env only as a signal to the spawn path. The child
-/// command removes this name and the two credential names from its own
+/// command removes this name and the credential names from its own
 /// environment, including values inherited from the host process.
 pub(crate) const STRIP_CODEX_API_CREDENTIALS: &str = "TERMUL_STRIP_CODEX_API_CREDENTIALS";
 
@@ -36,8 +34,8 @@ pub(crate) const STRIP_CODEX_API_CREDENTIALS: &str = "TERMUL_STRIP_CODEX_API_CRE
 pub enum CodexLaunchAuth {
     /// Not the host Codex agent.
     Unmanaged,
-    /// A `CODEX_HOME` in the project env: switching the account would not
-    /// change it.
+    /// A `CODEX_HOME` or a model provider in the project env: switching the
+    /// account would not change it.
     Fixed,
     Account(String),
 }
@@ -172,6 +170,11 @@ pub struct CodexAgentService {
     usage_inflight: usage::UsageInflight,
     /// The Account of each running agent that has one.
     live_agents: parking_lot::Mutex<HashMap<crate::acp::AgentId, String>>,
+    /// Managed codex-acp installs. `None` leaves npx launches alone.
+    installs: Option<install::CodexInstalls>,
+    launch_probe: Option<Arc<dyn launch_setup::LaunchProbe>>,
+    /// Cached login probes and the removals in progress.
+    auth: removal::AuthBook,
 }
 
 impl CodexAgentService {
@@ -189,6 +192,7 @@ impl CodexAgentService {
             );
         }
         Self::assemble(true, store, Arc::new(SystemCodexLoginProbe))
+            .with_system_setup(install_root.parent())
     }
 
     /// A service that does not select a Codex home. Used by unit-test managers.
@@ -210,6 +214,9 @@ impl CodexAgentService {
             usage_probe: Arc::new(usage::SystemCodexUsageProbe),
             usage_inflight: usage::UsageInflight::default(),
             live_agents: parking_lot::Mutex::default(),
+            installs: None,
+            launch_probe: None,
+            auth: removal::AuthBook::default(),
         }
     }
 
@@ -270,9 +277,11 @@ impl CodexAgentService {
         if !self.active || config.config_id.as_deref() != Some(CODEX_ACP_CONFIG_ID) {
             return Ok(CodexLaunchAuth::Unmanaged);
         }
+        let env = launch_env::LaunchEnv::read(&config.env);
+        self.use_managed_install(config, &env).await;
         let account = self.resolve_account(project_id, chat);
         let (home, source) = effective_home(
-            &config.env,
+            env.project(),
             account.config_dir.as_deref(),
             CodexAccountStore::host_home_dir().as_deref(),
         );
@@ -299,13 +308,18 @@ impl CodexAgentService {
         // in-app Codex sign-in gate, still work when the CLI is absent.
         // A linked account or a project-env CODEX_HOME does require a login.
         if source != HomeSource::Host {
-            let codex_bin = config.env.get("CODEX_PATH").map(String::as_str);
-            let project_path = project_path_override(&config.env);
-            match self
+            let status = self
                 .login_probe
-                .login_status(home.as_deref(), codex_bin, project_path)
-                .await
-            {
+                .login_status(home.as_deref(), env.codex_path(), env.project_path())
+                .await;
+            let own_auth = match (&home, &status) {
+                (Some(dir), Ok(state)) if source == HomeSource::ProjectEnv => {
+                    self.self_authenticated(dir, &env, *state == Some(true))
+                        .await
+                }
+                _ => false,
+            };
+            match if own_auth { Ok(Some(true)) } else { status } {
                 Ok(Some(true)) => {}
                 Ok(Some(false)) => {
                     log::warn!(
@@ -314,7 +328,7 @@ impl CodexAgentService {
                     );
                     let message = match source {
                     HomeSource::Linked => format!(
-                        "The Codex account \"{}\" is not signed in. Run `codex login` for that account, then retry.",
+                        "The Codex account \"{}\" is not signed in. Sign in to it in Settings → Accounts, then retry.",
                         account.account_name
                     ),
                     HomeSource::ProjectEnv => "The Codex profile set by CODEX_HOME in the project environment is not signed in. Run `codex login` with that CODEX_HOME, then retry."
@@ -338,12 +352,14 @@ impl CodexAgentService {
                     return Err(error);
                 }
             }
-            // Managed homes must not inherit the host API key. The marker tells
-            // the spawn path to env_remove the same names from the child.
-            strip_api_credentials(&mut config.env);
-            config
-                .env
-                .insert(STRIP_CODEX_API_CREDENTIALS.to_string(), "1".to_string());
+            if !own_auth {
+                // Managed homes must not inherit the host API key. The marker
+                // tells the spawn path to env_remove the same names.
+                strip_api_credentials(&mut config.env);
+                config
+                    .env
+                    .insert(STRIP_CODEX_API_CREDENTIALS.to_string(), "1".to_string());
+            }
         }
         match &home {
             Some(dir) => {
@@ -363,17 +379,18 @@ impl CodexAgentService {
             "[acp-codex] managed config uses the {} Codex profile",
             source.label()
         );
-        Ok(match source {
+        if let (HomeSource::Linked, Some(dir)) = (source, &home) {
+            self.carry_hook_trust(config, dir, &env).await;
+        }
+        let auth = match source {
             HomeSource::ProjectEnv => CodexLaunchAuth::Fixed,
             HomeSource::Host | HomeSource::Linked => CodexLaunchAuth::Account(account.account_id),
-        })
+        };
+        Ok(launch_setup::classify(auth, &env))
     }
 }
 
-fn strip_api_credentials(env: &mut HashMap<String, String>) {
-    env.remove(OPENAI_API_KEY_ENV);
-    env.remove(CODEX_ACCESS_TOKEN_ENV);
-}
+use credentials::strip_env as strip_api_credentials;
 
 /// The project env `PATH`, when one is set. The login probe merges it the
 /// same way the spawned adapter does.
@@ -385,11 +402,27 @@ fn project_path_override(env: &HashMap<String, String>) -> Option<&str> {
 }
 
 mod accounts;
+mod app_server;
+pub(crate) mod bundled_cli;
+pub(crate) mod credentials;
+mod install;
+mod launch_env;
+mod launch_setup;
+mod login_cache;
+mod removal;
+mod inherit;
 mod usage;
+mod usage_keep;
 pub use accounts::CodexSignInCheck;
 #[cfg(test)]
 pub(crate) use usage::CodexUsageProbe;
+#[cfg(test)]
+pub(crate) use login_cache::CountingLogins;
 
 #[cfg(test)]
 #[path = "codex_agent/tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "codex_agent/launch_env_tests.rs"]
+mod launch_env_tests;

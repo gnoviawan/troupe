@@ -16,6 +16,7 @@ use model::acp::limit_follow::Follow;
 use model::acp::types::SessionStatus;
 use model::settings::account_chip as chip;
 use model::settings::accounts::{Provider, UsageTone, format_reset};
+use model::settings::codex_limits as codex;
 use model::settings::limits::{self as lim, Choice, LimitAction, RateLimit};
 use serde_json::{Value, json};
 use troupe_protocol::ws::{WsError, WsEvent, WsEventType, WsRequestType};
@@ -125,6 +126,20 @@ pub(crate) struct LimitCtx {
     pub limit: RateLimit,
     reset: Option<String>,
     alternatives: Vec<Choice>,
+    /// Only a usage read puts the chat at its limit, so the notice can be dismissed.
+    dismissible: bool,
+    /// Credits pay for use past the full window.
+    on_credits: bool,
+}
+
+impl LimitCtx {
+    fn dismiss_key(&self, session: &str) -> String {
+        dismiss_key(session, &self.runs_on, &self.limit, self.dismissible)
+    }
+}
+
+fn dismiss_key(session: &str, account: &str, limit: &RateLimit, notice: bool) -> String {
+    if notice { codex::notice_dismiss_key(session, account, limit) } else { lim::dismiss_key(session, limit) }
 }
 
 fn set_resume(p: Provider) -> WsRequestType {
@@ -176,8 +191,15 @@ impl State {
         // Resets are wall-clock times.
         let now_ms = crate::ids::now_ms();
         let live = self.session.chat.acp.session_usage.get(session).and_then(|u| u.rate_limit.as_ref());
-        let limit = lim::display_limit(provider, live, group.usage.get(&runs_on), now_ms)?;
-        if self.session.composer.limits.dismissed.contains(&lim::dismiss_key(session, &limit)) {
+        let usage = group.usage.get(&runs_on);
+        let (limit, dismissible, on_credits) = if provider == Provider::Codex {
+            let shown = codex::codex_limit(live, usage, now_ms)?;
+            let notice = shown.from_usage && lim::is_at_limit(provider, &shown.limit);
+            (shown.limit, notice, shown.on_credits)
+        } else {
+            (lim::display_limit(provider, live, usage, now_ms)?, false, false)
+        };
+        if self.session.composer.limits.dismissed.contains(&dismiss_key(session, &runs_on, &limit, dismissible)) {
             return None;
         }
         let usage_of = |id: &str| group.usage.get(id).cloned();
@@ -191,6 +213,8 @@ impl State {
             reset: format_reset(limit.resets_at.map(|s| s * 1000.0), now_ms),
             alternatives: lim::alternatives(provider, snapshot, &usage_of, &runs_on, now_ms),
             limit,
+            dismissible,
+            on_credits,
         })
     }
 
@@ -230,14 +254,16 @@ impl State {
                 ),
                 _ => (ctx.alternatives.first().map(|c| (c.id.clone(), c.name.clone())), None),
             };
+            let body = ctx.reset.as_deref().map(lim::sentence);
             return Some(LimitDock {
                 key,
                 at_limit: false,
                 title: lim::warning_title(ctx.provider, &ctx.name, &ctx.limit),
-                body: ctx.reset.as_deref().map(lim::sentence),
+                body: if ctx.on_credits { Some(codex::credits_body(body)) } else { body },
                 scheduled: None,
                 next: Next::Warning { switch_to, menu },
                 phone,
+                dismissible: false,
             });
         }
         if !at {
@@ -293,6 +319,8 @@ impl State {
         } else {
             Next::NoRoom { add_account: self.writes_admitted(), resume: ctx.limit.resets_at.is_some() }
         };
+        // A switch in progress or a scheduled continue stays in view.
+        let dismissible = ctx.dismissible && scheduled.is_none() && !matches!(next, Next::Switching(_));
         Some(LimitDock {
             key,
             at_limit: true,
@@ -301,6 +329,7 @@ impl State {
             scheduled,
             next,
             phone,
+            dismissible,
         })
     }
 
@@ -311,7 +340,14 @@ impl State {
         match act {
             LimitAct::Menu(open) => self.session.composer.limits.menu = open.then(|| session.to_owned()),
             LimitAct::Dismiss => {
-                self.session.composer.limits.dismissed.insert(lim::dismiss_key(session, &ctx.limit));
+                if at && !ctx.dismissible {
+                    return;
+                }
+                if at {
+                    log::info!("[limits] a {} limit notice from a usage read was dismissed", ctx.provider.id());
+                    self.session.composer.limits.menu = None;
+                }
+                self.session.composer.limits.dismissed.insert(ctx.dismiss_key(session));
             }
             LimitAct::Pick(id) => {
                 self.session.composer.limits.menu = None;
@@ -610,7 +646,7 @@ impl State {
         }
     }
 
-    /// Drops the limits whose window has reset. A Codex rejection names no reset, so it takes
+    /// Drops the limits whose window has reset. A Codex rejection that names no reset takes
     /// the one of the window it names while that is known. Returns whether one went, and when
     /// the next resets.
     fn limits_reset(&mut self, now: f64) -> (bool, Option<f64>) {

@@ -161,6 +161,7 @@ pub fn protocol_schema() -> Value {
     add::<ws::SteerPromptPayload>(g);
     add::<ws::SteerOutcome>(g);
     add::<ws::SteerPromptReply>(g);
+    add::<ws::ChatContinued>(g);
     add::<ws::StoreReadPayload>(g);
     add::<ws::StoreReadReply>(g);
     add::<ws::StoreWritePayload>(g);

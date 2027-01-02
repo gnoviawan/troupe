@@ -480,6 +480,9 @@ pub struct PermissionResolvedEvent {
     pub request_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub answered_by: Option<String>,
+    /// The tool the host refused in a headless session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refused_tool: Option<crate::acp::oneshot::RefusedTool>,
 }
 
 /// `acp:question_request` (issue #411)
@@ -533,6 +536,11 @@ pub struct ElicitationRequestEvent {
     /// as a non-option value (issue #935). Always serialized so the renderer
     /// sees a stable boolean.
     pub allow_other: bool,
+    /// The agent does not wait for the answer (`_meta.codex.delivery` is
+    /// `async`): the request stays open across turns until it is answered or
+    /// its session closes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub async_delivery: bool,
 }
 
 /// `acp:agent_sign_in_request`

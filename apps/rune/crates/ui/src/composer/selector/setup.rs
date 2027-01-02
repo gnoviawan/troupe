@@ -68,7 +68,7 @@ pub(super) fn sign_in_form<S: 'static>(
             .iter()
             .find(|m| &m.id == mid)
             .map_or(mid.as_str(), |m| m.name.as_str());
-        return out.child(
+        out = out.child(
             Button::new(format!("Signing in with {}…", name.strip_prefix("Sign in with ").unwrap_or(name)))
                 .variant(ButtonVariant::Default)
                 .size(size)
@@ -76,6 +76,19 @@ pub(super) fn sign_in_form<S: 'static>(
                 .build(t)
                 .w_full(),
         );
+        if sign.cancellable {
+            let (on, act) = (hooks.act.clone(), SelectorAct::CancelSignIn { config_id: sign.config_id.clone() });
+            out = out.child(
+                Button::new("Cancel")
+                    .variant(ButtonVariant::Outline)
+                    .size(size)
+                    .build(t)
+                    .key(format!("{key}-auth-cancel"))
+                    .w_full()
+                    .on_press(move |s: &mut S, tx: &mut Tx| on(s, act.clone(), tx)),
+            );
+        }
+        return out;
     }
 
     let factory = sign.methods.iter().find(|m| m.id == "factory-api-key");

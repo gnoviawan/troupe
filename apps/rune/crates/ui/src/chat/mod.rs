@@ -32,7 +32,9 @@ mod diff_offset;
 pub mod exit_plan;
 pub mod enter;
 pub mod fork;
+pub mod codex_reopen;
 pub mod latest;
+pub mod async_question;
 pub mod elicitation;
 pub mod elicitation_questions;
 pub mod lifecycle;
@@ -60,6 +62,7 @@ pub mod tool_call;
 mod tool_call_background;
 pub mod trace;
 pub mod tool_names;
+mod codex_mcp;
 pub mod tool_results;
 pub mod tray_motion;
 pub mod turn;
@@ -78,11 +81,15 @@ mod attachments_tests;
 #[cfg(test)]
 mod diff_tests;
 #[cfg(test)]
+mod async_question_tests;
+#[cfg(test)]
 mod elicitation_tests;
 #[cfg(test)]
 mod elicitation_questions_tests;
 #[cfg(test)]
 mod message_actions_tests;
+#[cfg(test)]
+mod codex_reopen_tests;
 #[cfg(test)]
 mod notice_tests;
 #[cfg(test)]

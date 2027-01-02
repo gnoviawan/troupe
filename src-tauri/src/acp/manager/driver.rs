@@ -59,8 +59,10 @@ pub(super) fn run_agent(
     };
 
     let profile = AgentRuntimeProfile::for_spawn(&config, sessions);
+    let _gateway = super::codex_gateway::attach(&agent_id, &config, &agents);
     let agent_kind = agent_kind(&config).to_string();
     let agent_command = config.command.clone();
+    host_plan_server.limit_asks_of(&agent_id.0, &config);
     let result = runtime.block_on(drive_connection(
         config,
         sinks.clone(),
@@ -77,6 +79,7 @@ pub(super) fn run_agent(
         stderr_ring.clone(),
     ));
 
+    host_plan_server.forget_ask_limit(&agent_id.0);
     let was_spawned = spawned.load(Ordering::Acquire);
 
     // Drain any permissions that leaked because the connection ended (crash /
@@ -671,6 +674,7 @@ pub(super) async fn drive_connection(
     {
         driver_state.lock().quota_hits().enable();
     }
+    super::session_ext::prepare(&driver_state, &config);
     let debug_agent_id = agent_id.clone();
     // Windows has no browser-open shim: Antigravity opens the browser itself
     // and prints the sign-in URL to stderr, which is how the sign-in dialog
@@ -682,9 +686,10 @@ pub(super) async fn drive_connection(
         && crate::brand_env::value("ACP_TRACE_RAW")
             .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"));
     let server = config.to_mcp_server(shim_dir.as_deref());
-    let v2_offer = v2_offer(&mut profile, config.allow_terminal, &server, &stderr_ring);
-    if v2_offer.is_some() {
+    let mut v2_offer = v2_offer(&mut profile, config.allow_terminal, &server, &stderr_ring);
+    if let Some(offer) = v2_offer.as_mut() {
         log::info!("[acp-v2] agent {agent_id}: offering ACP v2 (preview)");
+        super::codex_gateway::advertise_in(&agent_id, &mut offer.initialize);
     }
     // `TreeKillAgent` is `AcpAgent` on unix; on Windows it puts the agent in a
     // kill-on-close Job Object so killing it also reaps self-spawned workers.
@@ -779,7 +784,7 @@ pub(super) async fn drive_connection(
     let elicit_state = driver_state.clone();
     let quota_sinks = sinks.clone();
     let quota_agent_id = agent_id.clone();
-    let auth_agent_id = agent_id.clone();
+    let auth_watch = super::auth_status::AuthStatusWatch::new(&config, &codex_agent, &agent_id);
     let complete_sinks = sinks.clone();
     let complete_agent_id = agent_id.clone();
     let complete_state = driver_state.clone();
@@ -828,6 +833,9 @@ pub(super) async fn drive_connection(
                     &raw_agent_id,
                     &raw.0,
                 ) {
+                    return Ok(agent_client_protocol::Handled::Yes);
+                }
+                if super::session_ext::claim_update(&raw_state, &raw.0) {
                     return Ok(agent_client_protocol::Handled::Yes);
                 }
                 if signals && super::claude_signals::deliver(&raw_state, raw_persistence.as_ref(), &raw_sinks, &raw_agent_id, &raw.0).await? {
@@ -896,8 +904,8 @@ pub(super) async fn drive_connection(
             agent_client_protocol::on_receive_notification!(),
         )
         .on_receive_notification(
-            async move |update: super::claude_status::AuthStatusUpdate, _cx| {
-                super::claude_status::deliver_auth(&auth_agent_id, &update);
+            async move |update: super::auth_status::AuthStatusUpdate, _cx| {
+                auth_watch.deliver(&update);
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),
@@ -1017,6 +1025,9 @@ pub(super) async fn drive_connection(
                             // Before the agent hears it: whoever runs the
                             // session may forbid even asking.
                             let session_id = SessionId::new(session_string);
+                            let refused_tool = (!decision.allowed).then(|| {
+                                crate::acp::oneshot::RefusedTool::new(decision.kind, crew_request.title)
+                            });
                             events::fan_out(
                                 &perm_sinks,
                                 Some(session_id.0.as_str()),
@@ -1026,6 +1037,7 @@ pub(super) async fn drive_connection(
                                     session_id: session_id.clone(),
                                     request_id: crew_request.request_id,
                                     answered_by: Some("host".to_string()),
+                                    refused_tool,
                                 },
                             );
                             decision.outcome
@@ -1274,11 +1286,12 @@ pub(super) async fn drive_connection(
                     }
                 };
                 let message = request.message.clone();
-                let (request_id, owned) = {
+                let (request_id, owned, async_delivery) = {
                     let mut state = elicit_state.lock();
                     let id = state.register_elicitation(session_string.clone(), responder);
                     let owned = super::child_requests::own(&mut state, &id, asker.as_deref(), ChildRequestKind::Elicitation);
-                    (id, owned)
+                    let open = owned.is_none() && super::outliving::keep_open(&mut state, &id, &request);
+                    (id, owned, open)
                 };
                 // Boundary log: counts/kinds only — field names/values and the
                 // message text are user-visible payload, never logged.
@@ -1298,6 +1311,7 @@ pub(super) async fn drive_connection(
                     url,
                     fields,
                     allow_other,
+                    async_delivery,
                 };
                 super::child_requests::fan_out(
                     &elicit_state,

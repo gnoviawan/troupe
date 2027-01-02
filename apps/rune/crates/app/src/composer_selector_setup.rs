@@ -604,7 +604,7 @@ impl State {
             .get(agent_id)
             .and_then(|a| a.get("authMethods"))
             .and_then(Value::as_array);
-        methods
+        let mut methods: Vec<AuthMethodView> = methods
             .into_iter()
             .flatten()
             .filter_map(|m| {
@@ -635,7 +635,9 @@ impl State {
                     kind: kind.to_owned(),
                 })
             })
-            .collect()
+            .collect();
+        crate::agent_auth::cancel::device_code_first(&mut methods, |m| m.id.as_str(), self.host_is_local());
+        methods
     }
 
     /// The advertised method `method_id` as the host sent it (a terminal method's `args` and
@@ -719,10 +721,10 @@ impl State {
             return Some(view);
         }
         let project = self.project_of(host);
-        let agent_id = self
-            .session.chat
-            .acp
-            .live_agent_for(config_id, cwd, project.as_deref())?;
+        let live = self.session.chat.acp.live_agent_for(config_id, cwd, project.as_deref());
+        // The host refused to start the agent: its account signs in outside the picker.
+        let account = live.is_none() && self.setup_offers_account_sign_in(host, config_id);
+        let agent_id = if account { String::new() } else { live? };
         // A login terminal this agent has open, possibly pressed from a surface that has since
         // closed, shows as running until its process exits.
         let signing_in_method = self
@@ -733,11 +735,22 @@ impl State {
             .filter(|sign| sign.config_id == config_id)
             .map(|sign| sign.method_id.clone())
             .or_else(|| self.agent_auth.login.method_of(&agent_id).map(str::to_owned));
+        let methods = if account {
+            vec![AuthMethodView {
+                id: ui::composer::selector::ACCOUNT_SIGN_IN.to_owned(),
+                name: "Sign in".to_owned(),
+                description: None,
+                kind: ui::composer::selector::ACCOUNT_KIND.to_owned(),
+            }]
+        } else {
+            self.auth_methods(&agent_id)
+        };
         Some(SignInView {
             config_id: config_id.to_owned(),
             agent_name: name.to_owned(),
-            methods: self.auth_methods(&agent_id),
+            methods,
             signing_in_method,
+            cancellable: self.selector_sign_in_cancellable(&agent_id, config_id),
             api_key_edit: &draft.selector_api_key,
             gateway_url_edit: &draft.selector_gateway_url,
             gateway_key_edit: &draft.selector_gateway_key,

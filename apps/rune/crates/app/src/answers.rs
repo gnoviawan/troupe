@@ -45,6 +45,7 @@ impl State {
         let title = match &answer {
             Answer::Permission { .. } => Some("Could not send the permission response. Try again."),
             Answer::Question { .. } => Some("Could not send your answer. Try again."),
+            Answer::Elicitation { pending, .. } if pending.async_delivery => Some("Could not send your answer. Try again."),
             Answer::Elicitation { .. } => None,
         };
         self.acp_step(Event::AnswerFailed(answer, e.message.clone(), Some(e.code.clone())));

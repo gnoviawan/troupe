@@ -150,6 +150,7 @@ impl State {
                 kind: ui::composer::selector::ACCOUNT_KIND.to_owned(),
             }],
             signing_in_method: None,
+            cancellable: false,
             api_key_edit: &draft.selector_api_key,
             gateway_url_edit: &draft.selector_gateway_url,
             gateway_key_edit: &draft.selector_gateway_key,

@@ -79,6 +79,7 @@ impl Announcer {
                     session_id,
                     request_id: id,
                     answered_by: None,
+                    refused_tool: None,
                 },
             ),
             ChildRequestKind::Question => events::fan_out(
@@ -273,7 +274,8 @@ impl DriverState {
 
     /// Whether the drain under way leaves `id` open.
     pub(super) fn spares(&self, id: &str) -> bool {
-        self.child_requests.sparing && self.child_requests.owners.contains_key(id)
+        (self.child_requests.sparing && self.child_requests.owners.contains_key(id))
+            || self.spares_question(id)
     }
 
     /// The drained requests `ids` ended unanswered.
@@ -436,7 +438,7 @@ impl DriverState {
         turn: EndedTurn,
     ) -> Vec<PendingElicitation> {
         self.sparing_children(session_id, turn, |state| {
-            state.finish_turn_elicitations(session_id)
+            state.end_turn_elicitations(session_id)
         })
     }
 }

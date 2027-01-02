@@ -229,6 +229,34 @@ impl AcpManager {
         }
     }
 
+    /// Give the fresh session `to` what `from` ran with. False when `from`
+    /// saved no options.
+    pub(super) async fn carry_saved(
+        &self,
+        agent_id: &AgentId,
+        from: &SessionId,
+        to: &SessionId,
+        outcome: &mut SessionReopenOutcome,
+    ) -> bool {
+        let Some(controls) = self.controls_of(from).await.ok().flatten() else {
+            return false;
+        };
+        let mode = saved_mode(&controls);
+        let options = match controls.config_options {
+            Some(Value::Array(options)) => options,
+            _ => Vec::new(),
+        };
+        let any = !options.is_empty();
+        let saved = Saved {
+            restoring: Some(self.begin_restoring(agent_id, to)),
+            options,
+            mode,
+            initial: InitialOptions::none(),
+        };
+        self.restore_saved(agent_id, to, saved, outcome).await;
+        any
+    }
+
     async fn restore_mode(
         &self,
         agent_id: &AgentId,

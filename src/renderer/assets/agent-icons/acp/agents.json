@@ -229,11 +229,11 @@
   {
     "id": "codex-acp",
     "name": "Codex",
-    "version": "2.16.1",
+    "version": "2.18.0",
     "description": "ACP adapter for OpenAI's coding assistant",
     "distribution": {
       "npx": {
-        "package": "@agentclientprotocol/codex-acp@2.16.1"
+        "package": "@agentclientprotocol/codex-acp@2.18.0"
       }
     }
   },

@@ -68,6 +68,7 @@ mod diff_stat;
 mod fork;
 mod imported;
 mod jsonl;
+mod lineage;
 mod mcp_list;
 mod model;
 mod normalize;

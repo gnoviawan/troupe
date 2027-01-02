@@ -1,6 +1,6 @@
 //! Codex Account usage: a cached read of each Account's plan windows through
 //! `codex app-server` on stdio. The child runs with that Account's
-//! `CODEX_HOME`. `OPENAI_API_KEY` and `CODEX_ACCESS_TOKEN` are removed, so an
+//! `CODEX_HOME`. The credentials in `STRIPPED_CREDENTIALS` are removed, so an
 //! API key on the host is not treated as the ChatGPT login. Troupe never
 //! reads or logs a token, and it never logs an Account id.
 
@@ -15,6 +15,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
 use super::{CodexAgentService, CodexLaunchAuth};
+use crate::acp::codex_accounts::quota::{extras_from_quota, merge_live};
 use crate::acp::codex_accounts::usage::{
     usage_from_verdict, verdict_from_rpc_error, windows_from_quota, CodexAccountUsage,
     CodexUsageStatus, CodexUsageWindow, ProbeVerdict,
@@ -27,9 +28,6 @@ const USAGE_MAX_AGE: Duration = Duration::from_secs(5 * 60);
 /// A forced refresh still reuses a read this young.
 const USAGE_MIN_AGE: Duration = Duration::from_secs(60);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(30);
-
-const OPENAI_API_KEY_ENV: &str = "OPENAI_API_KEY";
-const CODEX_ACCESS_TOKEN_ENV: &str = "CODEX_ACCESS_TOKEN";
 
 /// Runs the usage probe for one Codex home (`None` = the host's own) and
 /// returns the verdict. The home directory must already exist.
@@ -55,6 +53,12 @@ impl CodexUsageProbe for SystemCodexUsageProbe {
 pub(super) struct CachedUsage {
     usage: CodexAccountUsage,
     attempted_at: i64,
+}
+
+impl CachedUsage {
+    pub(super) fn usage(&self) -> CodexAccountUsage {
+        self.usage.clone()
+    }
 }
 
 /// Latest read per Account id. Shared with in-flight probes so a cancelled
@@ -208,6 +212,8 @@ impl super::CodexAgentService {
         match auth {
             CodexLaunchAuth::Account(account_id) => {
                 agents.insert(agent_id.clone(), account_id.clone());
+                drop(agents);
+                self.apply_early_login(agent_id, account_id);
             }
             _ => {
                 agents.remove(agent_id);
@@ -216,7 +222,8 @@ impl super::CodexAgentService {
     }
 
     pub(crate) fn forget_live_agent(&self, agent_id: &AgentId) {
-        self.live_agents.lock().remove(agent_id);
+        let account_id = self.live_agents.lock().remove(agent_id);
+        self.forget_live_login(agent_id, account_id.as_deref());
     }
 
     /// Take the quota a running agent reported. Returns the Account's usage
@@ -231,9 +238,16 @@ impl super::CodexAgentService {
         let mut cache = self.usage_cache.lock();
         let previous = cache.get(&account_id).map(|entry| &entry.usage);
         let plan = previous.and_then(|usage| usage.plan_type.as_deref());
-        let windows = windows_from_quota(params, plan);
+        let mut windows = windows_from_quota(params, plan);
+        let live = extras_from_quota(params);
         if windows.is_empty() {
-            return None;
+            // A report of credits alone updates the windows already known.
+            match previous {
+                Some(usage) if usage.status == CodexUsageStatus::Ok && live.credits.is_some() => {
+                    windows.clone_from(&usage.windows);
+                }
+                _ => return None,
+            }
         }
         // Read under the lock and never before the read it replaces: clients keep
         // the newest of two reports by this time.
@@ -251,7 +265,13 @@ impl super::CodexAgentService {
                     .unwrap_or(window)
             })
             .collect();
-        if windows == known {
+        let same_windows = windows == known;
+        let extras = merge_live(previous, live, same_windows);
+        if same_windows
+            && previous.is_some_and(|usage| {
+                usage.pool_state == extras.pool_state && usage.credits == extras.credits
+            })
+        {
             return None;
         }
         let usage = CodexAccountUsage {
@@ -261,6 +281,8 @@ impl super::CodexAgentService {
             windows,
             checked_at: now,
             message: None,
+            pool_state: extras.pool_state,
+            credits: extras.credits,
         };
         cache.insert(
             account_id,
@@ -313,11 +335,12 @@ impl super::CodexAgentService {
     }
 }
 
-/// Keep a good read when a later probe cannot reach Codex. A signed-out read
+/// Keep a good read when a later probe cannot reach Codex, until that read is
+/// stale ([`super::usage_keep::still_good`]). A signed-out read
 /// replaces it: the login is gone. A result older than the cached read is
 /// dropped, so a slow probe cannot overwrite a newer one. A failed attempt
 /// still moves `attempted_at`, which is the 60-second probe interval.
-fn remember(cache: &mut HashMap<String, CachedUsage>, usage: CodexAccountUsage) {
+pub(super) fn remember(cache: &mut HashMap<String, CachedUsage>, usage: CodexAccountUsage) {
     let attempt = usage.checked_at;
     if let Some(prev) = cache.get_mut(&usage.account_id) {
         if attempt < prev.usage.checked_at {
@@ -328,8 +351,11 @@ fn remember(cache: &mut HashMap<String, CachedUsage>, usage: CodexAccountUsage) 
             CodexUsageStatus::Unavailable | CodexUsageStatus::Error
         );
         if failed && prev.usage.status == CodexUsageStatus::Ok {
-            prev.attempted_at = prev.attempted_at.max(attempt);
-            return;
+            if super::usage_keep::still_good(&prev.usage, &usage) {
+                prev.attempted_at = prev.attempted_at.max(attempt);
+                return;
+            }
+            log::info!("[codex-accounts] dropped a stale usage read after a failed probe");
         }
         *prev = CachedUsage {
             usage,
@@ -385,12 +411,11 @@ pub(crate) async fn probe_app_server(
         .args(prepend_args)
         .arg("app-server")
         .env("CODEX_HOME", home)
-        .env_remove(OPENAI_API_KEY_ENV)
-        .env_remove(CODEX_ACCESS_TOKEN_ENV)
         .kill_on_drop(true)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    super::credentials::strip_command(command.as_std_mut());
     let mut path_env = HashMap::new();
     crate::pty::env_refresh::apply_fresh_path(&mut path_env);
     if let Some(path) = path_env

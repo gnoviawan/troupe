@@ -39,8 +39,10 @@ mod commands;
 mod inherited_approval;
 mod drained;
 mod mode_switches;
+mod outliving;
 mod quota_hits;
 mod reopening;
+pub(crate) mod session_ext;
 pub(crate) mod replay_import;
 mod sign_in;
 mod subagents;
@@ -131,6 +133,8 @@ pub(crate) struct DriverState {
     /// Structured questions (issue #411) keyed by a globally-unique question id.
     pending_questions: HashMap<String, PendingQuestion>,
     pending_elicitations: HashMap<String, PendingElicitation>,
+    /// Which pending requests outlive their turn.
+    outliving: outliving::Outliving,
     /// Canonicalized workspace root per active session, used to sandbox `fs`
     /// reads/writes to the session's `cwd`.
     session_roots: HashMap<String, PathBuf>,
@@ -237,6 +241,7 @@ pub(crate) struct DriverState {
     held_reopens: HashMap<String, usize>,
     /// What each agent session knows of Troupe's contract (`briefings`).
     told: HashMap<String, crate::acp::host_mcp::contract::Told>,
+    session_ext: session_ext::SessionExtState,
 }
 
 /// State of one session's replay window: how many reopens are in flight and
@@ -735,6 +740,7 @@ impl DriverState {
         self.session_roots.remove(session_id);
         self.ask_rules.remove(session_id);
         self.told.remove(session_id);
+        self.session_ext.forget(session_id);
         self.ephemeral_sessions.remove(session_id);
         self.model_config_ids.remove(session_id);
         self.legacy_models.remove(session_id);
@@ -1163,7 +1169,7 @@ impl DriverState {
             active_turns: self.active_turns.len(),
             pending_permissions: self.pending_permissions.len(),
             pending_questions: self.pending_questions.len(),
-            pending_elicitations: self.pending_elicitations.len()
+            pending_elicitations: self.blocking_elicitations()
                 + usize::from(self.sign_in.is_pending()),
             running_terminals,
             running_subagents: self.subagents.running_count(),

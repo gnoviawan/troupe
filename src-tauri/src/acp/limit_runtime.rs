@@ -255,6 +255,14 @@ pub(crate) async fn reopen(
     let Err(resume_error) = resumed else {
         return Ok(());
     };
+    if crate::acp::manager::is_final_refusal(&resume_error) {
+        log::info!(
+            "[{label}] resuming chat {} was refused for good ({}); not loading it",
+            redact_session_id(&session_id.0),
+            scrub(&resume_error, session_id)
+        );
+        return Err(resume_error);
+    }
     log::info!(
         "[{label}] resuming chat {} failed ({}); loading it instead",
         redact_session_id(&session_id.0),

@@ -50,6 +50,10 @@ impl State {
     }
 
     pub(crate) fn account_removal_begins(&mut self, target: &Target) {
+        // The host stops a Codex Account's agents before it answers.
+        if target.provider == Provider::Codex {
+            return self.codex_removal_begins(target);
+        }
         let Some(snapshot) = self.account_group(target.provider).snapshot.clone() else {
             self.session.composer.account_chips.lifecycle.removal = None;
             return;
@@ -71,6 +75,9 @@ impl State {
     }
 
     pub(crate) fn account_removed(&mut self, target: &Target, reply: Option<&Value>) {
+        if target.provider == Provider::Codex {
+            return self.codex_removed(target, reply);
+        }
         let provider = target.provider;
         let config = chip::config_for(provider);
         let before = self.session.composer.account_chips.lifecycle.removal.take().filter(|r| r.provider == provider && r.account == target.id);
