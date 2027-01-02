@@ -132,10 +132,18 @@ const readBy = (names) =>
 
 /** Waits until the message with `words` says `reacted` to who hears it read. */
 async function reactedOn(words, reacted, timeoutMs = 30_000) {
-  const row = (await talk()).find((one) => one.who === null && one.words.includes(words))
-  if (!row) throw new Error(`no message with “${words}” is in the talk`)
-  const pills = { key: `crew-group-message-${row.id}` }
-  await pollWithin(`“${reacted}”`, pills, { contains: reacted }, timeoutMs)
+  for (const end = Date.now() + timeoutMs; ; await sleep(150)) {
+    const elements = await tree()
+    const mine = elements
+      .filter((el) => el.key?.startsWith('crew-group-message-'))
+      .map((row) => elements.filter((el) => el.path.startsWith(`${row.path}/`)))
+      .find((inside) => inside.some((el) => visible(el.text).includes(words)))
+    if (mine && findElement(mine, { contains: reacted })) return
+    if (Date.now() >= end)
+      throw new Error(
+        `timed out waiting for “${reacted}” on “${words}”; ${mine ? 'it stands there without' : 'it is not in the talk'}`
+      )
+  }
 }
 
 /** Waits until `words` stand in the line of who is at work, and that line under everything else. */
