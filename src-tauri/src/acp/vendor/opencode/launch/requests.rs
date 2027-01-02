@@ -33,7 +33,7 @@ fn is_question(schema: &Value) -> bool {
 }
 
 impl Gate {
-    pub(super) fn request(
+    pub(super) fn guard(
         &mut self,
         ctx: &mut Ctx,
         out: &mut Out,

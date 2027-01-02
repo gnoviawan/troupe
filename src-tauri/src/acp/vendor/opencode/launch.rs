@@ -564,6 +564,10 @@ fn object_params(frame: &mut Value) -> &mut Map<String, Value> {
 }
 
 impl Stage for Gate {
+    fn request(&mut self, ctx: &mut Ctx, out: &mut Out, method: &str, frame: Value) -> Option<Value> {
+        self.guard(ctx, out, method, frame)
+    }
+
     fn sent_init(&mut self, params: &Value) {
         self.init = Some(params.clone());
     }
