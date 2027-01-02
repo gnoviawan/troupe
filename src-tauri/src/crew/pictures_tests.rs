@@ -192,6 +192,25 @@ fn a_picture_goes_a_week_after_nobody_uses_it() {
 }
 
 #[test]
+fn a_picture_begins_its_week_before_the_record_lets_go_of_it() {
+    let (dir, store) = a_store();
+    let old = add(&store, 1);
+    store.upsert_member(sent(Some(json!(old))), None).unwrap();
+    let file = store.pictures.folder.join(&old);
+    let open = fs::File::options().write(true).open(&file).unwrap();
+    open.set_modified(SystemTime::now() - 30 * DAY).unwrap();
+
+    // The record cannot land, which is as far as a crash right before it gets.
+    let record = dir.path().join(crate::crew::store::FILE_NAME);
+    fs::remove_file(&record).unwrap();
+    fs::create_dir(&record).unwrap();
+    assert!(store.upsert_member(sent(Some(json!(null))), None).is_err());
+
+    let age = fs::metadata(&file).unwrap().modified().unwrap().elapsed();
+    assert!(age.unwrap() < DAY);
+}
+
+#[test]
 fn who_left_keeps_the_picture_in_the_chats_that_stay() {
     let (_dir, store) = a_store();
     let mark = add(&store, 1);

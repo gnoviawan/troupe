@@ -169,8 +169,8 @@ impl Pictures {
         file.set_modified(SystemTime::now())
     }
 
-    /// The record goes from `before` to `now`: what it does not use any more
-    /// begins its time.
+    /// The record is about to go from `before` to `now`: what it will not use
+    /// any more begins its time.
     pub(super) fn follow(&self, before: &CrewState, now: &CrewState) {
         for mark in used(before).difference(&used(now)) {
             match self.touch(mark) {

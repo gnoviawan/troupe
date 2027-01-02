@@ -236,7 +236,6 @@ impl CrewStore {
     /// Store `next` as the record and derive the chat index from it. Call
     /// with the writer lock held.
     fn store_state(&self, next: CrewState) {
-        self.pictures.follow(&self.state(), &next);
         self.chats.lock().follow(&next);
         *self.state.lock() = next;
     }
@@ -315,6 +314,9 @@ impl CrewStore {
         if next == *self.state.lock() {
             return Ok((false, None));
         }
+        // First: a crash after the record landed must not leave a picture that
+        // begins its time with the age it has.
+        self.pictures.follow(&self.state(), &next);
         let durability = persist(&self.path, &next)?;
         self.store_state(next);
         Ok(match durability {
