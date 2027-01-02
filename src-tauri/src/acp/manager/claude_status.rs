@@ -86,6 +86,9 @@ enum Binding {
 
 struct State {
     binding: Binding,
+    /// The host spawned the agent for itself: no client and no supervisor
+    /// reads its session events.
+    private: bool,
     auth: Option<LiveAuth>,
     /// The limit each session's turn reported so far.
     sent: HashMap<String, ClaudeRateLimit>,
@@ -125,6 +128,7 @@ pub(super) fn attach(
         sinks: sinks.to_vec(),
         state: Mutex::new(State {
             binding: Binding::Waiting(Vec::new()),
+            private: false,
             auth: None,
             sent: HashMap::new(),
         }),
@@ -163,6 +167,14 @@ pub(super) fn bind(agent_id: &AgentId, auth: &ClaudeLaunchAuth) {
     for report in waiting {
         link.take(&mut state, report);
     }
+}
+
+/// [`bind`] for an agent the host spawned for itself.
+pub(super) fn bind_private(agent_id: &AgentId, auth: &ClaudeLaunchAuth) {
+    if let Some(link) = link(agent_id) {
+        link.state.lock().private = true;
+    }
+    bind(agent_id, auth);
 }
 
 pub(super) fn deliver_quota(agent_id: &AgentId, params: &Value) {
@@ -253,7 +265,13 @@ pub(super) fn turn_ended(
     let Some(link) = link(agent_id) else {
         return;
     };
-    let sent = link.state.lock().sent.remove(&session_id.0);
+    let sent = {
+        let mut state = link.state.lock();
+        if state.private {
+            return;
+        }
+        state.sent.remove(&session_id.0)
+    };
     let Some(limit) = error.and_then(|e| limit_of_error(e.code, e.data.as_ref())) else {
         return;
     };

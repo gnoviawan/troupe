@@ -120,7 +120,6 @@ pub fn model_scoped_windows(rate_limits: &Value) -> Vec<ClaudeUsageWindow> {
                 row.get("resets_at")
                     .and_then(Value::as_str)
                     .map(str::to_string),
-                None,
             ))
         })
         .collect()

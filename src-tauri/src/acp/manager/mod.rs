@@ -1265,7 +1265,7 @@ impl AcpManager {
             .await?;
         // It spends the same Account's limits as a chat's own agent.
         self.codex_agent.note_live_agent(&outcome.agent_id, &codex);
-        claude_status::bind(&outcome.agent_id, &claude);
+        claude_status::bind_private(&outcome.agent_id, &claude);
         Ok(outcome)
     }
 

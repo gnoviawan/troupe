@@ -139,3 +139,16 @@ fn a_limit_seen_outside_a_turn_does_not_hide_the_next_error() {
     assert_eq!(events[0].1["used"], 0);
     assert_eq!(events[0].1["limitReached"]["kind"], "five_hour");
 }
+
+#[test]
+fn a_private_agents_error_adds_no_usage_update() {
+    let (agent, _guard, recorder, sinks) = attached();
+    bind_private(&agent, &ClaudeLaunchAuth::Account("ab12".into()));
+    let error = events::AcpErrorDetail::from(agent_client_protocol::Error::internal_error().data(
+        json!({ "errorKind": "rate_limit", "rateLimit": { "status": "rejected" } }),
+    ));
+    turn_ended(&sinks, &agent, &SessionId("s1".into()), Some(&error));
+    assert!(recorder.0.lock().is_empty());
+    deliver_quota(&agent, &quota());
+    assert_eq!(recorder.0.lock().len(), 1, "its quota still counts");
+}
