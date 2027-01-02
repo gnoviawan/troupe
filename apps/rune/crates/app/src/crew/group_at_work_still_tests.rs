@@ -118,7 +118,7 @@ fn the_keyboard_waits_for_no_button() {
         changes(&mut rt, change);
         rt.update(|_, tx| tx.focus(button, true));
         rt.frame(0.016);
-        rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+        rt.key(KeyEvent { key: Key::Text(" ".into()), mods: Mods::default() });
         rt.frame(0.016);
         assert_eq!(stop_of(&rt).len(), 1, "{button}");
     }
