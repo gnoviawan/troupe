@@ -385,7 +385,8 @@ impl State {
         let Some(own) = self.open_face() else { return false };
         let reads = std::mem::take(&mut *own.reads.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
         let mut changed = false;
-        for (_, opened) in reads.into_iter().filter(|(number, _)| *number == own.opened) {
+        let last = own.opened;
+        for (_, opened) in reads.into_iter().filter(|(number, _)| *number == last) {
             match opened {
                 Ok(pixels) => own.show(pixels),
                 Err(problem) => own.problem = Some(problem),
