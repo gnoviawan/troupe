@@ -5470,6 +5470,7 @@ dependencies = [
  "jpeg-decoder",
  "js-sys",
  "log",
+ "memchr",
  "model",
  "openui-lang",
  "pollster",

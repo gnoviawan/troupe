@@ -30,7 +30,7 @@ const GAP: f32 = 8.0;
 
 /// True when `src` holds a gallery, so the reply draws a strip instead of one Markdown.
 pub(super) fn has_strip(src: &str) -> bool {
-    split(src)
+    src.contains("![") && split(src)
         .iter()
         .any(|piece| matches!(piece, Piece::Gallery(_)))
 }

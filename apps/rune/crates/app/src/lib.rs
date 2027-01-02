@@ -1275,6 +1275,7 @@ fn poll(state: &mut State, now: f64, tx: &mut Tx) -> bool {
     state.launcher_warm();
     state.selector_rejected_tick();
     state.link_previews_tick();
+    ui::markdown::release_idle(now);
     state.custom_icons_tick();
     changed |= state.project_icon_inbox_tick();
     state.project_icons_tick();
