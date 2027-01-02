@@ -30,6 +30,7 @@ pub(super) fn run_agent(
     sessions: SubagentSessions,
 ) {
     warn_if_pidfd_reaper();
+    let _claude_status = super::claude_status::Attached::of(&agent_id);
     // True once `initialize` succeeded and the agent was surfaced to the
     // renderer via `acp:agent_spawned`. We only emit disconnect/error events
     // for agents the renderer actually saw (L4/F5).
@@ -514,6 +515,7 @@ pub(super) async fn handle_session_notification(
         );
         return Ok(());
     }
+    super::claude_status::note_update(agent_id, &notification, |s| state.lock().is_turn_active(s));
     client::emit_session_update(sinks, agent_id, notification);
     Ok(())
 }
@@ -725,6 +727,7 @@ pub(super) async fn drive_connection(
     let elicit_state = driver_state.clone();
     let quota_sinks = sinks.clone();
     let quota_agent_id = agent_id.clone();
+    let auth_agent_id = agent_id.clone();
     let complete_sinks = sinks.clone();
     let complete_agent_id = agent_id.clone();
     let complete_state = driver_state.clone();
@@ -832,6 +835,14 @@ pub(super) async fn drive_connection(
         .on_receive_notification(
             async move |update: super::quota::QuotaStatusUpdate, _cx| {
                 super::quota::deliver_quota(&codex_agent, &quota_sinks, &quota_agent_id, &update);
+                super::claude_status::deliver_quota(&quota_agent_id, &update.0);
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_notification(
+            async move |update: super::claude_status::AuthStatusUpdate, _cx| {
+                super::claude_status::deliver_auth(&auth_agent_id, &update);
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),

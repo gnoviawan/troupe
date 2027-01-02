@@ -363,6 +363,8 @@ mod launcher_saved_picks;
 mod limits;
 #[cfg(test)]
 mod limits_tests;
+#[cfg(test)]
+mod settings_accounts_live_tests;
 mod look;
 mod mcp_card;
 #[cfg(test)]

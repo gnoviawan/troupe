@@ -67,6 +67,9 @@ mod launch_failed_tests;
 pub mod launch_failed;
 mod launcher_options;
 pub mod limit_follow;
+mod claude_limit;
+#[cfg(test)]
+mod claude_limit_tests;
 pub mod mcp;
 mod mcp_install;
 mod mcp_oauth;

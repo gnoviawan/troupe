@@ -993,7 +993,7 @@ impl State {
                 watch: WsWatchName::Agents,
                 mut delta,
                 ..
-            } if delta["event"] == "codex_usage_update" => self.codex_usage_pushed(delta["payload"].take()),
+            } if crate::settings_accounts::live::is_usage_push(&delta) => self.usage_pushed(delta),
             Output::WatchDelta {
                 watch: WsWatchName::Agents,
                 delta,

@@ -131,6 +131,10 @@ wire_enum! {
         // `{ usage: CodexAccountUsage }`: a running Codex agent reported new
         // plan limits.
         CodexUsageUpdate = "codex_usage_update",
+        // `{ usage: ClaudeAccountUsage }`: a running Claude agent reported new
+        // plan limits. `{ invalidated: accountId }`: it lost its login and the
+        // host dropped that Account's usage.
+        ClaudeUsageUpdate = "claude_usage_update",
         AutomationChanged = "automation_changed",
         AutomationResync = "automation_resync",
     }

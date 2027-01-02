@@ -767,6 +767,10 @@ impl State {
             return;
         }
         let prev = self.session_usage.get(&event.session_id);
+        let reported_limit = reported_limit.map(|limit| {
+            super::claude_limit::merged(prev.and_then(|p| p.rate_limit.as_ref()), limit, env.now)
+        });
+        let selected = selected.map(|limit| reported_limit.clone().unwrap_or(limit));
         let next = match reported_limit {
             Some(limit) if !reports_tokens => {
                 let base = prev.cloned().unwrap_or(Usage {

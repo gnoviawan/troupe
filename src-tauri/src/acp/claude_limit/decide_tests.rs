@@ -14,7 +14,7 @@ fn at(secs: u64) -> SystemTime {
 
 #[test]
 fn ranking_keeps_ready_accounts_with_room_least_used_first() {
-    let cases: [(&str, Vec<Candidate>, Vec<&str>); 5] = [
+    let cases: [(&str, Vec<Candidate>, Vec<&str>); 6] = [
         (
             "least used first",
             vec![
@@ -25,9 +25,18 @@ fn ranking_keeps_ready_accounts_with_room_least_used_first() {
             vec!["b", "c", "a"],
         ),
         (
-            "an unknown usage counts as unused",
-            vec![candidate("a", true, Some(5.0)), candidate("b", true, None)],
-            vec!["b", "a"],
+            "an unknown usage comes after a known one",
+            vec![
+                candidate("a", true, None),
+                candidate("b", true, Some(95.0)),
+                candidate("c", true, None),
+            ],
+            vec!["b", "a", "c"],
+        ),
+        (
+            "an unknown usage still has room beside a full account",
+            vec![candidate("a", true, Some(100.0)), candidate("b", true, None)],
+            vec!["b"],
         ),
         (
             "a full account has no room",
