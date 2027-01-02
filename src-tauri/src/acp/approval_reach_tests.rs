@@ -241,26 +241,30 @@ fn the_best_asking_mode_lets_the_agent_act_once_the_user_agrees() {
         assert_eq!(listed_asking_mode(agent), Some(mode), "{agent}");
         assert_eq!(rating(agent, mode).map(|r| r.read_only), Some(read_only), "{agent}");
     }
-    for agent in ["opencode", "opencode-v2", "github-copilot-cli", "someone"] {
+    for agent in [OPENCODE_UNGUARDED, "github-copilot-cli", "someone"] {
         assert_eq!(listed_asking_mode(agent), None, "{agent}");
     }
 }
 
-/// Without settings of the user, every OpenCode mode runs commands unasked:
-/// `plan` refuses edits only.
+/// Without settings of the user, every OpenCode mode of its own runs commands
+/// unasked: `plan` refuses edits only. Only the mode Troupe adds asks.
 #[test]
-fn opencode_has_no_mode_that_asks() {
+fn opencode_asks_only_in_the_mode_troupe_adds() {
     for agent in ["opencode", "acp-registry:opencode-v2"] {
-        // The last two are made by a user: OpenCode lets those run commands too.
-        for mode in ["build", "plan", "review", "ask"] {
+        assert_eq!(rating(agent, "troupe-ask"), Some(acts(ASKS)), "{agent}");
+        // The last three are made by a user: OpenCode lets those run commands too.
+        for mode in ["build", "plan", "review", "ask", "Troupe_Ask"] {
             assert_eq!(rating(agent, mode), Some(acts(NEVER_ASKS)), "{agent} {mode}");
             assert_eq!(mode_reach_on(agent, mode), NEVER_ASKS, "{agent} {mode}");
             // An ordinary chat starts in one of them, so a device that may not
             // approve may switch between them.
             assert!(!mode_asks_less(None, agent, start_baseline(agent), mode), "{agent} {mode}");
         }
-        assert_eq!(unset_mode(agent), Some("build"), "{agent}");
+        assert_eq!(unset_mode(agent), Some("troupe-ask"), "{agent}");
     }
+    assert_eq!(rating(OPENCODE_UNGUARDED, "troupe-ask"), Some(acts(NEVER_ASKS)));
+    assert_eq!(unset_mode(OPENCODE_UNGUARDED), Some("build"));
+    assert_eq!(start_reach(OPENCODE_UNGUARDED), Some(NEVER_ASKS));
     // Copilot may ask; the host does not know.
     assert_eq!(unset_mode("github-copilot-cli"), None);
 
@@ -354,4 +358,28 @@ fn a_chat_may_go_to_the_mode_its_member_has_anyway() {
     assert!(!less(PARTLY, "acceptEdits"));
     assert!(less(PARTLY, "auto"));
     assert!(less(ASKS, "acceptEdits"));
+}
+
+#[test]
+fn a_custom_entry_that_runs_opencode_is_judged_as_opencode() {
+    let config = |id: &str, command: &str| crate::acp::config::AgentConfig {
+        config_id: Some(id.into()),
+        name: "Mine".into(),
+        command: command.into(),
+        args: vec!["acp".into()],
+        env: Default::default(),
+        allow_terminal: false,
+    };
+    assert_eq!(rating("custom-reach-1", "plan").map(|r| r.reach), Some(ASKS));
+    learn_config(&config("custom-reach-1", "/opt/bin/opencode"));
+    assert_eq!(rating("custom-reach-1", "plan"), Some(acts(NEVER_ASKS)));
+    learn_agent("reach-live-2", &config("custom-reach-2", "/opt/wrapper"), Some("OpenCode"));
+    assert!(runs_opencode("reach-live-2"));
+    assert_eq!(registry_id("custom-reach-2"), "opencode");
+    forget_agent("reach-live-2");
+    assert!(!runs_opencode("reach-live-2"));
+    learn_agent("reach-live-3", &config("custom-reach-3", "/opt/other"), Some("Other"));
+    assert_eq!(registry_id("custom-reach-3"), "custom-reach-3");
+    learn_config(&config("acp-registry:codex-acp", "opencode"));
+    assert_eq!(registry_id("acp-registry:codex-acp"), "codex-acp");
 }

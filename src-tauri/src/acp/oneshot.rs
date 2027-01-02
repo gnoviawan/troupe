@@ -135,6 +135,8 @@ impl OneShotSession {
         } = request;
         let agent_name = config.name.clone();
         let collector = Arc::new(ReplyCollector::default());
+        let mut config = config;
+        let _plan = opencode::plan(&mut config, &cwd, &tools, &mcp_servers);
         let spawned = manager
             .spawn_private(
                 config,
@@ -152,6 +154,7 @@ impl OneShotSession {
             manager: manager.clone(),
             agent_id: spawned.agent_id,
         };
+        let confined = opencode::check(&agent.agent_id, &spawned.capabilities)?;
         let (mcp_servers, skipped) = usable_mcp_servers(&spawned.capabilities, mcp_servers);
         if !skipped.is_empty() {
             log::info!(
@@ -187,7 +190,11 @@ impl OneShotSession {
             })?;
         let session_id = created.session_id;
         let _ = collector.session_id.set(session_id.0.clone());
-        ensure_asking_mode(manager, &agent.agent_id, &session_id, created.modes).await?;
+        if confined {
+            opencode::ensure(&agent.agent_id, &session_id, created.modes.as_ref())?;
+        } else {
+            ensure_asking_mode(manager, &agent.agent_id, &session_id, created.modes).await?;
+        }
         if let Some(model) = &model {
             select_model(manager, &agent.agent_id, &session_id, created.models, model).await?;
         }
@@ -551,6 +558,9 @@ impl EventSink for ReplyCollector {
         }
     }
 }
+
+#[path = "oneshot_opencode.rs"]
+mod opencode;
 
 #[cfg(test)]
 #[path = "oneshot_tests.rs"]

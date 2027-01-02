@@ -115,6 +115,7 @@ impl AgentRegistry {
         let read = load(&path, &mut backed_up);
         let loaded = read.is_some();
         let agents = read.unwrap_or_default();
+        agents.agents.values().for_each(crate::acp::approval_reach::learn_config);
         log::info!("[Automation] known agents loaded: {}", agents.agents.len());
         Self {
             path: Some(path),
@@ -136,6 +137,7 @@ impl AgentRegistry {
         // newer one.
         let mut agents = self.agents.lock();
         if let Some(loaded) = load(path, &mut self.backed_up.lock()) {
+            loaded.agents.values().for_each(crate::acp::approval_reach::learn_config);
             *agents = loaded;
         }
     }
@@ -191,6 +193,7 @@ impl AgentRegistry {
     }
 
     fn save(&self, known: &mut Known, key: String, config: &AgentConfig, scoped: ScopedEnv) {
+        crate::acp::approval_reach::learn_config(config);
         let unchanged = known.agents.get(&key).is_some_and(|held| {
             serde_json::to_value(held).ok() == serde_json::to_value(config).ok()
         }) && known.scoped.same_content(&scoped);

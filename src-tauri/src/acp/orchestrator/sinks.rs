@@ -87,6 +87,15 @@ impl RunWatcher {
 impl EventSink for RunWatcher {
     fn emit(&self, event: &AcpEvent) {
         match event.type_ {
+            // A form of OpenCode that stays with the user holds the run as an
+            // approval does.
+            events::EVENT_ELICITATION_REQUEST
+                if event.payload["agentId"]
+                    .as_str()
+                    .is_some_and(crate::acp::approval_reach::runs_opencode) =>
+            {
+                self.engine.note_permission(&self.run, true);
+            }
             events::EVENT_PERMISSION_REQUEST => {
                 self.engine.note_permission(&self.run, true);
             }

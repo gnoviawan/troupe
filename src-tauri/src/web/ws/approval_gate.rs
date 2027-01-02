@@ -20,7 +20,11 @@ struct ChatState {
 async fn chat_state(env: &HandlerEnv, payload: &Value) -> ChatState {
     let agent = payload["agentId"]
         .as_str()
-        .and_then(|agent| env.acp.agent_config_id(&crate::acp::AgentId(agent.to_string())))
+        .and_then(|agent| {
+            let agent = crate::acp::AgentId(agent.to_string());
+            let known = env.acp.opencode_kind(&agent).map(str::to_string);
+            known.or_else(|| env.acp.agent_config_id(&agent))
+        })
         .unwrap_or_default();
     let controls = match (env.acp.persistence(), payload["sessionId"].as_str()) {
         (Some(persistence), Some(session)) => persistence.session_controls(session).await,

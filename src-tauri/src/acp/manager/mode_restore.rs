@@ -148,6 +148,9 @@ impl AcpManager {
         if claude {
             return "claude-acp".to_string();
         }
+        if let Some(kind) = self.opencode_kind(agent_id) {
+            return kind.to_string();
+        }
         self.agent_config_id(agent_id).unwrap_or_default()
     }
 

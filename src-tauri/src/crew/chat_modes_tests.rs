@@ -503,3 +503,14 @@ fn a_chat_is_owed_a_new_choice_or_the_mode_it_had() {
     assert_eq!(settled.owed(Some("auto")), None);
     assert_eq!(settled.owed(None), some("plan"));
 }
+
+#[test]
+fn a_member_on_opencode_gets_the_asking_mode_troupe_adds() {
+    let chat = modes("opencode", "build", &["build", "plan", "troupe-ask"]);
+    for chosen in [None, Some("build"), Some("plan")] {
+        for needs in [ASK, Needs::AskingGroup] {
+            let decision = decide(&chat, chosen, None, needs, true).unwrap();
+            assert_eq!(decision.mode.as_deref(), Some("troupe-ask"), "{chosen:?}");
+        }
+    }
+}
