@@ -592,6 +592,27 @@ fn durable_plan_entries(tool: &serde_json::Map<String, Value>) -> Option<Value> 
 
 /// A plan/todo tool call. The renderer hides these from the transcript.
 pub(crate) fn is_plan_tool(tool: &serde_json::Map<String, Value>) -> bool {
+    tool_call_names(tool)
+        .iter()
+        .any(|name| is_plan_tool_name(name))
+}
+
+/// A call with which an agent only gets itself ready: it writes its plan, names the
+/// chat, or looks for the tool it needs. Every chat is told to do so
+/// (`host_mcp::contract`), so it is no work on what was asked.
+pub(crate) fn is_upkeep_tool(tool: &serde_json::Map<String, Value>) -> bool {
+    let is_upkeep = |name: &&str| {
+        is_plan_tool_name(name)
+            || matches!(
+                plan_tool_leaf(name).as_str(),
+                "set_session_title" | "toolsearch" | "tool_search"
+            )
+    };
+    tool_call_names(tool).iter().any(is_upkeep)
+}
+
+/// Everything that a call says its tool is called.
+fn tool_call_names(tool: &serde_json::Map<String, Value>) -> Vec<&str> {
     let mut names = Vec::new();
     if let Some(title) = tool.get("title").and_then(Value::as_str) {
         names.push(title);
@@ -618,7 +639,7 @@ pub(crate) fn is_plan_tool(tool: &serde_json::Map<String, Value>) -> bool {
     {
         names.push(name);
     }
-    names.iter().any(|name| is_plan_tool_name(name))
+    names
 }
 
 pub(crate) fn normalize_durable_payload(type_: &str, payload: &Value) -> Value {

@@ -143,6 +143,12 @@ impl State {
         since.is_some_and(|at| is_over(*at, now)) && stood.places.stands_since(list, id).is_none_or(|at| is_over(at, now))
     }
 
+    /// The same for a button that is on no card (`card_places::waits_to_stand`).
+    pub(super) fn crew_button_settled(&self, list: &str, id: &str, now: f64) -> bool {
+        let stood = &self.crew_ui.approval.stood;
+        stood.looks.is_none() || stood.places.button_since(list, id).is_some_and(|at| is_over(at, now))
+    }
+
     /// Whether the buttons of a card say that it is too early. One whose place is not known yet was
     /// not drawn before. What the very first look finds is no news to anybody.
     pub(super) fn crew_card_settles(&self, list: &str, id: &str) -> bool {

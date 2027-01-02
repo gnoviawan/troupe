@@ -43,7 +43,8 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let words_end = parts.len();
     parts.extend(turn.truncated.then(|| rest_of_it(p, turn)).into_iter().chain(plan));
     let empty = parts.len() == before && !super::works_group::on_card(p, turn);
-    // One at a time, as in a chat: the next takes its place, so no answer moves another card.
+    // One at a time, as in a chat: one that waited behind it takes its place, and the row stays where it
+    // is for that (`group_order`). What is asked once nothing waits any more is new, and comes last.
     let requests = p.s.turn_requests(turn).filter(|r| !r.is_pending() || p.s.crew_turn_shows(r));
     let requests = requests.map(|r| {
         let card = super::approval_card::turn_card(p.s, p.t, r, p.phone, &p.talk);

@@ -284,6 +284,9 @@ pub struct Turn {
     /// The emoji its member put on the message they heard, also when they had nothing to say.
     #[serde(default, deserialize_with = "soft")]
     pub reaction: Option<String>,
+    /// Its member did more than write or react, such as to use a tool. An older host does not say so.
+    #[serde(default)]
+    pub worked: bool,
 }
 
 /// The AI and the model a turn ran on.
@@ -319,11 +322,12 @@ impl Turn {
         self.text.as_deref().filter(|text| !text.trim().is_empty())
     }
 
-    /// The emoji on the message is all that came of it. Who is asked by name has to answer, and this is
-    /// their answer, so it isn't `quiet`.
+    /// The emoji on the message is all that its member did. Who is asked by name has to answer, and this
+    /// is their answer, so it isn't `quiet`. Who worked and then ended without a word leaves a row that
+    /// says so.
     #[must_use]
     pub fn only_reacted(&self) -> bool {
-        self.state == TurnState::Done && self.reaction.is_some() && self.said().is_none()
+        self.state == TurnState::Done && self.reaction.is_some() && self.said().is_none() && !self.worked
     }
 
     /// The host takes `crew_turn_retry` for it. Nobody asked for what a member did by themselves.
@@ -436,7 +440,8 @@ impl Entry {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Room {
     entries: BTreeMap<String, Entry>,
-    /// Where the pages read so far begin. An older entry that changed is here without its page.
+    /// Where the pages read so far begin. An older entry that changed is here without its page, and so
+    /// is a turn that stands beside what is on a page (`olderTurns`).
     first: Option<i64>,
     /// The host has older entries.
     pub has_more: bool,
@@ -455,7 +460,17 @@ pub struct Room {
 }
 
 fn entries_of(value: &Value) -> Vec<Entry> {
-    let rows = value.get("entries").and_then(Value::as_array);
+    read_entries(value, "entries")
+}
+
+/// The turns from before a page that stand beside what is on it: who is still at it, and whose answer
+/// came after the page begins. An older host does not tell them.
+fn older_turns(value: &Value) -> Vec<Entry> {
+    read_entries(value, "olderTurns")
+}
+
+fn read_entries(value: &Value, key: &str) -> Vec<Entry> {
+    let rows = value.get(key).and_then(Value::as_array);
     rows.into_iter().flatten().filter_map(Entry::parse).collect()
 }
 
@@ -472,7 +487,7 @@ impl Room {
     /// nothing in them can have changed since. Answers the messages that were taken back while
     /// nobody told: the page would have them.
     pub fn newest(&mut self, value: &Value) -> Vec<Message> {
-        let page = entries_of(value);
+        let (page, beside) = (entries_of(value), older_turns(value));
         let first = first_seq(&page);
         let is_whole = !more(value);
         let listed = |entry: &Entry| page.iter().any(|new| new.id() == entry.id());
@@ -486,7 +501,7 @@ impl Room {
         if let Some(first) = first {
             let joins = self.entries.values().any(|entry| entry.seq() >= first);
             let settled = |entry: &Entry| match entry {
-                Entry::Turn(turn) => !turn.open(),
+                Entry::Turn(turn) => !turn.open() || beside.iter().any(|told| told.id() == turn.id),
                 Entry::Message(_) => true,
             };
             let older = self.entries.values().filter(|entry| entry.seq() < first);
@@ -500,7 +515,7 @@ impl Room {
         self.loaded = true;
         self.live.newest(value);
         self.join(first);
-        self.merge(page);
+        self.merge(page.into_iter().chain(beside).collect());
         gone
     }
 
@@ -554,7 +569,7 @@ impl Room {
     pub fn older(&mut self, value: &Value) {
         let page = entries_of(value);
         self.join(first_seq(&page));
-        self.merge(page);
+        self.merge(page.into_iter().chain(older_turns(value)).collect());
         self.has_more = more(value);
     }
 

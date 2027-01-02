@@ -9,13 +9,18 @@ const REACTS: &str = "<react 👍/>";
 impl Host {
     /// The agent of `member` uses a tool in the turn it runs.
     fn reads_a_file(&self, member: &str) {
+        self.uses_tool(member, "orders.csv");
+    }
+
+    /// The same with a tool that is called `title`.
+    fn uses_tool(&self, member: &str, title: &str) {
         let updates = [
             json!({
-                "sessionUpdate": "tool_call", "toolCallId": "read", "title": "orders.csv",
+                "sessionUpdate": "tool_call", "toolCallId": title, "title": title,
                 "kind": "read", "status": "pending"
             }),
             json!({
-                "sessionUpdate": "tool_call_update", "toolCallId": "read", "status": "completed"
+                "sessionUpdate": "tool_call_update", "toolCallId": title, "status": "completed"
             }),
         ];
         for update in updates {
@@ -279,6 +284,7 @@ async fn a_reaction_before_the_work_is_there_while_the_member_works() {
             assert_eq!((emoji(&over), over.text.as_deref()), (Some("👍"), text));
             let has_passed = text.is_none() && names.is_empty();
             assert_eq!(over.quiet, has_passed, "{last:?}");
+            assert!(over.worked, "{last:?}: it did more than react");
             let state = host.engine.group_state(GROUP).to_string();
             assert!(!state.contains("<react"), "{state}");
         }
@@ -295,8 +301,12 @@ async fn a_member_asked_by_name_may_react_and_is_told_to_answer() {
         ("<react 🙏/>", None),
     ] {
         let turn = host.send("Two are left", &["ben"]).remove(0);
+        host.runs(&turn).await;
+        // Every chat is told to do this first, and it is no work.
+        host.uses_tool("ben", "mcp__troupe__set_session_title");
         let turn = host.replies(&turn, &mut ben_ends, reply).await;
         assert_eq!((turn.state, turn.quiet), (TurnState::Done, false));
+        assert!(!turn.worked, "{reply:?}");
         assert_eq!((emoji(&turn), turn.text.as_deref()), (Some("🙏"), text));
     }
     assert_eq!(times(&ben, "You still have to answer in words."), 3);

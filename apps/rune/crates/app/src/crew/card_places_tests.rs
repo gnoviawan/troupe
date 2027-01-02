@@ -49,6 +49,21 @@ fn a_card_has_a_side_only_while_nothing_of_it_shows() {
     assert_eq!([-200.0, 0.0, 200.0, 650.0, 720.0].map(&mut side), [Some(Side::Above), None, None, None, Some(Side::Below)]);
 }
 
+/// The hand moves the talk, or the rows of who is at work in it. Another move is one of the button.
+#[test]
+fn a_button_that_the_person_scrolls_stands_still() {
+    let (mut places, rows, button) = (both(), super::inside(TALK), "skip");
+    places.lists.entry(rows.clone()).or_default();
+    places.button_drawn(TALK, button, [0.0, 500.0, 48.0, 28.0], 1.0);
+    for (list, top, at) in [(TALK, 470.0, 2.0), (rows.as_str(), 440.0, 3.0)] {
+        places.lists.get_mut(list).expect("a list").by_hand = 30.0;
+        places.button_drawn(TALK, button, [0.0, top, 48.0, 28.0], at);
+        assert_eq!(places.button_since(TALK, button), Some(1.0), "{list}");
+    }
+    places.button_drawn(TALK, button, [0.0, 412.0, 48.0, 28.0], 4.0);
+    assert_eq!(places.button_since(TALK, button), Some(4.0));
+}
+
 /// Today had the card in view when its page was left. In the group it can be far away, and then
 /// nothing holds the words of the others.
 #[test]

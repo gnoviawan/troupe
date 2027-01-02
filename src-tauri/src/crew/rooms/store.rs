@@ -323,6 +323,10 @@ CREATE INDEX idx_entry_finished ON entry(group_id, finished_at) WHERE finished_a
     r#"
 ALTER TABLE entry ADD COLUMN ends_it INTEGER NOT NULL DEFAULT 0;
 "#,
+    // The member of the turn used a tool, whatever came of it.
+    r#"
+ALTER TABLE entry ADD COLUMN worked INTEGER NOT NULL DEFAULT 0;
+"#,
 ];
 
 /// The `reason` of a turn that did not fail but began a new chat, see
@@ -337,6 +341,9 @@ pub struct Page {
     pub entries: Vec<Entry>,
     /// Older entries are left.
     pub has_more: bool,
+    /// The turns from before the page that stand beside what is on it or under it:
+    /// whoever is still at it, and whose end came after the page begins.
+    pub older_turns: Vec<Entry>,
 }
 
 /// Which open turns a stop is for.
@@ -484,6 +491,7 @@ impl RoomStore {
             }
         }
         let id = uuid::Uuid::new_v4().to_string();
+        let said_at = ending::ends_at(&tx, Some(group), now)?;
         tx.execute(
             "INSERT INTO entry (id, rev, kind, group_id, request_id, text, mentions_json, created_at, command_id,
                  posted_rev, via, written_at, routine_json, new_topic, answer_due)
@@ -495,7 +503,7 @@ impl RoomStore {
                 group,
                 text,
                 Value::from(mentions.to_vec()).to_string(),
-                now,
+                said_at,
                 command,
                 via.map(|via| via.messenger),
                 via.map(|via| via.written_at),
@@ -935,6 +943,7 @@ fn read_turn_row(row: &Row<'_>) -> Result<Turn> {
         may_pass: row.get("may_pass")?,
         quiet: row.get("quiet")?,
         reaction: row.get("reaction")?,
+        worked: row.get("worked")? || row.get("did_more")?,
         question: parse(row, "question_json")?,
         can_continue: row.get("can_continue")?,
         retry_of: row.get("retry_of")?,

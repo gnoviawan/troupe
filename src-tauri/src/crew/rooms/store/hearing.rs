@@ -62,6 +62,16 @@ impl RoomStore {
             .map(|_| ())
     }
 
+    /// The member of the turn `id` used a tool. Clients hear of it with the next change
+    /// of the turn, its end at the latest.
+    pub fn used_a_tool(&self, id: &str) -> Result<()> {
+        self.db
+            .lock()
+            .prepare_cached("UPDATE entry SET worked = 1 WHERE id = ?1 AND NOT worked")?
+            .execute(params![id])
+            .map(|_| ())
+    }
+
     /// [`is_let_be`], when nothing of the message was open any more.
     pub fn let_be(&self, message: &str) -> Result<()> {
         let db = self.db.lock();

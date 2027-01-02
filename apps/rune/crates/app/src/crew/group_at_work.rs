@@ -16,10 +16,10 @@ use ui::base::shimmer_text::reduced_motion;
 use ui::chat::{plan, sizes, turn};
 use ui::{Button, ButtonSize, ButtonVariant};
 
-use super::super::card_places::Side;
+use super::super::card_places::{self, Side};
 use super::super::group_transcript::{Page, known};
 use super::super::rooms::{Act, GroupRoom, RoomCall};
-use super::super::talk::{self, steady::Stand};
+use super::super::talk::{self, steady::{self, Stand}};
 use super::super::{doing, group_plan, waiting_row};
 use crate::State;
 
@@ -120,10 +120,12 @@ impl<'a> Line<'a> {
     }
 }
 
-/// Who works, who reads and who waits, in that order.
+/// Who works, who reads and who waits, in that order. Those who read start within a moment of each other
+/// and in any order, so they keep the one in which the message went to them.
 fn lines<'a>(p: &Page, turns: &[&'a Turn]) -> Vec<Line<'a>> {
-    let (reads, others): (Vec<&Turn>, Vec<&Turn>) = turns.iter().copied().partition(|turn| only_reads(p.s, p.room, turn));
+    let (mut reads, others): (Vec<&Turn>, Vec<&Turn>) = turns.iter().copied().partition(|turn| only_reads(p.s, p.room, turn));
     let (waits, works): (Vec<&Turn>, Vec<&Turn>) = others.into_iter().partition(|turn| turn.state == TurnState::Queued);
+    reads.sort_by_key(|turn| turn.seq);
     let reads = (!reads.is_empty()).then_some(Line::Reads(reads));
     works.into_iter().map(Line::Works).chain(reads).chain(waits.into_iter().map(Line::Waits)).collect()
 }
@@ -147,11 +149,12 @@ impl GroupRoom {
     }
 }
 
-/// The block, and what of it goes again when somebody leaves.
+/// The block, and what of it goes again when somebody leaves. That has everybody's line also while the
+/// block is shut, so that a press on it is nobody who left.
 pub(in crate::crew) fn view(p: &Page, turns: &[&Turn]) -> (El, Vec<Stand>) {
     let all = lines(p, turns);
     let runs = turns.iter().any(|turn| turn.state != TurnState::Queued);
-    let mut stands = vec![Stand::row(ROW)];
+    let stands = std::iter::once(Stand::row(ROW)).chain(all.iter().map(|line| Stand::row(&line.key()))).collect();
     if let [one] = &all[..] {
         // A line with nothing to open has the steps of Detailed under it.
         let steps = if let Line::Works(turn) = one { steps(p, turn) } else { None };
@@ -160,9 +163,6 @@ pub(in crate::crew) fn view(p: &Page, turns: &[&Turn]) -> (El, Vec<Stand>) {
     let of = |of: fn(&Line) -> bool| all.iter().filter(move |line| of(line)).flat_map(Line::turns).collect::<Vec<_>>();
     let words = at_work_words(&of(|line| matches!(line, Line::Works(_))), &of(|line| matches!(line, Line::Reads(_))), &of(|line| matches!(line, Line::Waits(_))));
     let is_open = p.room.at_work != Fold::Shut;
-    if is_open {
-        stands.extend(all.iter().map(|line| Stand::row(&line.key())));
-    }
     let who: Vec<&Turn> = all.iter().flat_map(Line::turns).collect();
     let line = sum(p, &who, &words, runs);
     (laid_out(p, runs, Some(words.named), line, is_open.then(|| rows(p, &all))), stands)
@@ -197,7 +197,7 @@ fn laid_out(p: &Page, runs: bool, says: Option<String>, line: El, open: Option<E
         // As high as an answer with one line, which takes the place, so that nothing moves then.
         block.gap(12.0).min_h(look.first_word() + copy).child(mark).child(lines)
     };
-    block.fold_glide(Spring::new(turn::fold_secs(), 0.0))
+    steady::is_high(block.fold_glide(Spring::new(turn::fold_secs(), 0.0)), &p.talk)
 }
 
 /// Nothing moves where the person wants none of it, nor while a card waits for their answer.
@@ -319,6 +319,7 @@ fn rows(p: &Page, all: &[Line]) -> El {
         return rows;
     }
     let inside = col().key("crew-group-at-work-scroll").w_full().pr(BESIDE).max_h((TALL as f32 + 0.5) * line_high(p));
+    let inside = card_places::scrolls(inside, &card_places::inside(&p.talk));
     col().min_w(0.0).mr(-BESIDE).child(inside.scroll(rune::ScrollSpec { stick_bottom: false }).child(rows).thin_bar(p.t))
 }
 
@@ -405,12 +406,15 @@ fn waits(p: &Page, turn: &Turn, names: f32) -> El {
     let c = &p.t.colors;
     let skip = (!p.locked).then(|| {
         let label = format!("Skip {}", turn.member_name);
+        let (group, id) = (p.group.id.clone(), turn.id.clone());
         let button = if p.phone {
             Button::icon_only(&i::X, label.clone(), ButtonSize::IconLg).glyph(GLYPH).variant(ButtonVariant::Ghost).rest_ink(c.muted_foreground)
         } else {
             Button::new("Skip").variant(ButtonVariant::Ghost).size(ButtonSize::Xs).rest_ink(c.muted_foreground)
         };
-        at_end(p, super::pressed(p, turn, Act::Stop, button).label(label).key(format!("crew-group-skip-{}", turn.id)))
+        let button = button.disabled(p.s.turn_acting(&turn.id, Act::Stop)).build(p.t).label(label);
+        let press = move |s: &mut State| s.turn_act(&group, &id, Act::Stop);
+        card_places::waits_to_stand(at_end(p, button), &p.talk, &format!("crew-group-skip-{}", turn.id), press)
     });
     line(p, person(p, turn, names)).child(waiting_row::short(p, turn).grow(1.0)).children(skip)
 }
@@ -472,8 +476,8 @@ fn stop(p: &Page, ids: Vec<String>) -> El {
     };
     let sent = stops(&p.room.room, &ids);
     let is_busy = !sent.is_empty() && sent.iter().all(|payload| p.s.crew_ui.rooms.busy(Act::Stop.kind(), payload));
-    let button = button.disabled(is_busy).build(p.t).label("Stop them").key(STOP);
-    at_end(p, button).on_press(move |s: &mut State| s.stop_reading(&group, &ids))
+    let button = button.disabled(is_busy).build(p.t).label("Stop them");
+    card_places::waits_to_stand(at_end(p, button), &p.talk, STOP, move |s| s.stop_reading(&group, &ids))
 }
 
 /// What the host is sent to stop these turns: the whole request where nobody else works on it, so that

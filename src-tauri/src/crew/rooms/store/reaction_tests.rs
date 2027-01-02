@@ -61,6 +61,32 @@ fn a_reaction_goes_with_a_turn_that_ended_before_a_word() {
     }
 }
 
+/// A client without the member's chat knows only from here whether the emoji was all.
+#[test]
+fn a_turn_that_did_more_than_react_says_so_also_after_a_restart() {
+    let room = Room::new();
+    let did: [fn(&Room, &str); 3] = [
+        |_, _| {},
+        |room, id| room.store.used_a_tool(id).unwrap(),
+        |room, id| room.store.did_more(id).unwrap(),
+    ];
+    let turns = did.map(|does| {
+        let turn = room.heard("Two are left", &["ana"], 1).remove(0);
+        room.runs(&turn);
+        reacts(&room, &turn).unwrap();
+        does(&room, &turn.id);
+        room.over(&turn, End::Done(None)).id
+    });
+    let room = room.reopened();
+    let page = room.store.page(GROUP, None, 10).unwrap();
+    let worked = turns.map(|id| {
+        let entry = page.entries.iter().find(|entry| entry.id() == id).unwrap();
+        let sent = serde_json::to_value(entry).unwrap();
+        sent.get("worked").and_then(serde_json::Value::as_bool)
+    });
+    assert_eq!(worked, [None, Some(true), Some(true)]);
+}
+
 #[test]
 fn only_a_persons_message_gets_a_reaction() {
     let room = Room::new();

@@ -34,7 +34,7 @@ use crate::State;
 mod order;
 #[path = "reactions.rs"]
 mod reactions;
-pub(super) use order::{Asked, known, reading, row_of};
+pub(super) use order::{Asked, has_row, known, reading, row_of};
 
 /// How near the top the page before this one is read.
 const NEAR_TOP: f32 = 240.0;
@@ -338,7 +338,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, group: &CrewGroupView, room: &
             Item::Message(message) if message.routine.is_none() => Some(message.id.as_str()),
             _ => None,
         });
-        content = steady::keep(s, look, &session, ENTRIES, content, stands, &format!("{} {:?}", steady::at(s, typed), room.at_work));
+        content = steady::keep(s, look, &session, ENTRIES, content, stands, &steady::at(s, typed));
     }
     let content = super::works_group::watched(content, session.clone());
     let (at_end, top) = (session.clone(), group.id.clone());

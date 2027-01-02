@@ -648,7 +648,7 @@ Crew member apps are saved as registry ids on the member's home chat, including 
 | `crew_projects_set` | idempotent | Write access; `{projects}` (`CrewProjectsSetPayload`) makes these ids the projects that everybody in the crew knows, in this order and no others, and returns the `CrewProjects`. An id that is new in the list needs a device that may approve. See [The projects the crew knows](#the-projects-the-crew-knows) |
 | `crew_group_upsert` | idempotent | Payload `{ group, baseRevision? }` (`group` is `{ id, name, members, lead?, brief, hopCap, approvals?, archived?, keepsToItself?, answers? }`, `hopCap` 1 to 10, default 3, `brief` up to 8 KiB, at most 32 members and 50 groups). Members and the lead must be crew members, the lead one of the group's. `approvals` is `ask` (default) or `allowAll` and holds for the group's turns, see [Crew approvals (B9)](#crew-approvals-b9). An `archived` group takes no new messages. While a group has `keepsToItself` (default `false`), what members do in it is not told in their own chats, see [What a member knows from its other chats](#what-a-member-knows-from-its-other-chats), and what they learn in it is told only in it, see [Notes of a group that keeps to itself](#notes-of-a-group-that-keeps-to-itself). `answers` is `everyone` (default) or `lead`, see [Who answers in a group](#who-answers-in-a-group). Leaving out `approvals`, `archived`, `keepsToItself` or `answers` keeps the stored value. `baseRevision` refuses an edit over an older state (see [Edits from two devices](#edits-from-two-devices)). From a device that may not approve, a group that becomes `allowAll` is `APPROVE_NOT_ALLOWED` (see [Devices that may not approve](#devices-that-may-not-approve)). Replies the new view. |
 | `crew_group_delete` | idempotent | Payload `{ groupId }`. Stops the group's work and deletes its conversation. The chats its members have for the group are deleted too, after the reply (see [A member's chats](#a-members-chats)). A group already gone is not an error. Replies the new view. |
-| `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore}`, oldest first; `limit` is 1 to 100, default 50, and does not count turns that are `quiet`, which come besides. See Crew group chats below. |
+| `crew_group_messages` | read | `{groupId, before?, limit?}` → `{entries, hasMore, olderTurns}`, oldest first; `limit` is 1 to 100, default 50, and does not count turns that are `quiet`, which come besides, nor the `olderTurns`. See Crew group chats below. |
 | `crew_turn_steps` | read | `{turnId}` → `{steps}`: the tools the member used in that turn, at most the newest 100, oldest first. |
 | `crew_group_file` | idempotent | Write access; `{groupId, fileId, name, mimeType, size, offset, data}` keeps one part of a file for a message that is still to be sent and returns `{received, file?}`. See [Files in a group](#files-in-a-group). |
 | `crew_group_send` | command | Write access and `command_id`; `{groupId, text, mentions, files?, newTopic?}` posts a person's message and returns `{entries}`: the message and the turns it began. |
@@ -2557,11 +2557,26 @@ know files, and one that does shows only the files.
 - `reaction: "👍"` is the one emoji that the member put on the message `requestId`, see
   [Who answers in a group](#who-answers-in-a-group). It is left out when there is none, and by
   older hosts.
+- `worked: true` says that the member did more than write or react: it used a tool, or left something
+  such as a file, a note or a question. Writing its plan, naming the chat and looking for a tool are
+  no work. It is there at the latest when the turn ends. So a turn that is `done` with a `reaction`
+  and without `text` was only that emoji when `worked` is left out, and work that ended without a
+  word when it is there. Older hosts leave it out.
 - `finishedAt` is when the turn ended, and never changes. Answers in its order stand as they came
   in: in a group each end has a later one than all before it, also a refusal and what a limit
-  drops. Only the turns of one message that is taken back share one, and turns that an older host
-  ended can. Then `seq` decides. After the clock of the computer went back by more than a minute,
-  new answers stand before those with the old time until the clock is past it again.
+  drops. The `at` of a message follows the same rule, so it is later than all ends before it and
+  earlier than all after it. Only the turns of one message that is taken back share one, and turns
+  that an older host ended can. Then `seq` decides. After the clock of the computer went back by
+  more than a minute, new answers stand before those with the old time until the clock is past it
+  again.
+- `olderTurns` is beside `entries` in every page and in the state of a group's watch. Pages are cut
+  by `seq`, and a talk stands by `finishedAt`, so somebody who was asked before the page may have
+  answered between its entries or under them, or is still at it. These are the turns from before
+  the page that are open, and of those that ended after its first entry was made the 100 that ended
+  last, ordered by `seq`, `quiet` ones too. Each is an entry like the others and comes again with
+  the page it is from, so keep entries by `id`. Count them out when you look for the oldest `seq`
+  to ask for the page `before`. An older host leaves them out, and an older client that does not
+  read them gets what it always got.
 - `ranOn: { "agentId": "acp-registry:…", "model": "…" }` is the AI and the model the member's chat
   ran on when it took the turn. It stays when the member gets another AI later. `model` is left
   out when the agent does not say it, and `ranOn` before the chat took the turn, when the AI is
@@ -2899,7 +2914,7 @@ something went wrong, and with that one `times`. A group that keeps to itself ha
 none either.
 
 `watch {watch:"crew", scope:"group:<groupId>"}` starts with the newest 50 entries,
-`{groupId, entries, hasMore, canTakeBack, takesFiles, takesNewTopic, live}`. A delta is `{groupId, entries}` with only new and
+`{groupId, entries, hasMore, olderTurns, canTakeBack, takesFiles, takesNewTopic, live}`. A delta is `{groupId, entries}` with only new and
 changed entries, and `removed` when a message was taken back. When the group is deleted the watch ends with one last delta
 `{groupId, entries: [], deleted: true}`. An unknown group is `not_found`. One made with the id of
 a deleted group is empty from the start, also while the old entries could not be deleted yet.

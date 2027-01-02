@@ -16,6 +16,9 @@ use crate::crew_routines_tests::{answer, calls};
 use crate::tests::{present, runtime_with, tap};
 use crate::{State, crew};
 
+#[path = "group_at_work_still_tests.rs"]
+mod still;
+
 const DESKTOP: (f32, f32) = (1440.0, 900.0);
 const PHONE: (f32, f32) = (390.0, 844.0);
 const SMALL: (f32, f32) = (320.0, 640.0);
