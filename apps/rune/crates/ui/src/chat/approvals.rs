@@ -159,7 +159,8 @@ fn terminal(t: &Tokens, key: &str, words: String, prompt: bool, phone: bool) -> 
 /// `PermissionPrompt`, the card above the composer: "Approval needed" and what the agent wants
 /// to run (or which sub-agent asks), the command in full, and a button per option, allows first
 /// and rejects at the right edge; with no reject option, "Cancel request". On a phone a tap in
-/// the request's first 400 ms on screen is ignored. `asker` is the teammate whose chat it is: the
+/// the request's first 400 ms on screen is ignored, and everywhere a press in the first 400 ms of
+/// one that took the place of another. `asker` is the teammate whose chat it is: the
 /// card then says in a sentence what they want. In Crew the head is theirs too, and the answers stand
 /// in the order their AI gave, a no in quiet ink like "Don't send" on the other cards there.
 pub fn permission_prompt<S: 'static>(
@@ -194,14 +195,15 @@ pub fn permission_prompt_with<S: 'static>(
     let choices = choices(&p.options);
     let primary = primary_allow(&choices).map(str::to_owned);
     let respond = |option: Option<String>| {
-        let request = p.request_id.clone();
+        let (chat, request) = (p.session_id.clone(), p.request_id.clone());
         move |s: &mut S| {
             // `respond(requestId, optionId)` never runs for an option without an id.
             if option.as_deref() == Some("") {
                 return;
             }
-            if phone && (lenses.reader)(s).picks.too_early(&request, super::subagents::now_ms()) {
-                log::info!("[chat] ignored an early tap on a permission request");
+            let (picks, now) = (&(lenses.reader)(s).picks, super::subagents::now_ms());
+            if (phone && picks.too_early(&request, now)) || picks.took_a_place(&chat, &request, now) {
+                log::info!("[chat] ignored an early press on a permission request");
                 return;
             }
             if reviews {
@@ -351,6 +353,14 @@ pub struct Picks {
     minimized: BTreeSet<String>,
     /// Permission requests on screen, with the wall-clock ms they came on screen at.
     shown: std::collections::BTreeMap<String, f64>,
+    /// Per chat the permission request it asks now, and when that one took the place of another.
+    asked: std::collections::BTreeMap<String, (String, Option<f64>)>,
+}
+
+/// Whether `now` is in the first 400 ms after `at`. A clock that stepped back never keeps a guard
+/// closed.
+fn just_came(at: f64, now: f64) -> bool {
+    (0.0..APPROVAL_GUARD_MS).contains(&(now - at))
 }
 
 impl Picks {
@@ -398,10 +408,31 @@ impl Picks {
         }
     }
 
-    /// Whether a tap on request `request_id` at `now` falls in its first 400 ms on screen. A
-    /// clock that stepped back never keeps the guard closed.
+    /// Whether a tap on request `request_id` at `now` falls in its first 400 ms on screen.
     pub fn too_early(&self, request_id: &str, now: f64) -> bool {
-        self.shown.get(request_id).is_some_and(|at| (0.0..APPROVAL_GUARD_MS).contains(&(now - at)))
+        self.shown.get(request_id).is_some_and(|at| just_came(*at, now))
+    }
+
+    /// The request that each chat asks at `now`, by chat.
+    pub fn note_asked(&mut self, asked: std::collections::BTreeMap<String, String>, now: f64) {
+        let was = std::mem::take(&mut self.asked);
+        let since = |chat: &str, request: &str| match was.get(chat) {
+            Some((before, at)) if before == request => *at,
+            before => before.map(|_| now),
+        };
+        self.asked = asked
+            .into_iter()
+            .map(|(chat, request)| {
+                let at = since(&chat, &request);
+                (chat, (request, at))
+            })
+            .collect();
+    }
+
+    /// Whether a press on `request_id` in `chat` at `now` may be meant for another request, whose
+    /// place it took less than 400 ms ago. One not noted yet took it this moment.
+    pub fn took_a_place(&self, chat: &str, request_id: &str, now: f64) -> bool {
+        self.asked.get(chat).is_some_and(|(asked, at)| asked != request_id || at.is_some_and(|at| just_came(at, now)))
     }
 
     pub fn other_of(&self, question_id: &str) -> Option<&rune::TextEdit> {

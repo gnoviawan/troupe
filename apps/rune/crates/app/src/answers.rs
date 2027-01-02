@@ -194,7 +194,8 @@ impl State {
     /// Stamps the permission request on screen for the phone's tap guard
     /// (`APPROVAL_ACTIVATION_GUARD_MS`): the one card the shown chat (the quick chat, else the
     /// active pane's) draws, while the window is visible. One that leaves the screen is
-    /// stamped again when it returns.
+    /// stamped again when it returns. Notes as well which request each ordinary chat asks now, for
+    /// the pause of one that takes the place of another.
     pub(crate) fn approval_guard_tick(&mut self, window_visible: bool) {
         let shown = if !window_visible {
             None
@@ -208,6 +209,14 @@ impl State {
         };
         let asks = shown.and_then(|id| crate::chat_docks::permission_request(self, &id).map(|p| p.request_id.clone()));
         let visible: Vec<String> = asks.into_iter().collect();
-        self.session.chat.reader.picks.stamp_shown(&visible, ui::chat::subagents::now_ms());
+        // A chat of the crew has its own pause (`crew::approval_guard`).
+        let acp = &self.session.chat.acp;
+        let chats: std::collections::BTreeSet<&String> = acp.pending_permissions.values().map(|p| &p.session_id).collect();
+        let ordinary = chats.into_iter().filter(|chat| !self.crew_asks_in(chat));
+        let asked = ordinary.filter_map(|chat| Some((chat.clone(), crate::chat_docks::permission_request(self, chat)?.request_id.clone()))).collect();
+        let now = ui::chat::subagents::now_ms();
+        let picks = &mut self.session.chat.reader.picks;
+        picks.stamp_shown(&visible, now);
+        picks.note_asked(asked, now);
     }
 }

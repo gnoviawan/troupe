@@ -53,7 +53,7 @@ impl State {
             }
         }
         // The chat can hear of its request before the list does, and an older host has no list.
-        let mut own = prompts.values().filter(|p| p.session_id == session);
+        let mut own = self.session.chat.acp.waiting_permissions(session).into_iter();
         if let Some(prompt) = own.find(|p| approvals.get(&p.request_id).is_none()) {
             return Some(Ask::Prompt(prompt));
         }

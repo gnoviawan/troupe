@@ -352,6 +352,88 @@ fn the_tap_guard_is_phone_only() {
     assert_eq!(sent(&rt.state, WsRequestType::RespondPermission).len(), 1, "desktop answers at once");
 }
 
+fn look(rt: &mut Runtime<State>) {
+    rt.update_if(|s, tx| {
+        s.approval_guard_tick(tx.window_visible());
+        true
+    });
+    rt.frame(0.4);
+}
+
+fn asks(rt: &mut Runtime<State>, id: &str) {
+    let mut request = permission();
+    request["_onPermissionRequest"][0]["requestId"] = json!(id);
+    ask(rt, request);
+    look(rt);
+}
+
+fn answered(rt: &Runtime<State>) -> Vec<String> {
+    sent(&rt.state, WsRequestType::RespondPermission).iter().map(|p| p["requestId"].as_str().unwrap().to_owned()).collect()
+}
+
+/// The ids are random, so one that sorts first can come last.
+#[test]
+fn a_request_that_comes_later_leaves_the_card_on_screen_alone() {
+    let clock = ui::chat::subagents::FixedClock::at(1_000_000.0);
+    let mut rt = chat_at((1280.0, 800.0));
+    asks(&mut rt, "perm-b");
+    for later in ["perm-a", "perm-c"] {
+        asks(&mut rt, later);
+        assert!(present(&rt, "permission-perm-b") && !present(&rt, &format!("permission-{later}")), "after {later}");
+    }
+    for _ in 0..3 {
+        clock.pass(400.0);
+        tap(&mut rt, "permission-option-allow-once");
+        look(&mut rt);
+    }
+    assert_eq!(answered(&rt), ["perm-b", "perm-a", "perm-c"], "each in its turn");
+}
+
+/// The second click of a double click is not meant for the next request.
+#[test]
+fn a_request_that_takes_the_place_of_another_takes_no_press_at_first() {
+    for look_between in [true, false] {
+        let clock = ui::chat::subagents::FixedClock::at(1_000_000.0);
+        let mut rt = chat_at((1280.0, 800.0));
+        asks(&mut rt, "perm-a");
+        asks(&mut rt, "perm-b");
+        tap(&mut rt, "permission-option-allow-once");
+        assert_eq!(answered(&rt), ["perm-a"], "the first one answers at once");
+        assert!(present(&rt, "permission-perm-b"));
+        if look_between {
+            look(&mut rt);
+        }
+        tap(&mut rt, "permission-option-allow-once");
+        rt.update(|_, tx| tx.focus("permission-option-allow-once", true));
+        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+        assert_eq!(answered(&rt), ["perm-a"], "no press and no key");
+        look(&mut rt);
+        clock.pass(399.0);
+        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+        assert_eq!(answered(&rt), ["perm-a"], "not yet");
+        clock.pass(1.0);
+        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+        assert_eq!(answered(&rt), ["perm-a", "perm-b"]);
+    }
+}
+
+#[test]
+fn a_request_whose_answer_was_refused_comes_back_behind_the_card_on_screen() {
+    let mut rt = chat_at((1280.0, 800.0));
+    asks(&mut rt, "perm-a");
+    asks(&mut rt, "perm-b");
+    tap(&mut rt, "permission-option-allow-once");
+    let call = rt.state.session.sync.last_call();
+    rt.update_if(|s, _| {
+        let error = WsError { code: "closed".into(), message: "socket closed".into(), details: None };
+        s.apply(Output::Reply { call, result: Err(error) });
+        true
+    });
+    look(&mut rt);
+    assert!(present(&rt, "permission-perm-b") && !present(&rt, "permission-perm-a"));
+    assert_eq!(rt.state.session.chat.acp.pending_permissions.len(), 2);
+}
+
 #[test]
 fn permission_resolved_drops_the_approval_card_live_and_late_click_notifies() {
     let mut rt = chat_at((1280.0, 800.0));

@@ -728,6 +728,25 @@ describe('acp-store', () => {
     expect(useAcpStore.getState().pendingPermissions['req-2']).toBeTruthy()
   })
 
+  it('a later permission request stays behind the one on screen, and so does one whose answer failed', async () => {
+    seedSession('s1', 'agent-1')
+    const waiting = (): string[] => Object.keys(useAcpStore.getState().pendingPermissions)
+    for (const requestId of ['perm-b', 'perm-a', 'perm-c']) {
+      useAcpStore.getState()._onPermissionRequest({
+        agentId: 'agent-1',
+        sessionId: 's1',
+        requestId,
+        toolCall: { toolCallId: `tc-${requestId}` },
+        options: [{ optionId: 'allow', name: 'Allow' }]
+      })
+    }
+    // The chat shows the first of these.
+    expect(waiting()).toEqual(['perm-b', 'perm-a', 'perm-c'])
+    ;(invoke as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error('offline'))
+    await expect(useAcpStore.getState().respondPermission('perm-b', 'allow')).rejects.toThrow()
+    expect(waiting()).toEqual(['perm-a', 'perm-c', 'perm-b'])
+  })
+
   it('respondPermission keeps an already-resolved card dropped and rejects so the UI does not report silent success (M1)', async () => {
     const { AcpTransportError } = await import('@/lib/acp-transport')
     seedSession('s1', 'agent-1')

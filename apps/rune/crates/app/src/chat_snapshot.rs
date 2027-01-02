@@ -212,6 +212,10 @@ impl State {
             session.replaying = prior_replaying;
         }
 
+        // One that the fold brought again keeps its place, so the card on screen stays.
+        for (id, prompt) in &mut self.session.chat.acp.pending_permissions {
+            prompt.arrived = permissions.get(id).map_or(prompt.arrived, |was| was.arrived);
+        }
         put_back(permissions, &mut self.session.chat.acp.pending_permissions, session_id, |prompt| &prompt.session_id);
         put_back(questions, &mut self.session.chat.acp.pending_questions, session_id, |prompt| &prompt.session_id);
         put_back(elicitations, &mut self.session.chat.acp.pending_elicitations, session_id, |prompt| &prompt.session_id);

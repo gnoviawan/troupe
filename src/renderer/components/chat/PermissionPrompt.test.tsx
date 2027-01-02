@@ -113,6 +113,28 @@ describe('PermissionPrompt', () => {
       expect(logFrontendError).not.toHaveBeenCalled()
     })
 
+    it('takes no press at first when it takes the place of another request', () => {
+      vi.useFakeTimers()
+      const { rerender } = render(<PermissionPrompt permission={permission('req-1')} />)
+      rerender(<PermissionPrompt permission={permission('req-2')} />)
+      const allow = screen.getByRole('button', { name: 'Allow once' })
+
+      // Enter and Space on a button arrive as a click, so this holds for keys too.
+      fireEvent.click(allow)
+      act(() => {
+        vi.advanceTimersByTime(399)
+      })
+      fireEvent.click(allow)
+      expect(respondPermission).not.toHaveBeenCalled()
+
+      act(() => {
+        vi.advanceTimersByTime(1)
+      })
+      fireEvent.click(allow)
+      expect(respondPermission).toHaveBeenCalledTimes(1)
+      expect(respondPermission).toHaveBeenCalledWith('req-2', 'allow-once')
+    })
+
     it('tags the section for the dock without touching focus', () => {
       const focusSpy = vi.spyOn(HTMLElement.prototype, 'focus')
       render(<PermissionPrompt permission={permission()} />)

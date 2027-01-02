@@ -122,10 +122,8 @@ impl State {
         }
         match answer {
             Answer::Permission { .. } | Answer::Question { .. } if resolved => {}
-            Answer::Permission { pending, .. } => {
-                self.pending_permissions
-                    .insert(pending.request_id.clone(), pending);
-            }
+            // Behind the others: the card of one of them stands there by now.
+            Answer::Permission { pending, .. } => self.hold_permission(pending),
             Answer::Question { pending, .. } => {
                 self.pending_questions
                     .insert(pending.question_id.clone(), pending);

@@ -26,9 +26,10 @@ import {
 } from './tool-call-format'
 
 /**
- * Mobile only: taps this soon after a request first renders are ignored, so a
- * tap aimed at the editor (or a scroll) cannot land on Allow as the prompt
- * appears under the thumb.
+ * Mobile: taps this soon after a request first renders are ignored, so a tap
+ * aimed at the editor (or a scroll) cannot land on Allow as the prompt appears
+ * under the thumb. Everywhere: so is a press this soon after the request took
+ * the place of another one, which the press may have been meant for.
  */
 const APPROVAL_ACTIVATION_GUARD_MS = 400
 
@@ -79,15 +80,27 @@ export function PermissionPrompt({
   // pane turns visible. A request that changes while hidden is stamped when
   // the pane shows. Monotonic clock: a wall-clock step backwards must not
   // keep the guard closed.
-  const shownRef = useRef({ requestId: permission.requestId, at: performance.now() })
+  const shownRef = useRef({
+    requestId: permission.requestId,
+    at: performance.now(),
+    isVisible: false,
+    tookAPlace: false
+  })
   useLayoutEffect(() => {
-    if (!isVisible) return
-    shownRef.current = { requestId: permission.requestId, at: performance.now() }
+    const before = shownRef.current
+    shownRef.current = {
+      requestId: permission.requestId,
+      at: performance.now(),
+      isVisible,
+      tookAPlace: isVisible && before.isVisible && before.requestId !== permission.requestId
+    }
   }, [permission.requestId, isVisible])
 
   const choose = useCallback(
     (optionId?: string) => {
-      if (isMobileShell && performance.now() - shownRef.current.at < APPROVAL_ACTIVATION_GUARD_MS) {
+      const { at, tookAPlace } = shownRef.current
+      const isGuarded = isMobileShell || tookAPlace
+      if (isGuarded && performance.now() - at < APPROVAL_ACTIVATION_GUARD_MS) {
         void logFrontendError({
           level: 'info',
           source: 'PermissionPrompt.activationGuard',

@@ -111,8 +111,8 @@ pub(crate) fn permission_request<'s>(s: &'s State, session_id: &str) -> Option<&
             _ => None,
         };
     }
-    let mut waiting = s.session.chat.acp.pending_permissions.values().filter(|p| p.session_id == session_id);
-    waiting.next().filter(|_| !standing_in(s, session_id))
+    let waiting = s.session.chat.acp.waiting_permissions(session_id);
+    waiting.into_iter().next().filter(|_| !standing_in(s, session_id))
 }
 
 fn permission_card(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {

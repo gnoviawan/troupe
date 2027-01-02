@@ -33,6 +33,9 @@ pub struct PendingPermission {
     pub options: Value,
     /// The call the request is about, clamped; `null` when it could not be kept.
     pub tool_call: Option<Object>,
+    /// Counts up with each request that comes to wait ([`State::hold_permission`]).
+    #[serde(skip)]
+    pub arrived: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -306,16 +309,34 @@ impl State {
         let tool_call = event
             .tool_call
             .and_then(|call| clamp::tool_call(&mut self.book, fx, &event.session_id, call));
-        self.pending_permissions.insert(
-            event.request_id.clone(),
-            PendingPermission {
-                request_id: event.request_id,
-                agent_id: event.agent_id,
-                session_id: event.session_id,
-                options: event.options,
-                tool_call,
-            },
-        );
+        self.hold_permission(PendingPermission {
+            request_id: event.request_id,
+            agent_id: event.agent_id,
+            session_id: event.session_id,
+            options: event.options,
+            tool_call,
+            arrived: 0,
+        });
+    }
+
+    /// Put `pending` behind every request that waits already.
+    pub(crate) fn hold_permission(&mut self, mut pending: PendingPermission) {
+        self.book.permissions_arrived += 1;
+        pending.arrived = self.book.permissions_arrived;
+        self.pending_permissions
+            .insert(pending.request_id.clone(), pending);
+    }
+
+    /// The permission requests that wait in `session_id`, the oldest first. The map has them by
+    /// their ids, which say nothing about when they came.
+    pub fn waiting_permissions(&self, session_id: &str) -> Vec<&PendingPermission> {
+        let mut waiting: Vec<_> = self
+            .pending_permissions
+            .values()
+            .filter(|pending| pending.session_id == session_id)
+            .collect();
+        waiting.sort_by_key(|pending| pending.arrived);
+        waiting
     }
 
     /// `_onBrowserConsentTicket`: hold the ticket and, when a pane shows the

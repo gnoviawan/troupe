@@ -398,6 +398,9 @@ pub struct Book {
     pub adopted_chats: BTreeMap<String, BTreeSet<String>>,
     #[serde(skip)]
     pub report_seq: u64,
+    /// The `arrived` of the last permission request.
+    #[serde(skip)]
+    pub permissions_arrived: u64,
     /// Per session, the wire id of the prompt turn this client has open.
     #[serde(skip)]
     pub active_wire_turns: BTreeMap<String, String>,
