@@ -85,6 +85,19 @@ fn an_approval_shows_the_input_the_subject_leaves_out() {
     assert_eq!(ask(Some(&obj(json!({}), json!({ "name": "read" })))), None);
 }
 
+#[test]
+fn an_approval_sentence_ends_right_after_the_subject() {
+    let of = |subject: &str| ask(Some(&obj(json!({}), json!({ "name": "edit", "verb": "edit", "subject": subject })))).expect("an ask");
+    let a = of("src/retry.rs");
+    let (words, range) = a.words(None, false, false);
+    assert_eq!(words, "The agent is waiting for permission to edit src/retry.rs.");
+    assert_eq!(&words[range], "src/retry.rs");
+    assert_eq!(a.words(Some("Ada"), true, false).0, "Ada sub-agent wants to edit src/retry.rs in its worktree.");
+    let long = "a".repeat(80);
+    assert!(of(&long).words(None, false, true).0.ends_with(&format!(" {}….", "a".repeat(60))));
+    assert!(of(&long).words(None, false, false).0.ends_with(&format!(" {long}.")));
+}
+
 fn question(name: &str, required: bool) -> Field {
     Field { name: name.into(), kind: "enum".into(), required, title: Some("T".into()), description: None, options: vec![("a".into(), "A".into(), None)] }
 }

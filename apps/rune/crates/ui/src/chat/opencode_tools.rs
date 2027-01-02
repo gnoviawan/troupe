@@ -12,7 +12,7 @@ use super::diff;
 use super::prompt_card::INSET;
 use super::tool_call::Summary;
 use super::tool_names::Human;
-use crate::type_::TEXT_XS;
+use crate::type_::{TEXT_SM, TEXT_TOUCH, TEXT_XS, XS};
 
 /// The longest script or input an approval shows. The reader approves all of it, so it gets
 /// more room than other arguments.
@@ -143,6 +143,34 @@ impl Ask {
             (None, Some(child)) => format!("Subagent \u{201c}{child}\u{201d} wants to {verb}"),
             (None, None) => format!("The agent is waiting for permission to {verb}"),
         }
+    }
+
+    /// The whole sentence of the card and the byte range of the subject in it. `repeated`: a
+    /// block below says the subject in full, so a long one is cut here.
+    pub fn words(&self, asker: Option<&str>, worktree: bool, repeated: bool) -> (String, std::ops::Range<usize>) {
+        let mut words = self.lead(asker);
+        words.push(' ');
+        let start = words.len();
+        let subject = self.subject.split_whitespace().collect::<Vec<_>>().join(" ");
+        match subject.char_indices().nth(super::approvals::CHIP_CHARS) {
+            Some((at, _)) if repeated => {
+                words.push_str(subject[..at].trim_end());
+                words.push('…');
+            }
+            _ => words.push_str(&subject),
+        }
+        let range = start..words.len();
+        words.push_str(if worktree { " in its worktree." } else { "." });
+        (words, range)
+    }
+
+    /// The sentence as one run of text, so the period sits right after the subject.
+    pub(super) fn sentence(&self, t: &Tokens, asker: Option<&str>, worktree: bool, repeated: bool, phone: bool) -> El {
+        let c = &t.colors;
+        let (words, range) = self.words(asker, worktree, repeated);
+        let span = rune::Span::new(range.start, range.end).mono().color(c.foreground).bg(c.muted, 2.0);
+        let span = if phone { span } else { span.size(XS) };
+        text(words).key("permission-sentence").font(if phone { TEXT_TOUCH } else { TEXT_SM }).color(c.muted_foreground).spans(vec![span]).wrap_anywhere().w_full().min_w(0.0)
     }
 
     /// The line under the answers.

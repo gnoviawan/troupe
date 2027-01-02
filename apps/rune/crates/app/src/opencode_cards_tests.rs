@@ -94,7 +94,7 @@ fn an_edit_approval_shows_the_change_and_the_scope() {
     ask(&mut rt, request(edit()));
     settle(&mut rt);
     assert!(present(&rt, "permission-diff-0"));
-    for words in ["permission to edit", "src/retry.rs", "4201", "Always allow editing all files", "Reject and stop", "Reject stops the agent."] {
+    for words in ["permission to edit src/retry.rs.", "4201", "Always allow editing all files", "Reject and stop", "Reject stops the agent."] {
         assert!(says(&rt, words), "{words}");
     }
     tap_settled(&mut rt, "permission-option-reject");

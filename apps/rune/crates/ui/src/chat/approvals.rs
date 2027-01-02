@@ -82,7 +82,7 @@ fn command(call: Option<&model::acp::types::Object>) -> Option<String> {
 }
 
 /// Longer than this, or on several lines, the detail block shows what the chip cuts.
-const CHIP_CHARS: usize = 60;
+pub(super) const CHIP_CHARS: usize = 60;
 
 /// What the block under the head shows, and whether it is a command. A command that is the
 /// title already stays in the chip; a chip that can't hold its title hands it to the block.
@@ -223,25 +223,28 @@ pub fn permission_prompt_with<S: 'static>(t: &'static Tokens, p: &PendingPermiss
     let title = oc.as_ref().map_or(title, |oc| oc.subject.clone());
     let preview = oc.as_ref().and_then(|_| super::opencode_tools::preview::<S>(t, p.tool_call.as_ref()));
     let block = detail(&title, run);
-    let lead = match &asking {
-        _ if let Some(oc) = &oc => oc.lead(asking.as_ref().map(|a| a.child.name.as_str())),
-        Some(a) => format!("{} sub-agent wants to run", a.child.name),
-        None => "The agent is waiting for permission to run".to_owned(),
-    };
     let body = if phone { TEXT_TOUCH } else { TEXT_SM };
-    let said = |words: String| text(words).font(body).color(c.muted_foreground).wrap().min_w(0.0).shrink();
-    let name = text(title).font(if phone { MONO_TOUCH } else { MONO_XS }).color(c.foreground).min_w(0.0).shrink();
-    // The block below says it in full; without one the chip wraps instead of cutting.
-    let name = if block.is_some() { name.single_line().truncate() } else { name.wrap_anywhere() };
-    let chip = row().min_w(0.0).shrink().px(6.0).py(2.0).radius(4.0).fill(c.muted).child(name);
-    let line = row()
-        .w_full()
-        .gap(4.0)
-        .items_center()
-        .flex_wrap()
-        .child(said(lead))
-        .child(row().min_w(0.0).max_w_full().items_center().child(chip).children((!in_worktree(&asking)).then(|| said(".".to_owned()))))
-        .children(in_worktree(&asking).then(|| said("in its worktree.".to_owned())));
+    let line = if let Some(oc) = &oc {
+        oc.sentence(t, asking.as_ref().map(|a| a.child.name.as_str()), in_worktree(&asking), block.is_some(), phone)
+    } else {
+        let lead = match &asking {
+            Some(a) => format!("{} sub-agent wants to run", a.child.name),
+            None => "The agent is waiting for permission to run".to_owned(),
+        };
+        let said = |words: String| text(words).font(body).color(c.muted_foreground).wrap().min_w(0.0).shrink();
+        let name = text(title).font(if phone { MONO_TOUCH } else { MONO_XS }).color(c.foreground).min_w(0.0).shrink();
+        // The block below says it in full; without one the chip wraps instead of cutting.
+        let name = if block.is_some() { name.single_line().truncate() } else { name.wrap_anywhere() };
+        let chip = row().min_w(0.0).shrink().px(6.0).py(2.0).radius(4.0).fill(c.muted).child(name);
+        row()
+            .w_full()
+            .gap(4.0)
+            .items_center()
+            .flex_wrap()
+            .child(said(lead))
+            .child(row().min_w(0.0).max_w_full().items_center().child(chip).children((!in_worktree(&asking)).then(|| said(".".to_owned()))))
+            .children(in_worktree(&asking).then(|| said("in its worktree.".to_owned())))
+    };
     let mut heading = row()
         .w_full()
         .gap(6.0)
