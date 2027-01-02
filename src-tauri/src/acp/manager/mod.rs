@@ -105,6 +105,8 @@ mod prompt_suggestions_tests;
 mod quota;
 mod reopen;
 mod reopen_gate;
+mod session_ext;
+pub(crate) use session_ext::{is_final_refusal, tagged_reopen_error, ForkAt, ForkError, ForkRequest, NotReopened, ReopenCall};
 #[cfg(test)]
 mod wire_error_props_tests;
 pub use reopen_gate::HostMove;
@@ -235,6 +237,8 @@ pub struct SessionCreationContext {
     /// promoted to a durable chat later via `promote_session` without losing
     /// the plan tool. Meaningless for non-ephemeral sessions (always injected).
     pub promotable: bool,
+    /// An ephemeral session that never becomes a chat (`session_ext`).
+    pub throwaway: bool,
     /// Set by the subagent orchestrator: this session is an orchestrated
     /// child, routed under the chat named by the origin. The driver seeds
     /// the child route from it inside `session/new`, so the child's
@@ -333,6 +337,7 @@ enum AcpCommand {
         home_chat: Option<std::path::PathBuf>,
         started_by: Option<String>,
         quota_probe: bool,
+        throwaway: bool,
         ask_rules: AskRules,
         reply: oneshot::Sender<Result<NewSessionOutcome, String>>,
     },
@@ -560,6 +565,7 @@ enum AcpCommand {
         content: Option<serde_json::Map<String, Value>>,
         reply: oneshot::Sender<Result<(), String>>,
     },
+    SessionExt(session_ext::Job),
     /// Ask the driver thread to wind down its connection and exit.
     Shutdown,
 }
@@ -1903,6 +1909,7 @@ impl AcpManager {
         // depth setting allows, and its own tool calls route through the
         // same host.
         let recipe_mcp = mcp_servers.clone();
+        let throwaway = session_ext::is_throwaway(&context);
         let recipe_cwd = cwd.clone();
         let recipe_directories = context.additional_directories.clone();
         let inject_host_tools =
@@ -1962,6 +1969,7 @@ impl AcpManager {
                 home_chat: context.home_chat,
                 started_by: context.started_by,
                 quota_probe: context.quota_probe,
+                throwaway,
                 ask_rules,
                 reply,
             })

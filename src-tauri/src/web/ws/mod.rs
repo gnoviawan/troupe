@@ -89,6 +89,7 @@ mod http_invoke;
 mod push;
 mod dispatch;
 mod import_session;
+mod fork_session;
 mod lifecycle;
 mod listeners;
 mod mcp_catalog;
@@ -636,6 +637,9 @@ pub(super) fn elapsed_ms(epoch: tokio::time::Instant) -> u64 {
 /// Unrecognized errors fall back to `NotImplemented` (preserves the human
 /// message verbatim).
 pub(super) fn acp_err_to_reply(id: String, err: String) -> WsReply {
+    if let Some(reply) = fork_session::reopen_refusal(&id, &err) {
+        return reply;
+    }
     if let Some(code) = map_prompt_error_code(&err) {
         return WsReply::err(id, code, err);
     }

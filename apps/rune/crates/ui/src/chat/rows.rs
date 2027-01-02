@@ -38,12 +38,13 @@ pub(super) fn build<S: 'static>(ctx: &Ctx<S>, s: &S, r: &Row, n: usize) -> El {
             let tail = *tail && !m.streaming;
             // The tail's Copy takes the whole turn's text, so its version holds the turn's stamps.
             let turn_stamps: Vec<u64> = if tail { turn.iter().filter(|&&i| i < messages.len()).map(|&i| stamp(ctx, s, i)).collect() } else { Vec::new() };
-            let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, turn_stamps, Shown::of(ctx, s, &m.id));
+            let fork = if tail { super::fork::Offer::at(ctx, s, *index) } else { super::fork::Offer::None };
+            let inputs = ("reply", stamp(ctx, s, *index), streaming, tail, last, retry, fork, turn_stamps, Shown::of(ctx, s, &m.id));
             cached_row(ctx, &r.key, inputs, || {
                 let words = message_text(m);
                 // The tail's Copy takes the whole turn's text (`agentCopyText = turnText ?? text`).
                 let copy = turn_text(messages, turn).unwrap_or_else(|| words.clone());
-                reply(ctx, s, m, &words, &copy, streaming, tail, last, retry)
+                reply(ctx, s, m, &words, &copy, streaming, tail, last, retry, fork)
             })
         }),
         RowKind::Activity(a) => Some(activity(ctx, s, &r.key, a)),
@@ -132,7 +133,7 @@ enum Second {
 /// and on the phone `⋯`, which opens the actions sheet. Hover reveals the row unless it is
 /// pinned (the last message); the phone, which has no hover, always shows it with 44 px
 /// targets (`touchSlots`).
-fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, pinned: bool, more: Option<MessageSheet>) -> El {
+fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, pinned: bool, fork: Option<El>, more: Option<MessageSheet>) -> El {
     let t = ctx.t;
     let size = if ctx.phone { IconActionSize::Default } else { IconActionSize::Sm };
     let user = matches!(second, Second::Edit(_));
@@ -153,6 +154,7 @@ fn actions<S: 'static>(ctx: &Ctx<S>, id: &str, text: String, second: Second, pin
         ),
         Second::None => {}
     }
+    buttons.extend(fork);
     if let Some(sheet) = more {
         let open = ctx.lenses.message_sheet;
         let session = ctx.session.clone();
@@ -262,7 +264,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
     if !words.is_empty() {
         content = content.child(bubble);
     }
-    let content = content.child(actions(ctx, id, copy, edit, last, sheet.clone()));
+    let content = content.child(actions(ctx, id, copy, edit, last, None, sheet.clone()));
     let mut out = col().w_full().py(8.0).items_end().hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, true) {
         out = out.child(hint);
@@ -274,7 +276,7 @@ fn user<S: 'static>(ctx: &Ctx<S>, s: &S, id: &str, words: &str, blocks: &[serde_
 /// A visible reply: its prose in a ghost bubble, then the turn's actions on its tail, shown
 /// at rest only on the last row.
 #[allow(clippy::too_many_arguments)]
-fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool) -> El {
+fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, words: &str, copy: &str, streaming: bool, tail: bool, pinned: bool, retry: bool, fork: super::fork::Offer) -> El {
     let id = m.id.as_str();
     let prose = markdown::reply_prose(ctx.t, &format!("md-{id}"), words, streaming, &ctx.hooks.for_message(id));
     let mut content = col().key(message_key(id)).w_full().min_w(0.0).gap(4.0).child(prose);
@@ -295,7 +297,7 @@ fn reply<S: 'static>(ctx: &Ctx<S>, s: &S, m: &model::acp::types::ChatMessage, wo
         .and_then(|sheet| phone_sheet(ctx, s, sheet));
     if tail {
         let second = if retry { Second::Retry } else { Second::None };
-        content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, sheet.clone()));
+        content = content.child(actions(ctx, id, copy.to_owned(), second, pinned, fork.button(ctx, id), sheet.clone()));
     }
     let mut out = col().w_full().py(8.0).hover_group().child(long_press(ctx, content, sheet));
     if let Some(hint) = select_hint(ctx, s, id, tail) {

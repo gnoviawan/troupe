@@ -233,6 +233,9 @@ pub fn message_sheet(s: &State, t: &'static Tokens, window: (f32, f32), layer: &
             (lenses.retry)(s, &session);
         }));
     }
+    if sheet.reply {
+        rows.extend(crate::chat_fork::sheet_row(s, t, &sheet.session, Some(&sheet.message_id), MESSAGE_SHEET));
+    }
     crate::phone::sheet(MESSAGE_SHEET, sheet.title().to_owned(), s)
         .child(rune::col().w_full().items_stretch().children(rows))
         .build(t, window, layer);

@@ -61,6 +61,7 @@ pub(crate) enum Caller {
     OneShot(super::oneshot::OneShotId),
     Prepare(super::warm::PrepareId),
     Switch(super::switch_run::SwitchId),
+    Fork(u64),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -650,6 +651,7 @@ impl State {
             (Caller::OneShot(id), outcome) => self.on_oneshot_agent(id, outcome, fx),
             (Caller::Prepare(id), outcome) => self.on_prepare_agent(id, outcome, fx),
             (Caller::Switch(id), outcome) => self.on_switch_agent(id, outcome, fx),
+            (Caller::Fork(id), outcome) => self.on_fork_agent(id, outcome, fx),
         }
     }
 }

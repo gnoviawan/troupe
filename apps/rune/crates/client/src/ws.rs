@@ -1490,7 +1490,7 @@ pub(crate) fn runs_twice_with_harm(kind: WsRequestType) -> bool {
         // The devices that connected with the new link are thrown out again.
         ListenersRotateToken => true,
         // A second one is there.
-        AddClaudeAccount | AddCodexAccount | AddAntigravityAccount | SshDuplicateProfile => true,
+        ForkSession | AddClaudeAccount | AddCodexAccount | AddAntigravityAccount | SshDuplicateProfile => true,
         // It starts once more, after the first one is done.
         StartCodexAccountLogin | StartAntigravityAccountLogin | AuthenticateAgent | SshSessionOpen => true,
         // By then another file can be at the path.

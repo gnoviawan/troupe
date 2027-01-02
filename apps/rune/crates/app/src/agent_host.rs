@@ -41,6 +41,7 @@ impl State {
                 if std::mem::take(&mut self.agent_auth.trust.grant_next) {
                     payload["trustWorkspace"] = json!(true);
                 }
+                self.mark_session_call(&effect, &mut payload);
                 (WsRequestType::CreateSession, payload)
             }
             Effect::KillAgent { agent_id, .. } => (WsRequestType::KillAgent, json!({ "agentId": agent_id })),
@@ -218,6 +219,7 @@ impl State {
 
     /// The host's answer to an agent, session or switch command.
     pub(crate) fn agent_command_settled(&mut self, effect: Effect, result: Result<Option<Value>, WsError>) {
+        self.fork_command_settled(&effect, &result);
         match &result {
             Err(e) if self.hold_command_for_trust(&effect, e) => return,
             Err(_) => {}

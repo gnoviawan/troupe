@@ -46,6 +46,9 @@ mod discovery;
 mod effect;
 mod ensure;
 mod event;
+pub mod fork;
+#[cfg(test)]
+mod fork_tests;
 mod handoff;
 pub mod mention_transcript;
 #[cfg(test)]
@@ -552,6 +555,9 @@ pub struct Book {
     /// The import listings and imports in flight.
     #[serde(skip)]
     pub(crate) imports: import::ImportBook,
+    /// The forks on their way.
+    #[serde(skip)]
+    pub(crate) forks: fork::ForkBook,
     /// The reloads and crashed-chat retries in flight.
     #[serde(skip)]
     pub(crate) restarts: restart::RestartBook,
@@ -848,6 +854,7 @@ pub fn step(state: &mut State, event: Event, env: &mut Env<'_>) -> Vec<Effect> {
             state.mark_resume_failed(&session_id, &reason);
         }
         Event::ReloadChat(session_id) => state.reload_chat(session_id, env, &mut fx),
+        Event::ForkChat(session_id, message_id, listed) => state.fork_chat(session_id, message_id, listed.unwrap_or_default(), &mut fx),
         Event::RetryCrashedSession(session_id, wire) => state.retry_crashed_session(session_id, wire, env, &mut fx),
         Event::TurnEnd(end) => state.on_turn_end(end, env, &mut fx),
         Event::HoldForLaunch(session_id) => {

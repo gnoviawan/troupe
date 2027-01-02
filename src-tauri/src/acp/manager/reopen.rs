@@ -556,6 +556,8 @@ where
             req.additional_directories.to_vec(),
         ))
         .await;
+    let first_attempt =
+        super::session_ext::retry_busy_thread(first_attempt, limit, &req, &mut send_reopen).await;
 
     let raw_error = match first_attempt {
         Ok(Ok(response)) => {
@@ -576,7 +578,7 @@ where
     };
 
     let Some(mismatch) = detect_cwd_mismatch(&raw_error) else {
-        return Err(acp_err_wire_string(raw_error));
+        return Err(super::session_ext::reopen_error(raw_error));
     };
     let original_wire_error = acp_err_wire_string(raw_error);
     let redacted = crate::logging::redact_session_id(req.session_id);
@@ -651,7 +653,7 @@ where
             Ok(outcome)
         }
         Ok(Err(retry_error)) => {
-            let wire = acp_err_wire_string(retry_error);
+            let wire = super::session_ext::reopen_error(retry_error);
             log::warn!(
                 "[acp] session {redacted} {} retry after cwd mismatch failed: {wire}",
                 req.op

@@ -523,6 +523,22 @@ pub enum Effect {
         #[serde(skip_serializing)]
         retried: bool,
     },
+    /// Send `fork_session`; then `AgentCommandDone` or `AgentCommandFailed`.
+    ForkSession {
+        agent_id: String,
+        session_id: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        after_turn: Option<String>,
+        #[serde(skip_serializing)]
+        fork: u64,
+    },
+    /// The chat `from` was forked into `session_id`, which opens now.
+    ChatForked {
+        from: String,
+        session_id: String,
+        session: Value,
+        own_account: bool,
+    },
     /// The import `request` finished its `done`-th session with `outcome`.
     ImportProgress {
         #[serde(skip_serializing)]

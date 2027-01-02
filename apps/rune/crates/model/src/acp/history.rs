@@ -369,6 +369,7 @@ impl State {
         // Without its walk, an open does not go on when the one it was redirected to fails.
         self.book.history.walks.clear();
         self.book.switch.not_followed.clear();
+        self.book.forks.forget_runs();
         let ids: Vec<OpenId> = self.book.history.opens.keys().copied().collect();
         for id in ids {
             let Some(session_id) = self.open_of(id).map(|open| open.session_id.clone()) else {
@@ -387,7 +388,7 @@ impl State {
     }
 
     /// `withSessionResumeError`, then the open fails with the same error.
-    fn fail_open(&mut self, id: OpenId, error: &HostError, fx: &mut Vec<Effect>) {
+    pub(super) fn fail_open(&mut self, id: OpenId, error: &HostError, fx: &mut Vec<Effect>) {
         let Some(session_id) = self.open_of(id).map(|open| open.session_id.clone()) else {
             return;
         };
@@ -872,6 +873,10 @@ impl State {
             self.clear_replay_if_current(&open);
             return self.finish_open(*id, None, fx);
         }
+        if self.follow_continuation(*id, reply, fx) {
+            return;
+        }
+        self.note_reopened_config(&open.session_id, &open.live_agent, &open.payload);
         let session_id = open.session_id.clone();
         if let (Some(baseline), Some(session)) =
             (&open.baseline, self.sessions.get_mut(&session_id))
@@ -949,6 +954,14 @@ impl State {
             return self.attach_live_turn(id, (open.turn_live && !open.ended) || open.begun.is_some(), fx);
         }
         let session_id = open.session_id.clone();
+        if super::fork::is_explained(&error) {
+            if matches!(command, Effect::LoadSession { .. }) {
+                self.restore_history_transcript(&session_id, &open.payload, open.head_anchored, fx);
+            }
+            self.note_reopened_config(&session_id, &open.live_agent, &open.payload);
+            self.fail_open(id, &error, fx);
+            return self.note_explained_refusal(&session_id, &error);
+        }
         if let Effect::ResumeSession {
             agent_id,
             session_id: _,

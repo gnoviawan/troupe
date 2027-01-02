@@ -172,6 +172,7 @@ impl OneShotSession {
                 SessionCreationContext {
                     project_id,
                     ephemeral: true,
+                    throwaway: true,
                     tool_allowlist: Some(tools),
                     ..SessionCreationContext::default()
                 },

@@ -633,6 +633,7 @@ pub(super) async fn drive_connection(
     {
         driver_state.lock().quota_hits().enable();
     }
+    super::session_ext::prepare(&driver_state, &config);
     let debug_agent_id = agent_id.clone();
     // Windows has no browser-open shim: Antigravity opens the browser itself
     // and prints the sign-in URL to stderr, which is how the sign-in dialog
@@ -773,6 +774,9 @@ pub(super) async fn drive_connection(
                     &raw_agent_id,
                     &raw.0,
                 ) {
+                    return Ok(agent_client_protocol::Handled::Yes);
+                }
+                if super::session_ext::claim_update(&raw_state, &raw.0) {
                     return Ok(agent_client_protocol::Handled::Yes);
                 }
                 raw_state.lock().note_crew_notification(&raw.0);

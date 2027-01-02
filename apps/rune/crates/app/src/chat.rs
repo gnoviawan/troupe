@@ -630,6 +630,7 @@ impl State {
                         .and_then(|other| self.run_control(other))
                         .and_then(|other| self.run_agent_command(other))
                         .and_then(|other| self.run_history_effect(other))
+                        .and_then(|other| self.run_fork_effect(other))
                         .and_then(|other| self.run_mcp_effect(other))
                         .and_then(|other| self.run_import_effect(other))
                     {

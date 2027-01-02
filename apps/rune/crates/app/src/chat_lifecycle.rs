@@ -39,6 +39,8 @@ pub struct Lifecycle {
     resumes: BTreeMap<u64, String>,
     resume_seq: u64,
     pub reload_confirm: Option<ReloadConfirm>,
+    /// The toast of each chat being forked.
+    pub fork_toasts: BTreeMap<String, u64>,
     /// Since when the link has been down, on the frame clock.
     pub down_since: Option<f64>,
     /// Per chat, since when a prompt has waited to be confirmed.

@@ -385,6 +385,7 @@ fn project_path_override(env: &HashMap<String, String>) -> Option<&str> {
 }
 
 mod accounts;
+mod inherit;
 mod usage;
 pub use accounts::CodexSignInCheck;
 #[cfg(test)]

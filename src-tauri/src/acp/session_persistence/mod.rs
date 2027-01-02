@@ -67,6 +67,7 @@ mod cwd;
 mod diff_stat;
 mod imported;
 mod jsonl;
+mod lineage;
 mod mcp_list;
 mod model;
 mod normalize;

@@ -85,7 +85,7 @@ pub(super) async fn run_command_loop(
         log::info!("[acp] agent {agent_id}: advertising native subagent sessions");
     }
     log::info!("[acp] agent {agent_id}: advertising prompt suggestions");
-    let init_message = match initialize_message(&init_request, profile.native_subagents) {
+    let init_message = match super::session_ext::with_cursors(initialize_message(&init_request, profile.native_subagents), &driver_state) {
         Ok(message) => message,
         Err(error) => {
             let _ = init_tx.send(Err(InitFailure {
@@ -162,6 +162,7 @@ pub(super) async fn run_command_loop(
                 );
             }
             driver_state.lock().subagent_records().set_agent(family);
+            super::session_ext::negotiate(&driver_state, &mut response.agent_capabilities, &value);
 
             spawned.store(true, Ordering::Release);
             let _ = init_tx.send(Ok(InitOutcome {
@@ -211,6 +212,7 @@ pub(super) async fn run_command_loop(
     while let Some(command) = command_rx.recv().await {
         match command {
             AcpCommand::Shutdown => break,
+            AcpCommand::SessionExt(job) => job.run(&cx, &driver_state, persistence.as_ref(), &sinks, &agent_id),
 
             AcpCommand::NewSession {
                 cwd,
@@ -229,6 +231,7 @@ pub(super) async fn run_command_loop(
                 home_chat,
                 started_by,
                 quota_probe,
+                throwaway,
                 ask_rules,
                 reply,
             } => {
@@ -240,6 +243,7 @@ pub(super) async fn run_command_loop(
                 let req_agent_id = agent_id.clone();
                 let req_state = driver_state.clone();
                 let req_persistence = persistence.clone();
+                let contract_store = persistence.clone();
                 spawn_request(&cx, slot, async move {
                     // #2950: cold-start boundary timing for session/new.
                     let new_started = std::time::Instant::now();
@@ -250,6 +254,7 @@ pub(super) async fn run_command_loop(
                         .mcp_servers(mcp_servers)
                         .additional_directories(additional_directories);
                     let meta = session_meta(&profile, ask_rules, tool_allowlist.as_ref());
+                    let meta = super::session_ext::new_session_meta(meta, &req_state, throwaway);
                     if let Some(meta) = meta {
                         request = request.meta(meta);
                     }
@@ -269,6 +274,7 @@ pub(super) async fn run_command_loop(
                             let resolved =
                                 resolve_models(response.config_options.as_deref(), sent.legacy);
                             let session_id = SessionId::from(response.session_id);
+                            super::session_ext::opened_new(&req_state, &session_id.0, throwaway);
                             // Story 8: the registration metadata is built once —
                             // durable sessions register immediately; ephemeral
                             // sessions stash it on the driver state so a later
@@ -392,6 +398,7 @@ pub(super) async fn run_command_loop(
                                 }
                             }
 
+                            super::session_ext::remember_new_contract(&req_state, contract_store.as_ref(), &session_id.0);
                             // Cache the agent-advertised Model-selector configId so
                             // `set_model` targets it instead of hardcoding "model".
                             if let Some(id) = events::model_config_id_from_options(
@@ -686,9 +693,7 @@ pub(super) async fn run_command_loop(
                     if let Ok(outcome) = &result {
                         req_state.lock().set_ask_rules(&session_id.0, ask_rules);
                         if let Some(briefing) = &briefing {
-                            req_state
-                                .lock()
-                                .note_opened(&session_id.0, briefing.told_by_reopen());
+                            super::session_ext::note_reopened(&req_state, req_persistence.as_ref(), &session_id.0, briefing.told_by_reopen());
                         }
                         if let Some(id) =
                             events::model_config_id_from_options(outcome.config_options.as_deref())
@@ -926,9 +931,7 @@ pub(super) async fn run_command_loop(
                     )
                     .await;
                     if let (Ok(_), Some(briefing)) = (&result, &briefing) {
-                        req_state
-                            .lock()
-                            .note_opened(&session_id.0, briefing.told_by_reopen());
+                        super::session_ext::note_reopened(&req_state, req_persistence.as_ref(), &session_id.0, briefing.told_by_reopen());
                     }
                     match &result {
                         Ok(_) => req_state.lock().set_ask_rules(&session_id.0, ask_rules),
@@ -1341,6 +1344,7 @@ pub(super) async fn run_command_loop(
                         );
                         if let (true, Some(told)) = (taken, told) {
                             turn_state.lock().note_heard(&session_id.0, told);
+                            super::session_ext::note_contract_heard(&turn_state, turn_persistence.as_ref(), &session_id.0);
                         }
                         turn_plan_server.end_turn(&turn_agent_id.0, &session_id.0);
                         // Issue #784: an `ask_user` call still open when the turn ends
@@ -1570,6 +1574,7 @@ pub(super) async fn run_command_loop(
                     // durable writer — flush any relay-buffered pre-registration
                     // events so the durable seq run stays contiguous.
                     if matches!(&result, Ok(outcome) if outcome.promoted) {
+                        super::session_ext::remember_new_contract(&req_state, req_persistence.as_ref(), &session_id.0);
                         for sink in &req_sinks {
                             sink.note_session_registered(&session_id.0);
                         }

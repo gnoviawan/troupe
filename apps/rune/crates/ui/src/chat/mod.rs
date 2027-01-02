@@ -28,6 +28,7 @@ pub mod comu_consent;
 pub mod consent;
 pub mod diff;
 pub mod enter;
+pub mod fork;
 pub mod latest;
 pub mod elicitation;
 pub mod elicitation_questions;
@@ -78,6 +79,8 @@ mod elicitation_tests;
 mod elicitation_questions_tests;
 #[cfg(test)]
 mod message_actions_tests;
+#[cfg(test)]
+mod fork_tests;
 #[cfg(test)]
 mod notice_tests;
 #[cfg(test)]

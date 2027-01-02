@@ -57,6 +57,7 @@ fn view(s: &S, cx: &mut Cx<S>) -> El {
             editor_slot: &|_| crate::editor::EditorSlot::Idle,
             terminal_closing: &|_| false,
             reload_blocked: &|_| None,
+            can_fork: &|_| false,
             pop_out: false,
             dark: true,
             caption: 0.0,

@@ -678,6 +678,7 @@ fn main_area(
             // close-in-flight row to guard yet.
             terminal_closing: &|_| false,
             reload_blocked: &|session: &str| s.session.chat.acp.reload_blocked_reason(session).map(str::to_owned),
+            can_fork: &|session: &str| s.can_fork_chat(session),
             pop_out: crate::thread_window::supported(),
             dark: true,
             caption,

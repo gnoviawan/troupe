@@ -137,6 +137,36 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = ()>,
 {
+    import_with(acp, persistence, request, None, cleanup).await
+}
+
+/// Import the fork of the chat `source`, which takes over its place and gets
+/// `title`.
+pub(crate) async fn import_fork<F, Fut>(
+    acp: &Arc<AcpManager>,
+    persistence: &Arc<SessionPersistence>,
+    request: ImportAgentSessionRequest,
+    origin: (&SessionMetadata, String),
+    cleanup: F,
+) -> Result<SessionMetadata, ImportAgentSessionError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    import_with(acp, persistence, request, Some(origin), cleanup).await
+}
+
+async fn import_with<F, Fut>(
+    acp: &Arc<AcpManager>,
+    persistence: &Arc<SessionPersistence>,
+    request: ImportAgentSessionRequest,
+    origin: Option<(&SessionMetadata, String)>,
+    cleanup: F,
+) -> Result<SessionMetadata, ImportAgentSessionError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
     let session_id = request.session_id.trim().to_string();
     // A directory name may end in whitespace on POSIX: only the emptiness check trims.
     let cwd = request.cwd.clone();
@@ -186,16 +216,25 @@ where
         return Err(ImportAgentSessionError::AlreadyKnown);
     }
 
-    match load_and_close(
-        acp,
-        persistence,
-        &request.agent_id,
-        &session_id,
-        &cwd,
-        updated_at,
-    )
-    .await
-    {
+    let imported = async {
+        // Before the history: a failed import must not count as a project chat.
+        if let Some((source, title)) = origin {
+            persistence
+                .inherit_from(&session_id, source, Some(title))
+                .await
+                .map_err(|error| ImportAgentSessionError::Persistence(error.to_string()))?;
+        }
+        load_and_close(
+            acp,
+            persistence,
+            &request.agent_id,
+            &session_id,
+            &cwd,
+            updated_at,
+        )
+        .await
+    };
+    match imported.await {
         Ok(metadata) => {
             log::info!(
                 "[acp-import] success session_id={log_id} messages={}",
@@ -229,6 +268,8 @@ async fn load_and_close(
     cwd: &str,
     updated_at: Option<u64>,
 ) -> Result<SessionMetadata, ImportAgentSessionError> {
+    // A read opens nothing, so there is nothing to hand back.
+    let opened = !acp.imports_without_opening(agent_id);
     if let Err(message) = acp
         .import_session_history(
             agent_id,
@@ -240,7 +281,7 @@ async fn load_and_close(
     {
         // The agent loaded the session but the log lost steps: hand it back. A
         // live session of another flow (`ACP_IMPORT_SESSION_LIVE`) is not ours to close.
-        if message.starts_with("ACP_IMPORT_INCOMPLETE") {
+        if opened && message.starts_with("ACP_IMPORT_INCOMPLETE") {
             close_agent_session(acp, agent_id, session_id).await;
         }
         if message.starts_with("ACP_IMPORT_SESSION_LIVE") {
@@ -252,13 +293,15 @@ async fn load_and_close(
     // The agent now holds the session: every way out from here hands it back,
     // or a retry would find it live.
     if let Err(error) = flush_checked(persistence, session_id).await {
-        close_agent_session(acp, agent_id, session_id).await;
+        if opened {
+            close_agent_session(acp, agent_id, session_id).await;
+        }
         return Err(error);
     }
     // Closing hands the session back: a later reopen attaches the project's MCP
     // servers, which this import did not. An agent that cannot close it keeps it
     // loaded; `session/resume` is then answered by the host.
-    let closed = close_agent_session(acp, agent_id, session_id).await;
+    let closed = opened && close_agent_session(acp, agent_id, session_id).await;
     if !closed {
         persistence
             .finalize_session(session_id, PersistedSessionStatus::Closed)

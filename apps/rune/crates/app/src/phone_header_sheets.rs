@@ -68,6 +68,7 @@ pub(crate) fn more_sheet(s: &State, t: &'static Tokens, window: (f32, f32), laye
         );
     }
     if let Some(session) = header_chat(s) {
+        let fork = crate::chat_fork::sheet_row(s, t, &session, None, MORE);
         // `MobileHeaderMoreSheet`'s Reload: a touch has no hover, so a disabled row says why
         // under its label.
         let blocked = s.session.chat.acp.reload_blocked_reason(&session);
@@ -93,6 +94,7 @@ pub(crate) fn more_sheet(s: &State, t: &'static Tokens, window: (f32, f32), laye
             }),
         };
         rows.push(reload);
+        rows.extend(fork);
     }
     rows.push(
         mobile::sheet_row(t, glyph("Bug"), "Report a bug", false).on_press(|s: &mut State| {

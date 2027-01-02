@@ -101,34 +101,9 @@ export type AgentsWatchDelta = {
 }
 
 /** The host fact an `agents` delta reports. */
-export type AgentsWatchEvent =
-  | 'agent_spawned'
-  | 'agent_crashed'
-  | 'agent_error'
-  | 'agent_disconnected'
-  | 'browser_open_request'
-  | 'agent_sign_in_request'
-  | 'agent_sign_in_resolved'
-  | 'browser_policy_changed'
-  | 'comu_policy_changed'
-  | 'codex_usage_update'
-  | 'automation_changed'
-  | 'automation_resync'
+export type AgentsWatchEvent = 'agent_spawned' | 'agent_crashed' | 'agent_error' | 'agent_disconnected' | 'browser_open_request' | 'agent_sign_in_request' | 'agent_sign_in_resolved' | 'browser_policy_changed' | 'comu_policy_changed' | 'codex_usage_update' | 'automation_changed' | 'automation_resync'
 
-export const AgentsWatchEventValues = [
-  'agent_spawned',
-  'agent_crashed',
-  'agent_error',
-  'agent_disconnected',
-  'browser_open_request',
-  'agent_sign_in_request',
-  'agent_sign_in_resolved',
-  'browser_policy_changed',
-  'comu_policy_changed',
-  'codex_usage_update',
-  'automation_changed',
-  'automation_resync'
-] as const
+export const AgentsWatchEventValues = ['agent_spawned', 'agent_crashed', 'agent_error', 'agent_disconnected', 'browser_open_request', 'agent_sign_in_request', 'agent_sign_in_resolved', 'browser_policy_changed', 'comu_policy_changed', 'codex_usage_update', 'automation_changed', 'automation_resync'] as const
 
 /** Whether the agent can sign out. */
 export type AuthCapabilities = {
@@ -166,15 +141,12 @@ export type BackgroundCommand = {
   /** The command's description, else its tool call title. */
   title: string
   toolCallId: string
-} & (
-  | {
-      state: 'running'
-    }
-  | {
-      endedAtMs: number
-      state: 'ended'
-    }
-)
+} & ({
+  state: 'running'
+} | {
+  endedAtMs: number
+  state: 'ended'
+})
 
 /** One session's background commands as of `revision`. */
 export type BackgroundCommandList = {
@@ -279,6 +251,16 @@ export type ChatAskOption = {
   kind: string
   name: string
   optionId: string
+}
+
+/**
+ * `continuedIn` in the reply to a `resume_session` or `load_session` sent
+ * with `continueIfMissing: true`: the chat goes on in another session, and
+ * the one asked for was not opened.
+ */
+export type ChatContinued = {
+  configId: string
+  newSessionId: string
 }
 
 /**
@@ -678,6 +660,31 @@ export type EphemeralGithubCloneToken = {
   token: string
 }
 
+/**
+ * `fork_session` request payload. The agent must advertise
+ * `capabilities._meta.troupeSessions.fork`.
+ */
+export type ForkSessionPayload = {
+  /**
+   * Keep the history up to and including the turn this user message
+   * opened (`turn:<turnId>` or `user:seq-<seq>`). Absent: the whole chat.
+   */
+  afterTurn?: string
+  /** A live agent of the chat's kind. */
+  agentId: string
+  sessionId: string
+}
+
+/** `fork_session` reply payload. */
+export type ForkSessionReply = {
+  /** The new chat has an account choice of its own, kept from the source. */
+  ownAccount: boolean
+  /** Its entry in the chat history index. */
+  session: unknown
+  /** The new chat. */
+  sessionId: string
+}
+
 /** One debounced batch of changed paths under the project root. */
 export type FsWatchChangeDelta = {
   paths: Array<string>
@@ -875,22 +882,9 @@ export type PushKeys = {
  * A kind of push a device can ask for. `turn-failed` is a turn that ended with
  * `error`, `timeout` or `crashed`; `turn-finished` is every other end.
  */
-export type PushKind =
-  | 'permission-needed'
-  | 'question-waiting'
-  | 'turn-finished'
-  | 'turn-failed'
-  | 'device-paired'
-  | 'device-changes-requested'
+export type PushKind = 'permission-needed' | 'question-waiting' | 'turn-finished' | 'turn-failed' | 'device-paired' | 'device-changes-requested'
 
-export const PushKindValues = [
-  'permission-needed',
-  'question-waiting',
-  'turn-finished',
-  'turn-failed',
-  'device-paired',
-  'device-changes-requested'
-] as const
+export const PushKindValues = ['permission-needed', 'question-waiting', 'turn-finished', 'turn-failed', 'device-paired', 'device-changes-requested'] as const
 
 export type PushSubscribePayload = {
   hideContent: boolean
@@ -1117,12 +1111,7 @@ export type SshTransferProgress = {
 }
 
 /** An `ssh` delta: one SSH fact, tagged by `event`. */
-export type SshWatchDelta =
-  | SshSessionProgress
-  | SshHostKeyPrompt
-  | SshHostKeyResolved
-  | SshSessionEnded
-  | SshTransferProgress
+export type SshWatchDelta = SshSessionProgress | SshHostKeyPrompt | SshHostKeyResolved | SshSessionEnded | SshTransferProgress
 
 /**
  * `ssh` watch state: the host-key questions open now. A client that missed
@@ -1288,18 +1277,9 @@ export type TerminalsWatchState = {
 }
 
 /** Who named a chat; a local alias wins over every other source. */
-export type TitleSource =
-  | 'background_generated'
-  | 'agent_supplied'
-  | 'derived_first_message'
-  | 'local_alias'
+export type TitleSource = 'background_generated' | 'agent_supplied' | 'derived_first_message' | 'local_alias'
 
-export const TitleSourceValues = [
-  'background_generated',
-  'agent_supplied',
-  'derived_first_message',
-  'local_alias'
-] as const
+export const TitleSourceValues = ['background_generated', 'agent_supplied', 'derived_first_message', 'local_alias'] as const
 
 /**
  * `update_project` request payload. `cascade: true` stops the project's live
@@ -1389,28 +1369,9 @@ export type WebTerminalErrReply = {
  * answer domain codes outside this set (`VALIDATION_ERROR`), so a reply's
  * `code` stays a string.
  */
-export type WebTerminalErrorCode =
-  | 'UNAUTHORIZED'
-  | 'PROTOCOL_VERSION_MISMATCH'
-  | 'INVALID_CLIENT_IDENTITY'
-  | 'FORBIDDEN'
-  | 'OUTCOME_UNKNOWN'
-  | 'COMMAND_CONFLICT'
-  | 'INVALID_COMMAND_ID'
-  | 'TERMINAL_LIMIT'
-  | 'PROJECT_BUSY'
+export type WebTerminalErrorCode = 'UNAUTHORIZED' | 'PROTOCOL_VERSION_MISMATCH' | 'INVALID_CLIENT_IDENTITY' | 'FORBIDDEN' | 'OUTCOME_UNKNOWN' | 'COMMAND_CONFLICT' | 'INVALID_COMMAND_ID' | 'TERMINAL_LIMIT' | 'PROJECT_BUSY'
 
-export const WebTerminalErrorCodeValues = [
-  'UNAUTHORIZED',
-  'PROTOCOL_VERSION_MISMATCH',
-  'INVALID_CLIENT_IDENTITY',
-  'FORBIDDEN',
-  'OUTCOME_UNKNOWN',
-  'COMMAND_CONFLICT',
-  'INVALID_COMMAND_ID',
-  'TERMINAL_LIMIT',
-  'PROJECT_BUSY'
-] as const
+export const WebTerminalErrorCodeValues = ['UNAUTHORIZED', 'PROTOCOL_VERSION_MISMATCH', 'INVALID_CLIENT_IDENTITY', 'FORBIDDEN', 'OUTCOME_UNKNOWN', 'COMMAND_CONFLICT', 'INVALID_COMMAND_ID', 'TERMINAL_LIMIT', 'PROJECT_BUSY'] as const
 
 /** A terminal lifecycle or metadata change. */
 export type WebTerminalEventFrame = {
@@ -1419,57 +1380,45 @@ export type WebTerminalEventFrame = {
 }
 
 /** The payload of a [`WebTerminalEventFrame`]. */
-export type WebTerminalEventPayload =
-  | {
-      cwd: string | null
-      exit_code: number | null
-      kind: string
-      line_empty: boolean
-      nonce: string | null
-      prompt_generation: number | null
-      prompt_suppressed: boolean
-      session_id: string
-      terminal_id: string
-      type: 'session_lifecycle'
-    }
-  | {
-      exit_code: number | null
-      signal: number | null
-      terminal_id: string
-      type: 'exit'
-    }
-  | {
-      cwd: string
-      terminal_id: string
-      type: 'cwd_changed'
-    }
-  | {
-      branch: string | null
-      terminal_id: string
-      type: 'git_branch_changed'
-    }
-  | {
-      status: GitStatus | null
-      terminal_id: string
-      type: 'git_status_changed'
-    }
-  | {
-      exit_code: number
-      terminal_id: string
-      type: 'exit_code_changed'
-    }
+export type WebTerminalEventPayload = {
+  cwd: string | null
+  exit_code: number | null
+  kind: string
+  line_empty: boolean
+  nonce: string | null
+  prompt_generation: number | null
+  prompt_suppressed: boolean
+  session_id: string
+  terminal_id: string
+  type: 'session_lifecycle'
+} | {
+  exit_code: number | null
+  signal: number | null
+  terminal_id: string
+  type: 'exit'
+} | {
+  cwd: string
+  terminal_id: string
+  type: 'cwd_changed'
+} | {
+  branch: string | null
+  terminal_id: string
+  type: 'git_branch_changed'
+} | {
+  status: GitStatus | null
+  terminal_id: string
+  type: 'git_status_changed'
+} | {
+  exit_code: number
+  terminal_id: string
+  type: 'exit_code_changed'
+}
 
 /**
  * Terminal session frames. Additive host control messages use dedicated types
  * so existing clients can adopt them without changing exhaustive matches.
  */
-export type WebTerminalFrame =
-  | WebTerminalAuthChallenge
-  | WebTerminalReply
-  | WebTerminalDataFrame
-  | WebTerminalReplayFrame
-  | WebTerminalGapFrame
-  | WebTerminalEventFrame
+export type WebTerminalFrame = WebTerminalAuthChallenge | WebTerminalReply | WebTerminalDataFrame | WebTerminalReplayFrame | WebTerminalGapFrame | WebTerminalEventFrame
 
 /** The output stream lagged and lost chunks after `lastSeq`. */
 export type WebTerminalGapFrame = {
@@ -1545,50 +1494,9 @@ export type WebTerminalRequest = {
 }
 
 /** A `/terminal/ws` request `type`. */
-export type WebTerminalRequestType =
-  | 'authenticate'
-  | 'get_auth_status'
-  | 'spawn'
-  | 'write'
-  | 'command_editor_submit'
-  | 'command_editor_request_completion'
-  | 'command_editor_cancel_completion'
-  | 'command_editor_restore_prompt'
-  | 'resize'
-  | 'kill'
-  | 'attach'
-  | 'detach'
-  | 'rotate_claim'
-  | 'revoke_claim'
-  | 'get_cwd'
-  | 'get_git_branch'
-  | 'get_git_status'
-  | 'get_exit_code'
-  | 'list_preserved'
-  | 'set_visibility'
+export type WebTerminalRequestType = 'authenticate' | 'get_auth_status' | 'spawn' | 'write' | 'command_editor_submit' | 'command_editor_request_completion' | 'command_editor_cancel_completion' | 'command_editor_restore_prompt' | 'resize' | 'kill' | 'attach' | 'detach' | 'rotate_claim' | 'revoke_claim' | 'get_cwd' | 'get_git_branch' | 'get_git_status' | 'get_exit_code' | 'list_preserved' | 'set_visibility'
 
-export const WebTerminalRequestTypeValues = [
-  'authenticate',
-  'get_auth_status',
-  'spawn',
-  'write',
-  'command_editor_submit',
-  'command_editor_request_completion',
-  'command_editor_cancel_completion',
-  'command_editor_restore_prompt',
-  'resize',
-  'kill',
-  'attach',
-  'detach',
-  'rotate_claim',
-  'revoke_claim',
-  'get_cwd',
-  'get_git_branch',
-  'get_git_status',
-  'get_exit_code',
-  'list_preserved',
-  'set_visibility'
-] as const
+export const WebTerminalRequestTypeValues = ['authenticate', 'get_auth_status', 'spawn', 'write', 'command_editor_submit', 'command_editor_request_completion', 'command_editor_cancel_completion', 'command_editor_restore_prompt', 'resize', 'kill', 'attach', 'detach', 'rotate_claim', 'revoke_claim', 'get_cwd', 'get_git_branch', 'get_git_status', 'get_exit_code', 'list_preserved', 'set_visibility'] as const
 
 export type WebTerminalRoutesChanged = {
   payload: RoutesChanged
@@ -1705,72 +1613,9 @@ export type WsError = {
  * (the store, installs) answer SCREAMING_SNAKE_CASE codes outside this
  * set, so `WsError::code` stays a string.
  */
-export type WsErrorCode =
-  | 'not_found'
-  | 'unauthorized'
-  | 'rate_limited'
-  | 'agent_crashed'
-  | 'permission_denied'
-  | 'stale'
-  | 'duplicate'
-  | 'unsupported'
-  | 'not_implemented'
-  | 'agent_auth_required'
-  | 'session_owned_by_other'
-  | 'protocol_version_mismatch'
-  | 'invalid_client_identity'
-  | 'terminal_limit'
-  | 'project_busy'
-  | 'outcome_unknown'
-  | 'destructive_op_blocked'
-  | 'provider_quota_exceeded'
-  | 'provider_session_limit'
-  | 'provider_request_rejected'
-  | 'forbidden'
-  | 'already_resolved'
-  | 'agent_unavailable'
-  | 'invalid_agent_config'
-  | 'command_conflict'
-  | 'invalid_command_id'
-  | 'claude_account_signed_out'
-  | 'codex_account_signed_out'
-  | 'antigravity_account_signed_out'
-  | 'claude_login_code_incomplete'
-  | 'claude_login_busy'
+export type WsErrorCode = 'not_found' | 'unauthorized' | 'rate_limited' | 'agent_crashed' | 'permission_denied' | 'stale' | 'duplicate' | 'unsupported' | 'not_implemented' | 'agent_auth_required' | 'session_owned_by_other' | 'protocol_version_mismatch' | 'invalid_client_identity' | 'terminal_limit' | 'project_busy' | 'outcome_unknown' | 'destructive_op_blocked' | 'provider_quota_exceeded' | 'provider_session_limit' | 'provider_request_rejected' | 'forbidden' | 'already_resolved' | 'agent_unavailable' | 'invalid_agent_config' | 'command_conflict' | 'invalid_command_id' | 'claude_account_signed_out' | 'codex_account_signed_out' | 'antigravity_account_signed_out' | 'claude_login_code_incomplete' | 'claude_login_busy'
 
-export const WsErrorCodeValues = [
-  'not_found',
-  'unauthorized',
-  'rate_limited',
-  'agent_crashed',
-  'permission_denied',
-  'stale',
-  'duplicate',
-  'unsupported',
-  'not_implemented',
-  'agent_auth_required',
-  'session_owned_by_other',
-  'protocol_version_mismatch',
-  'invalid_client_identity',
-  'terminal_limit',
-  'project_busy',
-  'outcome_unknown',
-  'destructive_op_blocked',
-  'provider_quota_exceeded',
-  'provider_session_limit',
-  'provider_request_rejected',
-  'forbidden',
-  'already_resolved',
-  'agent_unavailable',
-  'invalid_agent_config',
-  'command_conflict',
-  'invalid_command_id',
-  'claude_account_signed_out',
-  'codex_account_signed_out',
-  'antigravity_account_signed_out',
-  'claude_login_code_incomplete',
-  'claude_login_busy'
-] as const
+export const WsErrorCodeValues = ['not_found', 'unauthorized', 'rate_limited', 'agent_crashed', 'permission_denied', 'stale', 'duplicate', 'unsupported', 'not_implemented', 'agent_auth_required', 'session_owned_by_other', 'protocol_version_mismatch', 'invalid_client_identity', 'terminal_limit', 'project_busy', 'outcome_unknown', 'destructive_op_blocked', 'provider_quota_exceeded', 'provider_session_limit', 'provider_request_rejected', 'forbidden', 'already_resolved', 'agent_unavailable', 'invalid_agent_config', 'command_conflict', 'invalid_command_id', 'claude_account_signed_out', 'codex_account_signed_out', 'antigravity_account_signed_out', 'claude_login_code_incomplete', 'claude_login_busy'] as const
 
 /**
  * A session log event, host to client. `sid` is `null` and `seq` is `0` for
@@ -1795,98 +1640,9 @@ export type WsEventBatchFrame = {
  * event; the suffix after `heartbeat` holds the remaining session-scoped
  * and relay-level types that the hand-written `WS_EVENT_TYPES` lacks.
  */
-export type WsEventType =
-  | 'agent_spawned'
-  | 'session_created'
-  | 'session_closed'
-  | 'agent_disconnected'
-  | 'agent_error'
-  | 'tool_call'
-  | 'mode_update'
-  | 'config_options_update'
-  | 'models_update'
-  | 'session_info_update'
-  | 'usage_update'
-  | 'permission_request'
-  | 'prompt_complete'
-  | 'message_chunk'
-  | 'tool_call_update'
-  | 'commands_update'
-  | 'plan_update'
-  | 'auth_required'
-  | 'user_prompt'
-  | 'agent_switch'
-  | 'local_title_generated'
-  | 'agent_working'
-  | 'background_commands'
-  | 'prompt_suggestions'
-  | 'gap'
-  | 'heartbeat'
-  | 'user_steer'
-  | 'question_request'
-  | 'question_cancelled'
-  | 'permission_resolved'
-  | 'elicitation_request'
-  | 'mcp_install_request'
-  | 'mcp_install_resolved'
-  | 'mcp_registry_changed'
-  | 'browser_ticket_closed'
-  | 'claude_limit_action'
-  | 'codex_limit_action'
-  | 'antigravity_limit_action'
-  | 'authChallenge'
-  | 'routes.changed'
-  | 'device.paired'
-  | 'device.approved'
-  | 'device.revoked'
-  | 'device.enrolled'
+export type WsEventType = 'agent_spawned' | 'session_created' | 'session_closed' | 'agent_disconnected' | 'agent_error' | 'tool_call' | 'mode_update' | 'config_options_update' | 'models_update' | 'session_info_update' | 'usage_update' | 'permission_request' | 'prompt_complete' | 'message_chunk' | 'tool_call_update' | 'commands_update' | 'plan_update' | 'auth_required' | 'user_prompt' | 'agent_switch' | 'local_title_generated' | 'agent_working' | 'background_commands' | 'prompt_suggestions' | 'gap' | 'heartbeat' | 'user_steer' | 'question_request' | 'question_cancelled' | 'permission_resolved' | 'elicitation_request' | 'mcp_install_request' | 'mcp_install_resolved' | 'mcp_registry_changed' | 'browser_ticket_closed' | 'claude_limit_action' | 'codex_limit_action' | 'antigravity_limit_action' | 'authChallenge' | 'routes.changed' | 'device.paired' | 'device.approved' | 'device.revoked' | 'device.enrolled'
 
-export const WsEventTypeValues = [
-  'agent_spawned',
-  'session_created',
-  'session_closed',
-  'agent_disconnected',
-  'agent_error',
-  'tool_call',
-  'mode_update',
-  'config_options_update',
-  'models_update',
-  'session_info_update',
-  'usage_update',
-  'permission_request',
-  'prompt_complete',
-  'message_chunk',
-  'tool_call_update',
-  'commands_update',
-  'plan_update',
-  'auth_required',
-  'user_prompt',
-  'agent_switch',
-  'local_title_generated',
-  'agent_working',
-  'background_commands',
-  'prompt_suggestions',
-  'gap',
-  'heartbeat',
-  'user_steer',
-  'question_request',
-  'question_cancelled',
-  'permission_resolved',
-  'elicitation_request',
-  'mcp_install_request',
-  'mcp_install_resolved',
-  'mcp_registry_changed',
-  'browser_ticket_closed',
-  'claude_limit_action',
-  'codex_limit_action',
-  'antigravity_limit_action',
-  'authChallenge',
-  'routes.changed',
-  'device.paired',
-  'device.approved',
-  'device.revoked',
-  'device.enrolled'
-] as const
+export const WsEventTypeValues = ['agent_spawned', 'session_created', 'session_closed', 'agent_disconnected', 'agent_error', 'tool_call', 'mode_update', 'config_options_update', 'models_update', 'session_info_update', 'usage_update', 'permission_request', 'prompt_complete', 'message_chunk', 'tool_call_update', 'commands_update', 'plan_update', 'auth_required', 'user_prompt', 'agent_switch', 'local_title_generated', 'agent_working', 'background_commands', 'prompt_suggestions', 'gap', 'heartbeat', 'user_steer', 'question_request', 'question_cancelled', 'permission_resolved', 'elicitation_request', 'mcp_install_request', 'mcp_install_resolved', 'mcp_registry_changed', 'browser_ticket_closed', 'claude_limit_action', 'codex_limit_action', 'antigravity_limit_action', 'authChallenge', 'routes.changed', 'device.paired', 'device.approved', 'device.revoked', 'device.enrolled'] as const
 
 /**
  * Lossy events of `sid` were dropped for this connection; the client installs
@@ -1934,427 +1690,12 @@ export type WsRequest = {
 }
 
 /** A `/ws` request `type`. */
-export type WsRequestType =
-  | 'send_prompt'
-  | 'cancel_prompt'
-  | 'steer_prompt'
-  | 'stop_subagent'
-  | 'set_config_option'
-  | 'set_mode'
-  | 'set_model'
-  | 'respond_permission'
-  | 'answer_question'
-  | 'answer_mcp_install'
-  | 'browser_stop'
-  | 'create_session'
-  | 'load_session'
-  | 'resume_session'
-  | 'close_session'
-  | 'dispose_ephemeral_session'
-  | 'promote_session'
-  | 'list_sessions'
-  | 'register_discovered_session'
-  | 'import_agent_session'
-  | 'spawn_agent'
-  | 'kill_agent'
-  | 'list_agents'
-  | 'authenticate'
-  | 'get_auth_status'
-  | 'pairing.create'
-  | 'push.config'
-  | 'push.subscribe'
-  | 'push.unsubscribe'
-  | 'devices.list'
-  | 'devices.revoke'
-  | 'devices.approve'
-  | 'devices.reject'
-  | 'devices.set_access'
-  | 'device_set_can_approve'
-  | 'devices.request_changes'
-  | 'devices.restore'
-  | 'devices.forget'
-  | 'authenticate_agent'
-  | 'logout_agent'
-  | 'delete_agent_session'
-  | 'respond_elicitation'
-  | 'subscribe'
-  | 'ping'
-  | 'list_persisted_sessions'
-  | 'delete_session'
-  | 'rename_session'
-  | 'open_persisted_session'
-  | 'get_session_payload'
-  | 'recover_session_snapshot'
-  | 'get_session_cursor'
-  | 'get_session_payload_tail'
-  | 'get_session_payload_before'
-  | 'list_acp_catalog'
-  | 'set_catalog_opt_in'
-  | 'fetch_acp_registry_snapshot'
-  | 'get_acp_agent_overlay'
-  | 'search_mcp_catalog'
-  | 'get_mcp_catalog_status'
-  | 'set_mcp_catalog_sync'
-  | 'describe_mcp_install'
-  | 'plan_mcp_install'
-  | 'commit_mcp_install'
-  | 'cancel_mcp_install'
-  | 'get_mcp_catalog_icon'
-  | 'install_acp_agent'
-  | 'acp_deliver_auth_redirect'
-  | 'store_read'
-  | 'store_write'
-  | 'store_delete'
-  | 'store_migrate_legacy_device'
-  | 'add_project'
-  | 'update_project'
-  | 'remove_project'
-  | 'record_agent_switch'
-  | 'mark_chat_read'
-  | 'watch'
-  | 'unwatch'
-  | 'set_default_project'
-  | 'subagent_settings_get'
-  | 'subagent_settings_set'
-  | 'get_chat_mcp_servers'
-  | 'set_chat_mcp_servers'
-  | 'crew_list'
-  | 'crew_requests'
-  | 'crew_request_edit'
-  | 'crew_rules'
-  | 'crew_rule_set_enabled'
-  | 'crew_rule_delete'
-  | 'crew_rule_from_request'
-  | 'crew_always_asks'
-  | 'crew_routines'
-  | 'crew_routine_runs'
-  | 'crew_routine_save'
-  | 'crew_routine_approve'
-  | 'crew_routine_set_enabled'
-  | 'crew_routine_seen'
-  | 'crew_routine_run_now'
-  | 'crew_routine_cancel_run'
-  | 'crew_routine_delete'
-  | 'crew_routine_ask'
-  | 'crew_app_checks'
-  | 'crew_app_sample'
-  | 'crew_initiative'
-  | 'crew_initiative_set'
-  | 'crew_look_save'
-  | 'crew_look_delete'
-  | 'crew_idea_start'
-  | 'crew_idea_answer'
-  | 'crew_topic_unmute'
-  | 'crew_rule_offers'
-  | 'crew_rule_offer_answer'
-  | 'crew_done_alone'
-  | 'crew_member_upsert'
-  | 'crew_member_let_go'
-  | 'crew_group_upsert'
-  | 'crew_group_delete'
-  | 'crew_group_messages'
-  | 'crew_turn_steps'
-  | 'crew_group_send'
-  | 'crew_turn_stop'
-  | 'crew_turn_retry'
-  | 'crew_turn_continue'
-  | 'crew_handoffs'
-  | 'crew_set_paused'
-  | 'crew_member_open_chat'
-  | 'crew_member_memory'
-  | 'crew_member_memory_add'
-  | 'crew_member_memory_remove'
-  | 'list_claude_accounts'
-  | 'list_claude_usage'
-  | 'set_default_claude_account'
-  | 'set_project_claude_account'
-  | 'set_chat_claude_account'
-  | 'set_claude_auto_switch'
-  | 'set_claude_resume'
-  | 'add_claude_account'
-  | 'rename_claude_account'
-  | 'remove_claude_account'
-  | 'start_claude_link_login'
-  | 'finish_claude_link_login'
-  | 'cancel_claude_login'
-  | 'claude_account_login'
-  | 'list_codex_accounts'
-  | 'list_codex_usage'
-  | 'list_token_usage'
-  | 'set_default_codex_account'
-  | 'set_project_codex_account'
-  | 'set_chat_codex_account'
-  | 'set_codex_auto_switch'
-  | 'set_codex_resume'
-  | 'add_codex_account'
-  | 'rename_codex_account'
-  | 'remove_codex_account'
-  | 'start_codex_account_login'
-  | 'list_antigravity_accounts'
-  | 'list_antigravity_usage'
-  | 'check_antigravity_usage'
-  | 'set_default_antigravity_account'
-  | 'set_project_antigravity_account'
-  | 'set_chat_antigravity_account'
-  | 'set_antigravity_auto_switch'
-  | 'set_antigravity_resume'
-  | 'add_antigravity_account'
-  | 'rename_antigravity_account'
-  | 'remove_antigravity_account'
-  | 'start_antigravity_account_login'
-  | 'canvas_mount'
-  | 'canvas_unmount'
-  | 'canvas_reply'
-  | 'ssh_list_profiles'
-  | 'ssh_save_profile'
-  | 'ssh_delete_profile'
-  | 'ssh_duplicate_profile'
-  | 'ssh_import_config'
-  | 'ssh_inspect_key'
-  | 'ssh_list_keys'
-  | 'ssh_session_open'
-  | 'ssh_session_respond_host_key'
-  | 'ssh_session_cancel'
-  | 'ssh_session_close'
-  | 'ssh_session_list'
-  | 'sftp_list_dir'
-  | 'sftp_realpath'
-  | 'sftp_download'
-  | 'sftp_upload'
-  | 'sftp_delete'
-  | 'sftp_mkdir'
-  | 'sftp_rename'
-  | 'sftp_read_file'
-  | 'sftp_write_file'
-  | 'sftp_create_file'
-  | 'listeners_status'
-  | 'listeners_set_lan'
-  | 'listeners_set_tunnel'
-  | 'listeners_rotate_token'
-  | 'connect.status'
-  | 'connect.link'
-  | 'connect.unlink'
-  | 'connect.settings'
-  | 'connect.github_repos'
-  | 'projects.ensure_repo'
-  | 'http.invoke'
+export type WsRequestType = 'send_prompt' | 'cancel_prompt' | 'steer_prompt' | 'stop_subagent' | 'set_config_option' | 'set_mode' | 'set_model' | 'respond_permission' | 'answer_question' | 'answer_mcp_install' | 'browser_stop' | 'create_session' | 'load_session' | 'resume_session' | 'close_session' | 'dispose_ephemeral_session' | 'promote_session' | 'list_sessions' | 'register_discovered_session' | 'import_agent_session' | 'fork_session' | 'spawn_agent' | 'kill_agent' | 'list_agents' | 'authenticate' | 'get_auth_status' | 'pairing.create' | 'push.config' | 'push.subscribe' | 'push.unsubscribe' | 'devices.list' | 'devices.revoke' | 'devices.approve' | 'devices.reject' | 'devices.set_access' | 'device_set_can_approve' | 'devices.request_changes' | 'devices.restore' | 'devices.forget' | 'authenticate_agent' | 'logout_agent' | 'delete_agent_session' | 'respond_elicitation' | 'subscribe' | 'ping' | 'list_persisted_sessions' | 'delete_session' | 'rename_session' | 'open_persisted_session' | 'get_session_payload' | 'recover_session_snapshot' | 'get_session_cursor' | 'get_session_payload_tail' | 'get_session_payload_before' | 'list_acp_catalog' | 'set_catalog_opt_in' | 'fetch_acp_registry_snapshot' | 'get_acp_agent_overlay' | 'search_mcp_catalog' | 'get_mcp_catalog_status' | 'set_mcp_catalog_sync' | 'describe_mcp_install' | 'plan_mcp_install' | 'commit_mcp_install' | 'cancel_mcp_install' | 'get_mcp_catalog_icon' | 'install_acp_agent' | 'acp_deliver_auth_redirect' | 'store_read' | 'store_write' | 'store_delete' | 'store_migrate_legacy_device' | 'add_project' | 'update_project' | 'remove_project' | 'record_agent_switch' | 'mark_chat_read' | 'watch' | 'unwatch' | 'set_default_project' | 'subagent_settings_get' | 'subagent_settings_set' | 'get_chat_mcp_servers' | 'set_chat_mcp_servers' | 'crew_list' | 'crew_requests' | 'crew_request_edit' | 'crew_rules' | 'crew_rule_set_enabled' | 'crew_rule_delete' | 'crew_rule_from_request' | 'crew_always_asks' | 'crew_routines' | 'crew_routine_runs' | 'crew_routine_save' | 'crew_routine_approve' | 'crew_routine_set_enabled' | 'crew_routine_seen' | 'crew_routine_run_now' | 'crew_routine_cancel_run' | 'crew_routine_delete' | 'crew_routine_ask' | 'crew_app_checks' | 'crew_app_sample' | 'crew_initiative' | 'crew_initiative_set' | 'crew_look_save' | 'crew_look_delete' | 'crew_idea_start' | 'crew_idea_answer' | 'crew_topic_unmute' | 'crew_rule_offers' | 'crew_rule_offer_answer' | 'crew_done_alone' | 'crew_member_upsert' | 'crew_member_let_go' | 'crew_group_upsert' | 'crew_group_delete' | 'crew_group_messages' | 'crew_turn_steps' | 'crew_group_send' | 'crew_turn_stop' | 'crew_turn_retry' | 'crew_turn_continue' | 'crew_handoffs' | 'crew_set_paused' | 'crew_member_open_chat' | 'crew_member_memory' | 'crew_member_memory_add' | 'crew_member_memory_remove' | 'list_claude_accounts' | 'list_claude_usage' | 'set_default_claude_account' | 'set_project_claude_account' | 'set_chat_claude_account' | 'set_claude_auto_switch' | 'set_claude_resume' | 'add_claude_account' | 'rename_claude_account' | 'remove_claude_account' | 'start_claude_link_login' | 'finish_claude_link_login' | 'cancel_claude_login' | 'claude_account_login' | 'list_codex_accounts' | 'list_codex_usage' | 'list_token_usage' | 'set_default_codex_account' | 'set_project_codex_account' | 'set_chat_codex_account' | 'set_codex_auto_switch' | 'set_codex_resume' | 'add_codex_account' | 'rename_codex_account' | 'remove_codex_account' | 'start_codex_account_login' | 'list_antigravity_accounts' | 'list_antigravity_usage' | 'check_antigravity_usage' | 'set_default_antigravity_account' | 'set_project_antigravity_account' | 'set_chat_antigravity_account' | 'set_antigravity_auto_switch' | 'set_antigravity_resume' | 'add_antigravity_account' | 'rename_antigravity_account' | 'remove_antigravity_account' | 'start_antigravity_account_login' | 'canvas_mount' | 'canvas_unmount' | 'canvas_reply' | 'ssh_list_profiles' | 'ssh_save_profile' | 'ssh_delete_profile' | 'ssh_duplicate_profile' | 'ssh_import_config' | 'ssh_inspect_key' | 'ssh_list_keys' | 'ssh_session_open' | 'ssh_session_respond_host_key' | 'ssh_session_cancel' | 'ssh_session_close' | 'ssh_session_list' | 'sftp_list_dir' | 'sftp_realpath' | 'sftp_download' | 'sftp_upload' | 'sftp_delete' | 'sftp_mkdir' | 'sftp_rename' | 'sftp_read_file' | 'sftp_write_file' | 'sftp_create_file' | 'listeners_status' | 'listeners_set_lan' | 'listeners_set_tunnel' | 'listeners_rotate_token' | 'connect.status' | 'connect.link' | 'connect.unlink' | 'connect.settings' | 'connect.github_repos' | 'projects.ensure_repo' | 'http.invoke'
 
-export const WsRequestTypeValues = [
-  'send_prompt',
-  'cancel_prompt',
-  'steer_prompt',
-  'stop_subagent',
-  'set_config_option',
-  'set_mode',
-  'set_model',
-  'respond_permission',
-  'answer_question',
-  'answer_mcp_install',
-  'browser_stop',
-  'create_session',
-  'load_session',
-  'resume_session',
-  'close_session',
-  'dispose_ephemeral_session',
-  'promote_session',
-  'list_sessions',
-  'register_discovered_session',
-  'import_agent_session',
-  'spawn_agent',
-  'kill_agent',
-  'list_agents',
-  'authenticate',
-  'get_auth_status',
-  'pairing.create',
-  'push.config',
-  'push.subscribe',
-  'push.unsubscribe',
-  'devices.list',
-  'devices.revoke',
-  'devices.approve',
-  'devices.reject',
-  'devices.set_access',
-  'device_set_can_approve',
-  'devices.request_changes',
-  'devices.restore',
-  'devices.forget',
-  'authenticate_agent',
-  'logout_agent',
-  'delete_agent_session',
-  'respond_elicitation',
-  'subscribe',
-  'ping',
-  'list_persisted_sessions',
-  'delete_session',
-  'rename_session',
-  'open_persisted_session',
-  'get_session_payload',
-  'recover_session_snapshot',
-  'get_session_cursor',
-  'get_session_payload_tail',
-  'get_session_payload_before',
-  'list_acp_catalog',
-  'set_catalog_opt_in',
-  'fetch_acp_registry_snapshot',
-  'get_acp_agent_overlay',
-  'search_mcp_catalog',
-  'get_mcp_catalog_status',
-  'set_mcp_catalog_sync',
-  'describe_mcp_install',
-  'plan_mcp_install',
-  'commit_mcp_install',
-  'cancel_mcp_install',
-  'get_mcp_catalog_icon',
-  'install_acp_agent',
-  'acp_deliver_auth_redirect',
-  'store_read',
-  'store_write',
-  'store_delete',
-  'store_migrate_legacy_device',
-  'add_project',
-  'update_project',
-  'remove_project',
-  'record_agent_switch',
-  'mark_chat_read',
-  'watch',
-  'unwatch',
-  'set_default_project',
-  'subagent_settings_get',
-  'subagent_settings_set',
-  'get_chat_mcp_servers',
-  'set_chat_mcp_servers',
-  'crew_list',
-  'crew_requests',
-  'crew_request_edit',
-  'crew_rules',
-  'crew_rule_set_enabled',
-  'crew_rule_delete',
-  'crew_rule_from_request',
-  'crew_always_asks',
-  'crew_routines',
-  'crew_routine_runs',
-  'crew_routine_save',
-  'crew_routine_approve',
-  'crew_routine_set_enabled',
-  'crew_routine_seen',
-  'crew_routine_run_now',
-  'crew_routine_cancel_run',
-  'crew_routine_delete',
-  'crew_routine_ask',
-  'crew_app_checks',
-  'crew_app_sample',
-  'crew_initiative',
-  'crew_initiative_set',
-  'crew_look_save',
-  'crew_look_delete',
-  'crew_idea_start',
-  'crew_idea_answer',
-  'crew_topic_unmute',
-  'crew_rule_offers',
-  'crew_rule_offer_answer',
-  'crew_done_alone',
-  'crew_member_upsert',
-  'crew_member_let_go',
-  'crew_group_upsert',
-  'crew_group_delete',
-  'crew_group_messages',
-  'crew_turn_steps',
-  'crew_group_send',
-  'crew_turn_stop',
-  'crew_turn_retry',
-  'crew_turn_continue',
-  'crew_handoffs',
-  'crew_set_paused',
-  'crew_member_open_chat',
-  'crew_member_memory',
-  'crew_member_memory_add',
-  'crew_member_memory_remove',
-  'list_claude_accounts',
-  'list_claude_usage',
-  'set_default_claude_account',
-  'set_project_claude_account',
-  'set_chat_claude_account',
-  'set_claude_auto_switch',
-  'set_claude_resume',
-  'add_claude_account',
-  'rename_claude_account',
-  'remove_claude_account',
-  'start_claude_link_login',
-  'finish_claude_link_login',
-  'cancel_claude_login',
-  'claude_account_login',
-  'list_codex_accounts',
-  'list_codex_usage',
-  'list_token_usage',
-  'set_default_codex_account',
-  'set_project_codex_account',
-  'set_chat_codex_account',
-  'set_codex_auto_switch',
-  'set_codex_resume',
-  'add_codex_account',
-  'rename_codex_account',
-  'remove_codex_account',
-  'start_codex_account_login',
-  'list_antigravity_accounts',
-  'list_antigravity_usage',
-  'check_antigravity_usage',
-  'set_default_antigravity_account',
-  'set_project_antigravity_account',
-  'set_chat_antigravity_account',
-  'set_antigravity_auto_switch',
-  'set_antigravity_resume',
-  'add_antigravity_account',
-  'rename_antigravity_account',
-  'remove_antigravity_account',
-  'start_antigravity_account_login',
-  'canvas_mount',
-  'canvas_unmount',
-  'canvas_reply',
-  'ssh_list_profiles',
-  'ssh_save_profile',
-  'ssh_delete_profile',
-  'ssh_duplicate_profile',
-  'ssh_import_config',
-  'ssh_inspect_key',
-  'ssh_list_keys',
-  'ssh_session_open',
-  'ssh_session_respond_host_key',
-  'ssh_session_cancel',
-  'ssh_session_close',
-  'ssh_session_list',
-  'sftp_list_dir',
-  'sftp_realpath',
-  'sftp_download',
-  'sftp_upload',
-  'sftp_delete',
-  'sftp_mkdir',
-  'sftp_rename',
-  'sftp_read_file',
-  'sftp_write_file',
-  'sftp_create_file',
-  'listeners_status',
-  'listeners_set_lan',
-  'listeners_set_tunnel',
-  'listeners_rotate_token',
-  'connect.status',
-  'connect.link',
-  'connect.unlink',
-  'connect.settings',
-  'connect.github_repos',
-  'projects.ensure_repo',
-  'http.invoke'
-] as const
+export const WsRequestTypeValues = ['send_prompt', 'cancel_prompt', 'steer_prompt', 'stop_subagent', 'set_config_option', 'set_mode', 'set_model', 'respond_permission', 'answer_question', 'answer_mcp_install', 'browser_stop', 'create_session', 'load_session', 'resume_session', 'close_session', 'dispose_ephemeral_session', 'promote_session', 'list_sessions', 'register_discovered_session', 'import_agent_session', 'fork_session', 'spawn_agent', 'kill_agent', 'list_agents', 'authenticate', 'get_auth_status', 'pairing.create', 'push.config', 'push.subscribe', 'push.unsubscribe', 'devices.list', 'devices.revoke', 'devices.approve', 'devices.reject', 'devices.set_access', 'device_set_can_approve', 'devices.request_changes', 'devices.restore', 'devices.forget', 'authenticate_agent', 'logout_agent', 'delete_agent_session', 'respond_elicitation', 'subscribe', 'ping', 'list_persisted_sessions', 'delete_session', 'rename_session', 'open_persisted_session', 'get_session_payload', 'recover_session_snapshot', 'get_session_cursor', 'get_session_payload_tail', 'get_session_payload_before', 'list_acp_catalog', 'set_catalog_opt_in', 'fetch_acp_registry_snapshot', 'get_acp_agent_overlay', 'search_mcp_catalog', 'get_mcp_catalog_status', 'set_mcp_catalog_sync', 'describe_mcp_install', 'plan_mcp_install', 'commit_mcp_install', 'cancel_mcp_install', 'get_mcp_catalog_icon', 'install_acp_agent', 'acp_deliver_auth_redirect', 'store_read', 'store_write', 'store_delete', 'store_migrate_legacy_device', 'add_project', 'update_project', 'remove_project', 'record_agent_switch', 'mark_chat_read', 'watch', 'unwatch', 'set_default_project', 'subagent_settings_get', 'subagent_settings_set', 'get_chat_mcp_servers', 'set_chat_mcp_servers', 'crew_list', 'crew_requests', 'crew_request_edit', 'crew_rules', 'crew_rule_set_enabled', 'crew_rule_delete', 'crew_rule_from_request', 'crew_always_asks', 'crew_routines', 'crew_routine_runs', 'crew_routine_save', 'crew_routine_approve', 'crew_routine_set_enabled', 'crew_routine_seen', 'crew_routine_run_now', 'crew_routine_cancel_run', 'crew_routine_delete', 'crew_routine_ask', 'crew_app_checks', 'crew_app_sample', 'crew_initiative', 'crew_initiative_set', 'crew_look_save', 'crew_look_delete', 'crew_idea_start', 'crew_idea_answer', 'crew_topic_unmute', 'crew_rule_offers', 'crew_rule_offer_answer', 'crew_done_alone', 'crew_member_upsert', 'crew_member_let_go', 'crew_group_upsert', 'crew_group_delete', 'crew_group_messages', 'crew_turn_steps', 'crew_group_send', 'crew_turn_stop', 'crew_turn_retry', 'crew_turn_continue', 'crew_handoffs', 'crew_set_paused', 'crew_member_open_chat', 'crew_member_memory', 'crew_member_memory_add', 'crew_member_memory_remove', 'list_claude_accounts', 'list_claude_usage', 'set_default_claude_account', 'set_project_claude_account', 'set_chat_claude_account', 'set_claude_auto_switch', 'set_claude_resume', 'add_claude_account', 'rename_claude_account', 'remove_claude_account', 'start_claude_link_login', 'finish_claude_link_login', 'cancel_claude_login', 'claude_account_login', 'list_codex_accounts', 'list_codex_usage', 'list_token_usage', 'set_default_codex_account', 'set_project_codex_account', 'set_chat_codex_account', 'set_codex_auto_switch', 'set_codex_resume', 'add_codex_account', 'rename_codex_account', 'remove_codex_account', 'start_codex_account_login', 'list_antigravity_accounts', 'list_antigravity_usage', 'check_antigravity_usage', 'set_default_antigravity_account', 'set_project_antigravity_account', 'set_chat_antigravity_account', 'set_antigravity_auto_switch', 'set_antigravity_resume', 'add_antigravity_account', 'rename_antigravity_account', 'remove_antigravity_account', 'start_antigravity_account_login', 'canvas_mount', 'canvas_unmount', 'canvas_reply', 'ssh_list_profiles', 'ssh_save_profile', 'ssh_delete_profile', 'ssh_duplicate_profile', 'ssh_import_config', 'ssh_inspect_key', 'ssh_list_keys', 'ssh_session_open', 'ssh_session_respond_host_key', 'ssh_session_cancel', 'ssh_session_close', 'ssh_session_list', 'sftp_list_dir', 'sftp_realpath', 'sftp_download', 'sftp_upload', 'sftp_delete', 'sftp_mkdir', 'sftp_rename', 'sftp_read_file', 'sftp_write_file', 'sftp_create_file', 'listeners_status', 'listeners_set_lan', 'listeners_set_tunnel', 'listeners_rotate_token', 'connect.status', 'connect.link', 'connect.unlink', 'connect.settings', 'connect.github_repos', 'projects.ensure_repo', 'http.invoke'] as const
 
 /** Any frame the host writes on `/ws`. */
-export type WsServerFrame =
-  | WsReply
-  | WsEventBatchFrame
-  | WsGapFrame
-  | WsHeartbeatFrame
-  | WsWatchFrame
-  | WsCanvasCallFrame
-  | WsCanvasLeaseLostFrame
-  | WsEvent
+export type WsServerFrame = WsReply | WsEventBatchFrame | WsGapFrame | WsHeartbeatFrame | WsWatchFrame | WsCanvasCallFrame | WsCanvasLeaseLostFrame | WsEvent
 
 /** One terminal of the `terminals` watch. It never carries a claim. */
 export type WsTerminalSetEntry = {
@@ -2386,32 +1727,9 @@ export type WsWatchFrame = WsWatchStateFrame | WsWatchDeltaFrame
  * `browser_screencast` to a tab id. Only a `host_local` connection may
  * watch `ssh`.
  */
-export type WsWatchName =
-  | 'projects'
-  | 'chat_history'
-  | 'agents'
-  | 'fs'
-  | 'store'
-  | 'terminals'
-  | 'ssh'
-  | 'browser_screencast'
-  | 'chat_activity'
-  | 'chat_details'
-  | 'crew'
+export type WsWatchName = 'projects' | 'chat_history' | 'agents' | 'fs' | 'store' | 'terminals' | 'ssh' | 'browser_screencast' | 'chat_activity' | 'chat_details' | 'crew'
 
-export const WsWatchNameValues = [
-  'projects',
-  'chat_history',
-  'agents',
-  'fs',
-  'store',
-  'terminals',
-  'ssh',
-  'browser_screencast',
-  'chat_activity',
-  'chat_details',
-  'crew'
-] as const
+export const WsWatchNameValues = ['projects', 'chat_history', 'agents', 'fs', 'store', 'terminals', 'ssh', 'browser_screencast', 'chat_activity', 'chat_details', 'crew'] as const
 
 /** `watch` reply payload. */
 export type WsWatchReply = {
