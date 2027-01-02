@@ -147,6 +147,7 @@ mod opencode_errors;
 mod opencode_prompt;
 mod opencode_safety;
 mod opencode_sessions;
+pub(crate) use opencode_sessions::{mend_gone_choices, skip_gone_choice};
 mod opencode_status;
 mod opencode_turns;
 mod wire;
@@ -2576,6 +2577,7 @@ impl AcpManager {
         let tx = self.command_tx(agent_id)?;
         let mut listed: ListSessionsResponse =
             send_command(&tx, |reply| AcpCommand::ListSessions { cwd, cursor, reply }).await?;
+        opencode_sessions::drop_children(&mut listed);
         if let Some(persistence) = &self.persistence {
             listed
                 .sessions
@@ -3150,6 +3152,7 @@ impl AcpManager {
             }
         }
         persistence.delete_session(session_id).await?;
+        crate::acp::vendor::opencode::relink::forget(persistence, session_id);
         // At once: a queued edit must not go out while the rest is cleaned up.
         if let Some(crew) = crate::crew::installed() {
             crew.requests.chat_deleted(session_id);

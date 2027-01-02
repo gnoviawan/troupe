@@ -73,7 +73,9 @@ impl Live {
 
     /// The open chat that `session`, a chat or a child of one, belongs to.
     pub(crate) fn root(&self, session: &str) -> Option<String> {
+        let chat = super::relink::chat_of(self, session);
         let state = self.state.lock();
+        let session = chat.as_deref().unwrap_or(session);
         if state.sessions.contains(session) {
             return Some(session.to_string());
         }

@@ -1,4 +1,4 @@
-//! "Fork chat" and "Edit from here": the host copies a Claude chat into a new one
+//! "Fork chat" and "Edit from here": the host copies a Claude or OpenCode chat into a new one
 //! (`fork_session`), which then opens. A fork before a message has that message in its composer.
 
 use model::acp::fork::{ForkSupport, fork_draft};
@@ -175,6 +175,10 @@ impl State {
             if !self.rail.listed.iter().any(known) {
                 self.rail.listed.push(row);
             }
+        }
+        let config = self.chat_config_id(&id).or_else(|| self.chat_config_id(source));
+        if config.is_some_and(|config| self.session.chat.acp.opencode_config(&config)) {
+            return;
         }
         let group = self.account_group_mut(Provider::Claude);
         if let Some(snapshot) = &group.snapshot {

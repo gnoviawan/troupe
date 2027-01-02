@@ -460,6 +460,7 @@ mod rail_archive;
 #[cfg(test)]
 mod rail_archive_tests;
 mod rail_delete;
+mod opencode_delete;
 mod rail_drag;
 mod rail_forms;
 mod rail_live;

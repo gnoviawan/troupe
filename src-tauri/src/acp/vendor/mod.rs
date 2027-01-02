@@ -547,11 +547,40 @@ impl Adapter {
         if let Side::OpenCode(side) = &mut self.side {
             side.tick(&mut out, now);
         }
-        out
+        self.relinked(out)
     }
 
     /// One frame from the host to the agent.
-    pub(crate) fn host_sent(&mut self, mut frame: Value) -> Out {
+    pub(crate) fn host_sent(&mut self, frame: Value) -> Out {
+        let out = self.host_frame(frame);
+        self.relinked(out)
+    }
+
+    /// One frame from the agent to the host.
+    pub(crate) fn agent_sent(&mut self, frame: Value) -> Out {
+        let (frame, more) = match &mut self.side {
+            Side::OpenCode(side) => match side.relink.as_mut() {
+                Some(relink) => relink.take(frame),
+                None => (Some(frame), Vec::new()),
+            },
+            _ => (Some(frame), Vec::new()),
+        };
+        let out = frame.map(|frame| self.agent_frame(frame)).unwrap_or_default();
+        let mut out = self.relinked(out);
+        out.agent.extend(more);
+        out
+    }
+
+    fn relinked(&mut self, mut out: Out) -> Out {
+        if let Side::OpenCode(side) = &mut self.side {
+            if let Some(relink) = &mut side.relink {
+                relink.out(&mut out);
+            }
+        }
+        out
+    }
+
+    fn host_frame(&mut self, mut frame: Value) -> Out {
         let mut out = Out::default();
         let id = frame.get("id").cloned();
         let Some(method) = frame
@@ -630,8 +659,7 @@ impl Adapter {
         out
     }
 
-    /// One frame from the agent to the host.
-    pub(crate) fn agent_sent(&mut self, frame: Value) -> Out {
+    fn agent_frame(&mut self, frame: Value) -> Out {
         let mut out = Out::default();
         let method = frame
             .get("method")

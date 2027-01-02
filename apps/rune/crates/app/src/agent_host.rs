@@ -70,7 +70,8 @@ impl State {
             // `acpDeleteAgentSession`, then `deleteSessionPayload` (`delete_session`): each
             // answer goes back to the model, which runs the next step of the delete.
             Effect::DeleteAgentSession { agent_id, session_id } => {
-                let payload = json!({ "agentId": agent_id, "sessionId": session_id });
+                let mut payload = json!({ "agentId": agent_id, "sessionId": session_id });
+                self.mark_opencode_delete(session_id, &mut payload);
                 self.command(WsRequestType::DeleteAgentSession, payload, Pending::SessionCommand(Box::new(effect)));
                 return None;
             }
@@ -211,6 +212,9 @@ impl State {
                 if let Effect::DeleteSessionPayload { session_id } = &effect {
                     self.settle_delete(session_id);
                     self.toast_error("Could not delete that chat. Try again.", "");
+                }
+                if let Effect::DeleteAgentSession { session_id, .. } = &effect {
+                    self.opencode_delete_failed(session_id, &e.message);
                 }
                 self.acp_step(Event::SessionCommandFailed(effect, e.message));
             }

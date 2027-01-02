@@ -264,15 +264,20 @@ async fn reopen_on_new_agent(
             crew.verify()
                 .map_err(|detail| refuse(chat, ReopenStep::Restore, &detail))?;
         }
+        let mending = crate::acp::manager::mend_gone_choices(&agent, chat);
         crate::acp::limit_runtime::reopen(acp, moving, &agent, chat, &recipe, "chat-send")
             .await
             .map_err(|detail| refuse(chat, ReopenStep::Restore, &detail))?;
+        drop(mending);
         let settings = async {
+            use crate::acp::manager::skip_gone_choice;
             if let Some(model) = saved_model.0.clone() {
-                acp.set_model(&agent, chat.clone(), model).await?;
+                let set = acp.set_model(&agent, chat.clone(), model.clone()).await;
+                skip_gone_choice(&agent, chat, &model, set)?;
             }
             if let Some(mode) = saved_mode.clone() {
-                acp.set_mode(&agent, chat.clone(), mode).await?;
+                let set = acp.set_mode(&agent, chat.clone(), mode.clone()).await;
+                skip_gone_choice(&agent, chat, &mode, set)?;
             }
             Ok::<(), String>(())
         };

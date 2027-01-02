@@ -91,7 +91,7 @@ impl DriverState {
             .get(session_id)
             .is_some_and(|turn| turn.number == number);
         let held = driver.session_roots.contains_key(session_id);
-        if !driver.claude.is_claude()
+        if !(driver.claude.is_claude() || driver.opencode.on())
             || !own_turn
             || !held
             || driver.is_ephemeral(session_id)

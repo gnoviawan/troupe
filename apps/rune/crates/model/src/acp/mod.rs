@@ -62,6 +62,7 @@ mod history_progress;
 #[cfg(test)]
 mod history_progress_tests;
 pub mod opencode;
+mod opencode_sessions;
 pub mod pdf_block;
 #[cfg(test)]
 mod pdf_block_tests;

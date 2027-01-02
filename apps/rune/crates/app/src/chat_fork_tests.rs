@@ -209,3 +209,31 @@ fn the_phone_offers_both_in_its_sheets() {
     assert!(!rt.state.overlays.is_open(crate::DRAWER));
     assert_eq!(active(&rt.state).as_deref(), Some("fork-1"));
 }
+
+#[test]
+fn an_opencode_chat_forks_whole_only() {
+    let mut rt = desktop();
+    let mut listed = entry("oc-1");
+    listed["stableAgentNamespace"] = json!("config:acp-registry:opencode");
+    change(&mut rt, |s| {
+        s.account_group_mut(Provider::Claude).snapshot = Some(claude_snapshot(json!({}), json!({})));
+        s.chats_listed(Ok(Some(json!([entry(CHAT), listed.clone()]))));
+        let caps = json!({ "_meta": { "troupe/opencode": { "version": "2.7.0" }, "troupe/fork": { "supported": true, "atMessage": false } } });
+        s.session.chat.acp.agents.insert("agent-1".into(), json!({ "id": "agent-1", "capabilities": caps }));
+    });
+    assert!(!present(&rt, "message-fork-turn:2"), "OpenCode cannot fork at a message");
+    assert_eq!(rt.state.fork_support("oc-1"), Some(ForkSupport { at_message: false }));
+
+    let row = rt.state.session.chats.get("oc-1").unwrap().clone();
+    change(&mut rt, |s| s.open_chat_menu(&row, rune::PointerPress { x: 100.0, y: 100.0 }, false));
+    let (x, y) = labelled(&rt, FORK_CHAT).expect("the menu offers Fork chat");
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(forks(&rt.state), [json!({ "sessionId": "oc-1" })]);
+    let reads = calls(&rt.state, WsRequestType::ListClaudeAccounts).len();
+    listed["sessionId"] = json!("oc-2");
+    answer(&mut rt, WsRequestType::ForkSession, listed);
+    assert_eq!(active(&rt.state).as_deref(), Some("oc-2"));
+    assert_eq!(calls(&rt.state, WsRequestType::ListClaudeAccounts).len(), reads, "OpenCode has no Claude account");
+}
