@@ -29,6 +29,9 @@ impl DriverState {
         cards: bool,
     ) -> Option<Told> {
         let told = *self.told.get(session_id)?;
+        if self.opencode.on() {
+            return super::opencode_prompt::brief(told, content, cards);
+        }
         // A command ends at the end of the prompt, so the note would become an
         // argument of it.
         if is_command(content) {

@@ -164,9 +164,10 @@ fn view(s: &App, _: &mut rune::Cx<App>) -> rune::El {
             modes: vec![mode("default", "Default"), mode("acceptEdits", "Accept edits"), mode("bypassPermissions", "Bypass Permissions")],
             agent_name: None,
             open: false,
+            opencode: false,
             disabled: s.locked,
         }),
-        usage: (s.used > 0.0).then_some(UsageView { used: s.used, size: 100.0, baseline: 0.0, open: false, compact: None, cost: None }),
+        usage: (s.used > 0.0).then_some(UsageView { used: s.used, size: 100.0, baseline: 0.0, open: false, compact: None, cost: None, per_turn: false, stale: false }),
         cta: None,
     };
     rune::col().child(rune::col().w(s.width.unwrap_or(if s.narrow { 368.0 } else { 768.0 })).child(composer(theme::tokens("termul", true), spec, &hooks())))

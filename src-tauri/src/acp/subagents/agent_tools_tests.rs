@@ -1,6 +1,6 @@
 //! Fixtures follow each agent's wire form as its shipped code builds it:
-//! Cursor agent CLI 2026.10.22 (`dist-package/189.index.js`), OpenCode 2.2.5
-//! (`$C`, `HP`, `JP` and `TaskTool.execute` in the binary), Gemini CLI 0.62
+//! Cursor agent CLI 2026.10.22 (`dist-package/189.index.js`), OpenCode 1.x
+//! (`TaskTool.execute`; OpenCode 2 is in `opencode_tests.rs`), Gemini CLI 0.62
 //! (`toAcpToolKind`, `DelegateInvocation.getDescription`).
 
 use serde_json::{json, Map, Value};

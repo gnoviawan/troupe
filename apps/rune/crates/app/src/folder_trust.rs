@@ -18,6 +18,7 @@ use crate::sync::Pending;
 const REQUIRED: &str = "Workspace Trust Required: ";
 /// How the host's refusal for Claude goes on (`acp::vendor::claude_trust`).
 const CLAUDE: &str = "Claude needs your permission";
+const OPENCODE: &str = "OpenCode needs your permission";
 pub(crate) const DECLINED: &str = "The chat did not start because this folder is not trusted.";
 
 enum Waiting {
@@ -70,13 +71,15 @@ fn asks(e: &WsError) -> bool {
 }
 
 impl State {
-    /// Tells the host that this client can ask the user to trust a folder for Claude.
+    /// Tells the host that this client can ask the user to trust a folder for Claude or OpenCode.
     pub(crate) fn offer_trust_question(&self, create: &mut Value, config: Option<&str>) {
         if create.get("cwd").is_none() || create.get("kind").is_some() {
             return;
         }
         let config = config.map(str::to_owned).or_else(|| crate::agent_icons::live_config_id(self, create["agentId"].as_str()?));
-        if config.is_some_and(|id| self.config_is_claude(&id)) {
+        let acp = &self.session.chat.acp;
+        let opencode = create["agentId"].as_str().is_some_and(|a| acp.opencode_agent(a).is_some()) || config.as_deref().is_some_and(|id| acp.opencode_config(id));
+        if opencode || config.is_some_and(|id| self.config_is_claude(&id)) {
             create["askFolderTrust"] = json!(true);
         }
     }
@@ -218,6 +221,8 @@ pub(crate) fn copy(refusal: &str) -> &'static str {
     let why = refusal.strip_prefix(REQUIRED).unwrap_or(refusal);
     if why.starts_with(CLAUDE) {
         "The Claude settings in this folder can run commands on their own, such as hooks and credential helpers. Trust it only if you know what it contains. Troupe remembers your choice."
+    } else if why.starts_with(OPENCODE) {
+        "The OpenCode config in this folder can run code on its own, such as plugins and MCP servers, or change what the agent may do. Trust it only if you know what it contains. Troupe remembers your choice."
     } else if why.starts_with("Cursor ") {
         "Cursor can run code and read files in this folder. Trust it only if you know what it contains. Cursor remembers your choice."
     } else {

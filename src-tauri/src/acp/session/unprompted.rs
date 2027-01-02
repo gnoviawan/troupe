@@ -91,7 +91,8 @@ enum Effect {
 }
 
 /// Whether a subagent produced the update: its child traffic rerouted to the
-/// chat (`claudeCode.parentToolUseId`) or its dispatch card (`termul/subagent`).
+/// chat (`claudeCode.parentToolUseId`, `opencode/child-session`) or its
+/// dispatch card (`termul/subagent`).
 pub(super) fn is_subagent_update(update: &SessionUpdate) -> bool {
     let meta: Option<&Meta> = match update {
         SessionUpdate::AgentMessageChunk(chunk) | SessionUpdate::AgentThoughtChunk(chunk) => {
@@ -103,6 +104,7 @@ pub(super) fn is_subagent_update(update: &SessionUpdate) -> bool {
     };
     meta.is_some_and(|meta| {
         meta.contains_key(SUBAGENT_META_KEY)
+            || meta.contains_key("opencode/child-session")
             || meta
                 .get("claudeCode")
                 .and_then(|claude| claude.get("parentToolUseId"))
@@ -213,6 +215,24 @@ impl UnpromptedWork {
             work.ended = Some(now);
             self.wake.notify_one();
         }
+    }
+
+    /// A wire adapter vouches that `session_id` still works. Returns true
+    /// when the session starts working.
+    pub(crate) fn hold(&mut self, session_id: &str, now: Instant) -> bool {
+        if let Some(work) = self.sessions.get_mut(session_id) {
+            work.last_update = now;
+            work.ended = None;
+            return false;
+        }
+        let work = Work {
+            open_tool_calls: HashSet::new(),
+            last_update: now,
+            ended: None,
+        };
+        self.sessions.insert(session_id.to_string(), work);
+        self.wake.notify_one();
+        true
     }
 
     /// End `session_id`'s work: a prompt turn begins or the session closes.

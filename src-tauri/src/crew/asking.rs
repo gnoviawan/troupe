@@ -495,6 +495,18 @@ impl CrewStore {
             // new once it may act without asking.
             let seen = memory.or_else(|| opened.then(|| modes.as_opened()));
             self.asking.modes.put(&chat.0, seen.unwrap_or_default());
+            if crate::acp::approval_reach::is_opencode(&modes.agent) {
+                // The list of agents says that OpenCode can ask; this one cannot.
+                for group in [false, true] {
+                    let seen = Seen {
+                        chat: chat.0.clone(),
+                        chosen: chosen_mode(&member.brain, None),
+                        asks: Asks::of(&modes.agent, "build", &member.brain),
+                    };
+                    self.asking.note(&member.id, group, seen);
+                }
+                self.announce_asks();
+            }
             return Err(refuse(if modes.offers_unknown() {
                 CannotAskWhy::UnclearModes
             } else {
@@ -754,6 +766,9 @@ fn own(member: &CrewMember) -> Needs {
 /// The registry id of the agent the chat runs on, which a member that got
 /// another agent keeps for its open chat.
 fn agent_kind(acp: &AcpManager, agent: &AgentId, member: &CrewMember) -> String {
+    if let Some(kind) = acp.opencode_kind(agent) {
+        return kind.to_string();
+    }
     let running = acp.agent_config_id(agent);
     let kind = running.as_deref().unwrap_or(&member.brain.agent_id);
     registry_id(kind).to_string()

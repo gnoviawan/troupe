@@ -27,6 +27,8 @@
 //! session start sub-agents. A sub-agent's own tool calls arrive on the same
 //! session and meet the same allowlist.
 //!
+//! OpenCode's tools are judged by their names (`opencode_policy.rs`).
+//!
 //! An orchestrated child whose sub-agent profile allows every tool is
 //! answered here too: its requests get their allow-once option before they
 //! would reach the chat. A mode switch (Claude asks `ExitPlanMode` as a
@@ -92,13 +94,14 @@ pub(crate) fn claude_tool_name(meta: Option<&Meta>) -> Option<&str> {
 
 /// Directory names a headless agent may not touch at any depth: version
 /// control, agent, editor and git-hook config. Compared lowercase.
-pub(crate) const PROTECTED_DIRS: [&str; 12] = [
+pub(crate) const PROTECTED_DIRS: [&str; 13] = [
     ".git", ".github", ".husky", ".claude", ".codex", ".gemini", ".cursor", ".agents", ".vscode",
-    ".idea", ".termul", ".grok",
+    ".idea", ".termul", ".grok", ".opencode",
 ];
 /// File names a headless agent may not touch, besides `.env*`. Compared
 /// lowercase.
-pub(crate) const PROTECTED_FILES: [&str; 3] = [".mcp.json", ".npmrc", ".netrc"];
+pub(crate) const PROTECTED_FILES: [&str; 5] =
+    [".mcp.json", ".npmrc", ".netrc", "opencode.json", "opencode.jsonc"];
 /// What an agent reads as its instructions in later turns. Only a crew member
 /// asks to change one. Compared lowercase.
 const INSTRUCTION_FILES: [&str; 3] = ["claude.md", "claude.local.md", "agents.md"];
@@ -322,14 +325,17 @@ impl ToolPolicies {
         let paths = paths_of(tool_call, seen);
         let name = claude_tool_name(tool_call.meta.as_ref())
             .or_else(|| seen.and_then(|s| s.name.as_deref()));
-        let permitted = if name == Some(SUBAGENT_TOOL) {
-            policy.allowlist.subagents
-                && subagent_input_permitted(tool_call.fields.raw_input.as_ref())
+        let judged = opencode::judged(session_id, &policy.allowlist, root, tool_call, &paths);
+        let (kind, permitted) = if let Some(judged) = judged {
+            judged
+        } else if name == Some(SUBAGENT_TOOL) {
+            (kind, policy.allowlist.subagents
+                && subagent_input_permitted(tool_call.fields.raw_input.as_ref()))
         } else {
-            kind.is_some_and(|kind| {
+            (kind, kind.is_some_and(|kind| {
                 policy.allowlist.allows(kind)
                     && (!is_file_kind(kind) || paths_permitted(root, &paths))
-            })
+            }))
         };
         let allow_once = options
             .iter()
@@ -510,6 +516,9 @@ fn canonical_prefix(path: &Path) -> Option<PathBuf> {
         existing = existing.parent()?;
     }
 }
+
+#[path = "opencode_policy.rs"]
+mod opencode;
 
 #[cfg(test)]
 #[path = "tool_policy_tests.rs"]

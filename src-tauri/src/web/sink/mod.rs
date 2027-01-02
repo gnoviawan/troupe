@@ -37,6 +37,7 @@ mod details;
 mod fanout;
 mod ring_replay;
 mod session_log;
+mod steer_after;
 mod steer_hold;
 pub use steer_hold::SteerHold;
 mod child_tickets;

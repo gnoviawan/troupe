@@ -42,12 +42,12 @@ pub fn is_claude(config_id: &str, config: Option<&Value>) -> bool {
         || config.is_some_and(|c| c.get("command").is_some_and(names) || c.get("args").and_then(Value::as_array).is_some_and(|args| args.iter().any(names)))
 }
 
-fn base(mime: &str) -> String {
+pub(super) fn base(mime: &str) -> String {
     mime.split(';').next().unwrap_or("").trim().to_ascii_lowercase()
 }
 
 /// The type Claude takes `mime` inline as.
-fn inline_type(mime: &str) -> Option<&'static str> {
+pub(super) fn inline_type(mime: &str) -> Option<&'static str> {
     match base(mime).as_str() {
         "image/png" | "image/apng" | "image/x-png" => Some("image/png"),
         "image/jpeg" | "image/jpg" | "image/pjpeg" => Some("image/jpeg"),
@@ -57,13 +57,13 @@ fn inline_type(mime: &str) -> Option<&'static str> {
     }
 }
 
-fn guessed(name: &str) -> &'static str {
+pub(super) fn guessed(name: &str) -> &'static str {
     let ext = file_extension(name);
     OTHER_IMAGES.iter().find(|(e, _)| *e == ext).map_or_else(|| guess_mime_type(name), |(_, m)| m)
 }
 
 /// The file's type: the one given, unless it says nothing.
-fn type_of(name: &str, mime: Option<&str>) -> String {
+pub(super) fn type_of(name: &str, mime: Option<&str>) -> String {
     match mime.map(base).filter(|m| !m.is_empty() && m != "application/octet-stream") {
         Some(m) if m == "application/x-pdf" => PDF_MIME.to_owned(),
         Some(m) => m,
@@ -71,7 +71,7 @@ fn type_of(name: &str, mime: Option<&str>) -> String {
     }
 }
 
-fn svg_plan(size: usize, path: Option<&str>, caps: Caps) -> Plan {
+pub(super) fn svg_plan(size: usize, path: Option<&str>, caps: Caps) -> Plan {
     let mime = SVG.to_owned();
     let refusal = if !caps.embed {
         NO_EMBED

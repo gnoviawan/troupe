@@ -67,8 +67,15 @@ pub(crate) fn hooks(s: &State, session: Option<&str>) -> ChipHooks {
     let colors: HashMap<String, model::notes::NoteColor> = session
         .map(|id| s.notes_of(id).iter().map(|note| (note.id.clone(), note.color)).collect())
         .unwrap_or_default();
+    let by_folder = session.is_some_and(|id| s.session.chat.acp.is_opencode(id));
     ChipHooks {
-        skill_file: Rc::new(move |name: &str| index.as_ref().and_then(|index| index.get(&index_key(name)).cloned())),
+        skill_file: Rc::new(move |name: &str| {
+            let index = index.as_ref()?;
+            index.get(&index_key(name)).cloned().or_else(|| {
+                let named = |path: &&String| model::composer::opencode::skill_id(path).as_deref() == Some(name);
+                by_folder.then(|| index.values().filter(named).min().cloned()).flatten()
+            })
+        }),
         note_color: Rc::new(move |id: &str| colors.get(id).copied()),
     }
 }

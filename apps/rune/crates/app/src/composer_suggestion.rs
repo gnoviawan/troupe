@@ -143,5 +143,5 @@ pub(crate) fn settings_group(s: &State, t: &'static theme::Tokens) -> El {
             })
         },
     );
-    described(t, "composer-settings", "Composer", "Help while you write to an agent.", vec![], vec![card(t, "composer-settings-card", vec![row])])
+    described(t, "composer-settings", "Composer", "Help while you write to an agent.", vec![], vec![card(t, "composer-settings-card", vec![row, crate::composer_opencode::enter_steers_row(s, t)])])
 }

@@ -19,11 +19,12 @@ fn look(t: &Tokens, trace: &Trace) -> (&'static rune::Icon, Color) {
         TraceKind::Error => (&i::ALERT_CIRCLE, c.destructive),
         TraceKind::Compaction if trace.failed => (&i::ALERT_CIRCLE, c.destructive),
         TraceKind::Compaction => (&i::CHEVRONS_DOWN_UP, c.muted_foreground),
+        TraceKind::Handoff => (&i::REFRESH_CW, c.muted_foreground),
     }
 }
 
 pub(super) fn row_of<S: 'static>(ctx: &Ctx<S>, s: &S, key: &str, trace: &Trace) -> El {
-    if trace.kind == TraceKind::Compaction { compaction(ctx, s, key, trace) } else { notice(ctx.t, ctx.phone, key, trace) }
+    if matches!(trace.kind, TraceKind::Compaction | TraceKind::Handoff) { compaction(ctx, s, key, trace) } else { notice(ctx.t, ctx.phone, key, trace) }
 }
 
 fn notice(t: &Tokens, phone: bool, key: &str, trace: &Trace) -> El {

@@ -17,6 +17,43 @@ use crate::acp::config::runtime_resolution_path;
 const OPENCODE_V2_MAJOR: u64 = 2;
 const VERSION_TIMEOUT: Duration = Duration::from_secs(2);
 const VERSION_MAX_BYTES: usize = 4_096;
+/// How many PATH matches are asked for their version.
+const MAX_PATH_CANDIDATES: usize = 4;
+const MAX_VERSION_CHARS: usize = 64;
+
+/// An OpenCode 2 binary found on this machine.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExternalOpenCode {
+    pub path: PathBuf,
+    /// What `--version` printed, without the `v`.
+    pub version: String,
+}
+
+/// The version token of `opencode --version` text, without its `v`.
+fn version_token(output: &str) -> Option<&str> {
+    let token = output.lines().find(|line| !line.trim().is_empty())?;
+    let token = token.split_whitespace().next_back()?.trim();
+    Some(token.strip_prefix('v').unwrap_or(token))
+}
+
+/// The full version from `opencode --version` text: `opencode v2.7.0` gives
+/// `2.7.0`. `None` when the text holds no version.
+#[must_use]
+pub(crate) fn parse_opencode_version(output: &str) -> Option<String> {
+    parse_opencode_major(output)?;
+    let token = version_token(output)?;
+    let plain = token
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '+' | '_'));
+    (plain && token.len() <= MAX_VERSION_CHARS).then(|| token.to_string())
+}
+
+/// `true` when `version` is that of an OpenCode before 2. Text that holds no
+/// version is not.
+#[must_use]
+pub(crate) fn is_before_v2(version: &str) -> bool {
+    parse_opencode_major(version).is_some_and(|major| major < OPENCODE_V2_MAJOR)
+}
 
 /// Major version from `opencode --version` text.
 ///
@@ -24,9 +61,7 @@ const VERSION_MAX_BYTES: usize = 4_096;
 /// version (`opencode 2.0.25`). Returns `None` for empty or unparseable text.
 #[must_use]
 pub(crate) fn parse_opencode_major(output: &str) -> Option<u64> {
-    let token = output.lines().find(|line| !line.trim().is_empty())?;
-    let token = token.split_whitespace().next_back()?.trim();
-    let token = token.strip_prefix('v').unwrap_or(token);
+    let token = version_token(output)?;
     let major = token.split(['.', '-', '+']).next()?;
     if major.is_empty() {
         return None;
@@ -67,20 +102,38 @@ fn is_runnable(path: &Path) -> bool {
     }
 }
 
+/// Two links to one file are one candidate.
 fn push_unique(out: &mut Vec<PathBuf>, candidate: PathBuf) {
-    if out.iter().any(|existing| existing == &candidate) {
+    let real = |path: &Path| std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    if out
+        .iter()
+        .any(|existing| existing == &candidate || real(existing) == real(&candidate))
+    {
         return;
     }
     out.push(candidate);
 }
 
-/// PATH hit first, then `~/.opencode/bin`. Duplicates are dropped.
 fn opencode_candidates() -> Vec<PathBuf> {
+    candidates_in(&runtime_resolution_path(), home_dir())
+}
+
+/// Every PATH hit in order, then `~/.opencode/bin`. Duplicates are dropped.
+/// OpenCode 1 and 2 share the command name, so a 1.x hit can hide a 2.x one.
+fn candidates_in(path: &str, home: Option<PathBuf>) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Some(path) = resolve_runtime_executable("opencode", &runtime_resolution_path()) {
-        push_unique(&mut out, path);
+    for dir in std::env::split_paths(path) {
+        if out.len() == MAX_PATH_CANDIDATES {
+            break;
+        }
+        let Ok(one) = std::env::join_paths([dir]) else {
+            continue;
+        };
+        if let Some(found) = resolve_runtime_executable("opencode", &one.to_string_lossy()) {
+            push_unique(&mut out, found);
+        }
     }
-    if let Some(home) = home_dir() {
+    if let Some(home) = home {
         let bin = home.join(".opencode").join("bin");
         #[cfg(windows)]
         let names = ["opencode.exe", "opencode"];
@@ -96,7 +149,7 @@ fn opencode_candidates() -> Vec<PathBuf> {
     out
 }
 
-fn read_version(path: &Path) -> Result<String, &'static str> {
+pub(crate) fn read_version(path: &Path) -> Result<String, &'static str> {
     let mut command = Command::new(path);
     crate::process_util::background_command_hygiene(&mut command);
     let mut child = command
@@ -152,21 +205,32 @@ fn probe_log_warn(message: &str) {
 ///
 /// Failures and 1.x binaries are skipped. The path itself is not logged.
 #[must_use]
-pub(crate) fn probe_external_opencode_v2() -> Option<PathBuf> {
-    let candidates = opencode_candidates();
+pub(crate) fn probe_external_opencode_v2() -> Option<ExternalOpenCode> {
+    first_v2(opencode_candidates(), read_version)
+}
+
+fn first_v2(
+    candidates: Vec<PathBuf>,
+    read: impl Fn(&Path) -> Result<String, &'static str>,
+) -> Option<ExternalOpenCode> {
     if candidates.is_empty() {
         probe_log_info("[acp-catalog] opencode v2 probe miss reason=absent");
         return None;
     }
     for candidate in candidates {
-        match read_version(&candidate) {
-            Ok(output) if is_opencode_v2(&output) => {
-                probe_log_info("[acp-catalog] opencode v2 probe hit");
-                return Some(candidate);
-            }
-            Ok(_) => {
-                probe_log_info("[acp-catalog] opencode probe skipped reason=not-v2");
-            }
+        match read(&candidate) {
+            Ok(output) => match parse_opencode_version(&output).filter(|v| is_opencode_v2(v)) {
+                Some(version) => {
+                    probe_log_info(&format!("[acp-opencode] found external OpenCode {version}"));
+                    return Some(ExternalOpenCode {
+                        path: candidate,
+                        version,
+                    });
+                }
+                None => {
+                    probe_log_info("[acp-catalog] opencode probe skipped reason=not-v2");
+                }
+            },
             Err(reason) => {
                 probe_log_warn(&format!(
                     "[acp-catalog] opencode probe failed reason={reason}"

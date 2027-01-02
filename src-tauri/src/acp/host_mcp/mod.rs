@@ -34,6 +34,7 @@ pub mod comu_tools;
 pub(crate) mod contract;
 pub mod crew_tools;
 pub mod mcp_install;
+pub(crate) mod opencode;
 pub mod parent;
 pub mod presence;
 pub mod read_chat;

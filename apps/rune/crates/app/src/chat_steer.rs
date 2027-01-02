@@ -81,6 +81,9 @@ pub(crate) fn steer_outcome(result: Result<Option<Value>, WsError>) -> SteerOutc
             _ => SteerOutcome::PromptRequired,
         },
         Err(e) if e.code == WsErrorCode::Unsupported.as_str() => SteerOutcome::Unavailable,
+        Err(e) if e.code == WsErrorCode::OutcomeUnknown.as_str() && e.message == model::acp::steer_late::UNANSWERED => {
+            SteerOutcome::Unanswered
+        }
         // A lost reply or `outcome_unknown`: the steer may have landed.
         Err(e) if crate::chat::is_outcome_uncertain(&e) => SteerOutcome::Uncertain,
         Err(e) => SteerOutcome::Failed { message: e.message },

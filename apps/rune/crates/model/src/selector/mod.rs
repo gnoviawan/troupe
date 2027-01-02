@@ -8,8 +8,10 @@
 pub mod aliases;
 pub mod catalog;
 pub mod entries;
+pub mod external;
 pub mod favorites;
 pub mod list;
+pub mod opencode;
 pub mod options;
 pub mod panel;
 pub mod tabs;

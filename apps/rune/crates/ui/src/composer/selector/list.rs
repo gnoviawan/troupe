@@ -57,7 +57,7 @@ pub(super) fn column<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, op
         return out.child(options);
     }
     let Body { rows, below } = body(t, spec, hooks);
-    out.child(header(t, spec, hooks)).child(scroller(format!("{key}-selector-list")).gap(1.0).children(rows).thin_bar(t)).children(below)
+    out.child(header(t, spec, hooks)).child(scroller(format!("{key}-selector-list")).gap(1.0).children(rows).thin_bar(t)).children(below).children(super::opencode_connect::row_of(t, spec, hooks))
 }
 
 /// A list's viewport. Its caller fills it, then puts the bar on it.
@@ -214,6 +214,9 @@ fn not_searched(spec: &SelectorSpec<'_>) -> Option<String> {
 /// The sections of the open list with their headings.
 fn rows<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, hooks: &SelectorHooks<S>) -> Vec<El> {
     let p = &spec.projection;
+    if model::selector::opencode::virtualized(p) {
+        return vec![list_virtual::rows(t, spec, hooks)];
+    }
     // The arrows move the highlight, and a phone has none.
     let mut at = 0;
     let highlight = p.highlight.filter(|_| !spec.phone_sheet);
@@ -302,3 +305,6 @@ fn section_heading<S: 'static>(t: &'static Tokens, spec: &SelectorSpec<'_>, sect
     }
     Some(heading)
 }
+
+#[path = "list_virtual.rs"]
+mod list_virtual;

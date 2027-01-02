@@ -173,8 +173,7 @@ impl State {
     /// The Mode row's state (`modeField`).
     pub(crate) fn subagent_mode_field(&self, profile: &Object) -> ModeField {
         let agent = profile["agentId"].as_str().unwrap_or_default();
-        let saved = profile.get("mode").and_then(Value::as_str);
-        if let Some(modes) = rules::with_saved_mode(self.subagent_modes(agent).as_ref(), saved) {
+        if let Some(modes) = self.subagent_shown_modes(profile, self.subagent_modes(agent), &self.subagents_place().0) {
             return ModeField::Ready(modes);
         }
         let (cwd, _) = self.subagents_place();
@@ -213,7 +212,7 @@ impl State {
             ControlAct::Mode(mode) => {
                 self.subagents_ui.mode_menu = None;
                 log::info!("[subagents] a profile picked a mode");
-                self.subagents_edit(id, &[("mode", json!(mode))]);
+                self.subagent_pick_mode(id, mode);
             }
             ControlAct::Usage(_) | ControlAct::Compact => {}
         }
@@ -238,6 +237,7 @@ pub(crate) fn mode_field(s: &State, t: &'static Tokens, p: &Object, agent_name: 
                     .collect(),
                 agent_name: Some(agent_name.to_owned()),
                 open: s.subagents_ui.mode_menu.as_deref() == Some(id.as_str()),
+                opencode: false,
                 disabled: false,
             };
             let on: OnControl<State> = Rc::new(move |s: &mut State, act| s.subagents_mode_act(&id, act));
@@ -306,7 +306,7 @@ impl State {
         let saved_model = profile.get("model").and_then(Value::as_str).filter(|m| !m.is_empty());
         let (options, models) = self.subagent_known_options(agent, &cwd);
         let (options, models) = rules::with_saved_model(options, models, saved_model);
-        let saved_mode = profile.get("mode").and_then(Value::as_str);
+        let modes = self.subagent_shown_modes(profile, self.subagent_modes(agent), &cwd);
         SelectorCtx {
             configs,
             entries,
@@ -314,7 +314,7 @@ impl State {
             armed: None,
             options,
             models,
-            modes: rules::with_saved_mode(self.subagent_modes(agent).as_ref(), saved_mode),
+            modes,
             live: None,
             is_draft: true,
             cwd,
@@ -375,6 +375,7 @@ impl State {
             opens_below: false,
             pinned: panel.pinned,
             account: None,
+            connect: None,
             edit_sections: pill.edit_sections,
             rest_sections: pill.rest_sections,
             capabilities: None,

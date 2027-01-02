@@ -148,6 +148,9 @@ impl AcpManager {
         if claude {
             return "claude-acp".to_string();
         }
+        if let Some(kind) = self.opencode_kind(agent_id) {
+            return kind.to_string();
+        }
         self.agent_config_id(agent_id).unwrap_or_default()
     }
 
@@ -192,6 +195,7 @@ impl AcpManager {
         saved: Saved,
         outcome: &mut SessionReopenOutcome,
     ) {
+        self.settle_fresh_session(agent_id, chat, outcome).await;
         let Some(restoring) = saved.restoring else {
             return;
         };

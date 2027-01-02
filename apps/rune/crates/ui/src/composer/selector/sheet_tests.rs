@@ -61,7 +61,7 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
         let choice = |n: usize| model::selector::OptionChoice { value: format!("v{n}"), name: format!("Choice {n}"), description: None, unavailable: false };
         listed.extend((0..choices).map(choice));
     }
-    let context = s.context.map(|percent| ContextUse { percent, compact: Some(CompactView { phase: CompactPhase::Idle, blocked: false }) });
+    let context = s.context.map(|percent| ContextUse { percent, compact: Some(CompactView { phase: CompactPhase::Idle, blocked: false }), stale: false });
     let mut above = Vec::new();
     let body = sheet_body(t, &spec, context, s.width, &hooks(), Rc::new(|s: &mut S, _| s.compacts += 1), &mut above);
     crate::overlay::root(col().w(s.width).h(HEIGHT - 48.0).child(body), above)

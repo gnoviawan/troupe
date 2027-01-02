@@ -151,9 +151,10 @@ fn view(s: &S, _: &mut rune::Cx<S>) -> El {
             modes: vec![mode("default", "Default"), mode("acceptEdits", "Accept edits"), mode("bypassPermissions", "Bypass")],
             agent_name: None,
             open: s.open == "mode",
+            opencode: false,
             disabled: false,
         }),
-        usage: Some(UsageView { used: 50.0, size: 100.0, baseline: 0.0, open: s.open == "context", compact: None, cost: None }),
+        usage: Some(UsageView { used: 50.0, size: 100.0, baseline: 0.0, open: s.open == "context", compact: None, cost: None, per_turn: false, stale: false }),
         cta: None,
     };
     let pane = col()

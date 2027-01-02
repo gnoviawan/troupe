@@ -6,6 +6,9 @@ use theme::Tokens;
 
 use crate::State;
 
+#[path = "opencode_notice.rs"]
+pub(crate) mod opencode;
+
 /// The error the chat shows (`activeError`): its last error, unless dismissed or the
 /// signed-out Codex note the stopped dock words itself.
 fn active_error(s: &State, session_id: &str) -> Option<String> {
@@ -57,6 +60,9 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
 /// `ChatErrorNotice` for the chat's last error, unless the reader dismissed it. A crashed or
 /// stopped chat offers Resume chat, which starts it again on a new process.
 pub(crate) fn error_notice(s: &State, t: &'static Tokens, session_id: &str, phone: bool) -> Option<El> {
+    if let Some(notice) = opencode::error_notice(s, t, session_id, phone) {
+        return notice;
+    }
     let session = s.session.chat.acp.sessions.get(session_id)?;
     let raw = active_error(s, session_id)?;
     use model::acp::types::SessionStatus;
