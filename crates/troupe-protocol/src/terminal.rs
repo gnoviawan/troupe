@@ -117,6 +117,15 @@ literal!(
     EventTag = str "event"
 );
 
+wire_enum! {
+    /// `output` of an `attach` payload: how this connection wants the terminal's output. Without
+    /// it, or on a host that doesn't know the value, it comes as numbers.
+    pub enum TerminalOutputFormat {
+        // Output as `WebTerminalBase64Frame`.
+        Base64 = "base64",
+    }
+}
+
 /// One sequenced output chunk of an attached terminal.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase")]
@@ -147,6 +156,58 @@ pub struct WebTerminalReplayFrame {
     pub gap: bool,
     /// The cursor was from another epoch or ahead of the head: discard what
     /// was rendered first.
+    pub reset: bool,
+    pub log_epoch: String,
+    pub latest_seq: u64,
+    pub snapshot: TerminalStateSnapshot,
+}
+
+literal!(
+    /// `type` of [`WebTerminalDataBase64Frame`].
+    DataBase64Tag = str "data_base64"
+);
+literal!(
+    /// `type` of [`WebTerminalReplayBase64Frame`].
+    ReplayBase64Tag = str "replay_base64"
+);
+
+/// The output frames of a connection whose `attach` asked for `"output": "base64"`, in place of
+/// `data` and `replay`. They are no part of [`WebTerminalFrame`]: no other client gets one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum WebTerminalBase64Frame {
+    Data(WebTerminalDataBase64Frame),
+    Replay(WebTerminalReplayBase64Frame),
+}
+
+/// [`WebTerminalDataFrame`] with the bytes as base64.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WebTerminalDataBase64Frame {
+    #[serde(rename = "type")]
+    pub kind: DataBase64Tag,
+    pub terminal_id: String,
+    pub seq: u64,
+    /// Raw output bytes, as base64 with padding.
+    pub data: String,
+}
+
+/// [`WebTerminalReplayChunk`] with the bytes as base64.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+pub struct WebTerminalReplayBase64Chunk {
+    pub seq: u64,
+    pub data: String,
+}
+
+/// [`WebTerminalReplayFrame`] with the bytes as base64.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct WebTerminalReplayBase64Frame {
+    #[serde(rename = "type")]
+    pub kind: ReplayBase64Tag,
+    pub terminal_id: String,
+    pub chunks: Vec<WebTerminalReplayBase64Chunk>,
+    pub gap: bool,
     pub reset: bool,
     pub log_epoch: String,
     pub latest_seq: u64,
