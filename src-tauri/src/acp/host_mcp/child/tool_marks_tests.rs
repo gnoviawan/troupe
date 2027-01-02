@@ -90,6 +90,7 @@ const HOST_TOOLS: &[Row] = &[
     ("crew_routine_propose", TroupeData, CLOSED),
     ("crew_skill_read", Reads, READ_ONLY),
     ("crew_skill_save", TroupeData, ALL_CLOSED),
+    ("crew_team_propose", TroupeData, ALL_CLOSED),
     ("crew_until_done", OwnChat, ALL_CLOSED),
     ("get_canvas_style", Reads, READ_ONLY),
     ("list_started_chats", Reads, READ_ONLY),

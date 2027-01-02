@@ -138,6 +138,19 @@ const UNTIL_DONE: &str = "When you end a reply and parts of the job are still mi
                           asked you to go on until it is done, pass their exact words in \
                           user_said. Do not call it for a finished job or a question.";
 
+/// Told only when a screen can show the card. Without it a member sends the user
+/// off to hire somebody by hand.
+const TEAMS: &str = "When the user wants a team or somebody new, or a job needs people the crew \
+                     does not have, offer to set it up: call crew_team_propose with the people, \
+                     and a group when they work together. The user makes it with one press on a \
+                     card. Do not send the user to hire or to make a group by hand. Suggest \
+                     nobody for what you can do yourself.";
+
+/// Whether the members are told of [`TEAMS`].
+fn suggests_teams() -> bool {
+    super::installed().is_some_and(|crew| crew.teams.were_shown())
+}
+
 /// Whether the members are told of [`UNTIL_DONE`].
 fn offers_to_go_on() -> bool {
     super::rooms::installed().is_some_and(|rooms| {
@@ -153,7 +166,7 @@ fn offers_to_go_on() -> bool {
 /// is to be said of the `folders` it was given ([`super::folders`]).
 #[must_use]
 pub fn role_envelope(member: &MemberId, role: &str, folders: Option<&str>) -> String {
-    role_block(member, role, folders, offers_to_go_on())
+    role_block(member, role, folders, offers_to_go_on(), suggests_teams())
 }
 
 fn role_block(
@@ -161,6 +174,7 @@ fn role_block(
     role: &str,
     folders: Option<&str>,
     offers_to_go_on: bool,
+    suggests_teams: bool,
 ) -> String {
     let safe = escape_troupe_tags(role);
     let folders = folders.map_or_else(String::new, |words| format!("\n{words}"));
@@ -169,10 +183,15 @@ fn role_block(
     } else {
         String::new()
     };
+    let teams = if suggests_teams {
+        format!("\n{TEAMS}")
+    } else {
+        String::new()
+    };
     format!(
         "<troupe-role member=\"{member}\">\nYou are this Troupe crew member. This is your role, \
          from ROLE.md in your home folder. Follow it from now on, until you are given a newer \
-         one. The user does not see this block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{COPIES}\n{QUOTES}\n{FILES}\n{REPEATS}{until_done}{folders}\n{safe}\n</troupe-role>"
+         one. The user does not see this block.\nAlways ask before paying, refunding or making payment links; messaging more than 10 people at once; deleting email, chats or files; posting publicly; or using an app you were not given.\n{COPIES}\n{QUOTES}\n{FILES}\n{REPEATS}{teams}{until_done}{folders}\n{safe}\n</troupe-role>"
     )
 }
 

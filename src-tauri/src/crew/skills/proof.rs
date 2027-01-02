@@ -481,6 +481,8 @@ impl CrewStore {
         if let Some(answer) = answer.filter(|_| says_something(words)) {
             answer.said.add(words, is_from_phone);
             answer.has_saved = false;
+            drop(chats);
+            self.user_writes_in(chat);
         }
     }
 

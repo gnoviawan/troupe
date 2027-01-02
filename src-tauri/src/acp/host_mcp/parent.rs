@@ -40,6 +40,7 @@ mod read_chat;
 mod routes;
 mod skills;
 mod subagents;
+mod team;
 mod until_done;
 mod worker_chats;
 pub use ask::IdleSignal;
@@ -862,6 +863,10 @@ impl HostPlanServer {
             FrameKind::Crew => crew::hand_off(&real_session_id, req.crew_hand_off).await,
             FrameKind::CrewUntilDone => {
                 self.until_done(&auth.agent_id, &real_session_id, req.crew_until_done)
+                    .await
+            }
+            FrameKind::CrewTeam => {
+                self.suggest_team(&auth.agent_id, &real_session_id, req.crew_team)
                     .await
             }
             FrameKind::CrewLookBack => {

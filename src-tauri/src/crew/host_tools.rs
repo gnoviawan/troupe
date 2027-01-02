@@ -14,7 +14,7 @@ use agent_client_protocol::v1::schema::{McpServer, Meta};
 const HOST_SERVER: &str = "troupe";
 /// Where Claude says a server comes from that the client gave the session.
 const GIVEN_BY_CLIENT: &str = "dynamic";
-const NEVER_ASK: [&str; 8] = [
+const NEVER_ASK: [&str; 9] = [
     "mcp__troupe__crew_hand_off",
     "mcp__troupe__crew_until_done",
     "mcp__troupe__crew_look_back",
@@ -23,6 +23,7 @@ const NEVER_ASK: [&str; 8] = [
     "mcp__troupe__crew_skill_save",
     "mcp__troupe__crew_note_change",
     "mcp__troupe__crew_routine_propose",
+    "mcp__troupe__crew_team_propose",
 ];
 
 /// Whether a permission request is for one of the host's own tools that never

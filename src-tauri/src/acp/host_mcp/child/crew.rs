@@ -12,6 +12,7 @@ use crate::acp::host_mcp::crew_tools::{
 };
 use crate::acp::host_mcp::{FrameKind, FrameRequest};
 
+mod team;
 mod until_done;
 
 /// The host only stores the hand-off before it answers.

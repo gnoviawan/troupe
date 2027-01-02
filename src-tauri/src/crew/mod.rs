@@ -25,7 +25,7 @@
 //! ([`picks`]). What a member wrote into its notes while it worked is told and
 //! can be undone ([`remembered`]), and so are the files it made ([`made`]). Its
 //! own picture, when it has one, is in [`pictures`]. How a member does a kind of work is in its
-//! [`skills`].
+//! [`skills`]. Whom a member suggests to hire waits in [`teams`].
 //!
 //! A member's routines are automations in its scope
 //! (`crate::automation::routines`); [`routine_chat`] starts their turns
@@ -87,6 +87,7 @@ pub mod rule_uses;
 mod seats;
 pub mod skills;
 pub mod store;
+pub mod teams;
 pub(crate) mod told;
 pub mod tidy;
 pub mod turns;
@@ -145,6 +146,8 @@ pub fn view_value(view: &CrewView) -> Value {
     fields.insert("takesPictures".to_string(), Value::Bool(true));
     // `crew_projects_set` is known.
     fields.insert("takesProjects".to_string(), Value::Bool(true));
+    // `crew_team_answer` is known, and the `teams` scope.
+    fields.insert("takesTeams".to_string(), Value::Bool(true));
     let members = fields.get_mut("members").and_then(Value::as_array_mut);
     for (member, of) in members.into_iter().flatten().zip(&view.state.members) {
         let mut chats = view.state.chats_of(of);
@@ -220,6 +223,11 @@ pub fn attach_watch(store: &CrewStore, relay: Arc<WsRelaySink>) {
     store.skills.on_change(move |all| {
         let watches = skills_relay.watches();
         watches.publish(WatchKind::Crew, skills::SKILLS_SCOPE, || all.clone());
+    });
+    let teams_relay = Arc::clone(&relay);
+    store.teams.on_change(move |all| {
+        let watches = teams_relay.watches();
+        watches.publish(WatchKind::Crew, teams::TEAMS_SCOPE, || all.clone());
     });
     let listed = parking_lot::Mutex::new(listing::listed_otherwise(&store.view()));
     store.on_change(move |view| {

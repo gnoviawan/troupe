@@ -512,6 +512,8 @@ pub(crate) struct Telling {
     chat: String,
     number: u64,
     mark: Mark,
+    /// The teams it suggested whose end it hears of.
+    teams: Vec<String>,
 }
 
 impl Telling {
@@ -522,6 +524,7 @@ impl Telling {
 
     /// The turn is over and ended by itself, so the session has it.
     pub(crate) fn told(self) {
+        self.store.team_news_heard(&self.teams);
         self.store.told.end(&self.chat, self.number, self.mark);
     }
 }
@@ -542,10 +545,12 @@ impl CrewStore {
         let member = admitted.member.as_str();
         tokio::join!(self.see_folders_of(member), self.see_projects_of(member));
         let store = Arc::clone(self);
-        let read = tokio::task::spawn_blocking(move || store.role_block(&admitted)).await;
-        let briefing = read.unwrap_or_else(|error| {
+        let read = tokio::task::spawn_blocking(move || {
+            (store.role_block(&admitted), store.team_news(&admitted))
+        });
+        let (briefing, team_news) = read.await.unwrap_or_else(|error| {
             log::warn!("[crew] the role read of a member turn did not finish: {error}");
-            None
+            (None, None)
         });
         let Some(briefing) = briefing else {
             self.told.forget(&chat);
@@ -573,10 +578,17 @@ impl CrewStore {
             text = Some(text.map_or(block.clone(), |text| format!("{text}\n{block}")));
             mark.phone = true;
         }
+        let mut teams = Vec::new();
+        if let Some(news) = team_news {
+            let block = news.text;
+            text = Some(text.map_or(block.clone(), |text| format!("{text}\n{block}")));
+            teams = news.teams;
+        }
         if is_command {
             self.told.forget(&chat);
         }
         Some(Telling {
+            teams,
             text,
             store: Arc::clone(self),
             chat,

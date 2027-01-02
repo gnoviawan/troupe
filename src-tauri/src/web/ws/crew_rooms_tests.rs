@@ -18,6 +18,8 @@ mod files_tests;
 mod read_tests;
 #[path = "crew_rooms_take_back_tests.rs"]
 mod take_back_tests;
+#[path = "crew_teams_tests.rs"]
+mod teams_tests;
 #[path = "crew_rooms_turn_tests.rs"]
 mod turn_tests;
 #[path = "crew_works_tests.rs"]

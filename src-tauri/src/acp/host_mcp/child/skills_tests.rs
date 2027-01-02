@@ -64,7 +64,7 @@ async fn only_a_members_chat_is_offered_the_tools_for_what_it_knows_and_for_jobs
         let names = tools.iter().filter_map(|tool| tool["name"].as_str());
         let of_members = names.filter(|name| {
             name.starts_with("crew_skill_")
-                || ["crew_note_change", "crew_until_done"].contains(name)
+                || ["crew_note_change", "crew_team_propose", "crew_until_done"].contains(name)
         });
         let mut of_members: Vec<String> = of_members.map(str::to_string).collect();
         of_members.sort();
@@ -80,6 +80,7 @@ async fn only_a_members_chat_is_offered_the_tools_for_what_it_knows_and_for_jobs
         "crew_note_change",
         "crew_skill_read",
         "crew_skill_save",
+        "crew_team_propose",
         "crew_until_done",
     ];
     assert_eq!(of_a_member, all);

@@ -27,6 +27,7 @@ fn only_the_crew_tools_never_ask() {
         "mcp__troupe__crew_routine_propose",
         given()
     )));
+    assert!(allowed(claude("mcp__troupe__crew_team_propose", given())));
     assert!(allowed(claude("mcp__troupe__crew_look_back", given())));
     assert!(allowed(claude("mcp__troupe__crew_projects", given())));
     assert!(allowed(claude("mcp__troupe__crew_skill_read", given())));

@@ -230,12 +230,24 @@ fn a_member_uses_its_routines_for_work_that_repeats() {
 /// jobs no member hears of it.
 #[test]
 fn a_member_is_told_to_offer_to_go_on_only_when_a_screen_can_show_it() {
-    let told = role_block(&id("ana"), "Be kind.", None, true);
+    let told = role_block(&id("ana"), "Be kind.", None, true, false);
     assert!(told.contains("call crew_until_done: the user then gets a button"));
     assert!(told.ends_with("\nBe kind.\n</troupe-role>"), "{told}");
     assert!(UNTIL_DONE.len() <= 340);
     let now = role_envelope(&id("ana"), "Be kind.", None);
     assert!(!now.contains("crew_until_done"), "{now}");
+}
+
+/// A member without it says "create a group for them" to the user.
+#[test]
+fn a_member_is_told_to_suggest_a_team_only_when_a_screen_can_show_it() {
+    let told = role_block(&id("ana"), "Be kind.", None, false, true);
+    assert!(told.contains("call crew_team_propose with the people"), "{told}");
+    assert!(told.contains("Do not send the user to hire or to make a group by hand."));
+    assert!(told.ends_with("\nBe kind.\n</troupe-role>"), "{told}");
+    assert!(TEAMS.len() <= 420, "{}", TEAMS.len());
+    let without = role_block(&id("ana"), "Be kind.", None, false, false);
+    assert!(!without.contains("crew_team_propose"), "{without}");
 }
 
 /// It goes with every chat too.

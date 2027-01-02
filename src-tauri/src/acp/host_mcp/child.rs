@@ -159,6 +159,7 @@ impl TermulPlanServer {
         if config.member {
             tool_router += Self::skills_tool_router();
             tool_router += Self::until_done_tool_router();
+            tool_router += Self::team_tool_router();
         }
         for tool in canvas_tools::tools() {
             tool_router.add_route(canvas_route(tool));

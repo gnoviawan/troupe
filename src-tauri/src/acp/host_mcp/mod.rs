@@ -32,6 +32,7 @@ pub mod chat_reader;
 pub mod child;
 pub mod comu_tools;
 pub(crate) mod contract;
+pub mod crew_team;
 pub mod crew_tools;
 pub mod crew_until_done;
 pub mod mcp_install;
@@ -244,6 +245,8 @@ pub enum FrameKind {
     Crew,
     /// `crew_until_done`: a crew member goes on with a job until it is done.
     CrewUntilDone,
+    /// `crew_team_propose`: a crew member suggests new teammates or a group.
+    CrewTeam,
     /// `crew_look_back`: a crew member looks up its own earlier work.
     CrewLookBack,
     /// `crew_projects`: a crew member looks how the projects it knows are.
@@ -477,6 +480,9 @@ pub struct FrameRequest {
     /// What a `CrewUntilDone` frame says of a job.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew_until_done: Option<crew_until_done::UntilDoneInput>,
+    /// Whom a `CrewTeam` frame suggests.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crew_team: Option<crew_team::TeamInput>,
     /// What a `CrewLookBack` frame looks for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crew_look_back: Option<crew_tools::LookBackInput>,

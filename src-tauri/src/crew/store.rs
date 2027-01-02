@@ -33,6 +33,7 @@ use super::remembered::Remembered;
 use super::rooms::who_first;
 use super::seats::ChatIndex;
 use super::skills::Skills;
+use super::teams::Teams;
 use super::told::Told;
 use super::view::{build_view, CrewView};
 use crate::acp::atomic_file;
@@ -80,6 +81,8 @@ pub struct CrewStore {
     pub(crate) made: MadeFiles,
     /// What the members know how to do.
     pub skills: Skills,
+    /// The teams that they suggested.
+    pub teams: Teams,
     /// The addresses the user wrote or allowed something to.
     pub(super) known: Known,
     /// The newest `createdAt` handed out, so a member re-hired in the same
@@ -199,6 +202,7 @@ impl CrewStore {
             remembered,
             made,
             skills,
+            teams: Teams::open(data_dir),
             known,
             last_hire: Mutex::new(
                 state
@@ -216,6 +220,7 @@ impl CrewStore {
         };
         store.retire_older();
         store.read_after_a_cut();
+        store.finish_teams();
         store
     }
 
@@ -310,7 +315,7 @@ impl CrewStore {
     /// [`Self::save`] for a caller with more to write once the record landed:
     /// a replacement that landed but was not synced answers its error beside
     /// the change, and the caller announces it.
-    fn save_visible(&self, next: CrewState) -> Result<(bool, Option<CrewError>), CrewError> {
+    pub(super) fn save_visible(&self, next: CrewState) -> Result<(bool, Option<CrewError>), CrewError> {
         if next == *self.state.lock() {
             return Ok((false, None));
         }
@@ -343,6 +348,9 @@ impl CrewStore {
             self.made
                 .follow(&view.state, groups.clone(), is_whole, &self.homes);
             self.known.follow(&view.state, groups, is_whole);
+            if is_whole {
+                self.teams.follow(&view.state);
+            }
         }
         for listener in self.listeners.lock().iter() {
             listener(&view);
@@ -595,7 +603,7 @@ impl CrewStore {
     }
 
     /// A `createdAt` for a new hire: now, or one past the newest handed out.
-    fn next_hire(&self) -> u64 {
+    pub(super) fn next_hire(&self) -> u64 {
         let mut last = self.last_hire.lock();
         *last = now_ms().max(last.saturating_add(1));
         *last
