@@ -282,6 +282,16 @@ export type ChatAskOption = {
 }
 
 /**
+ * `continuedIn` in the reply to a `resume_session` or `load_session` sent
+ * with `continueIfMissing: true`: the chat goes on in another session, and
+ * the one asked for was not opened.
+ */
+export type ChatContinued = {
+  configId: string
+  newSessionId: string
+}
+
+/**
  * What a chat asks and does, for a list that shows more than
  * [`ChatActivityRecord`]. A record with every field `null` has nothing to say.
  */
@@ -676,6 +686,31 @@ export type EnsureGithubRepoRequest = {
 export type EphemeralGithubCloneToken = {
   expiresAtMs: number
   token: string
+}
+
+/**
+ * `fork_session` request payload. The agent must advertise
+ * `capabilities._meta.troupeSessions.fork`.
+ */
+export type ForkSessionPayload = {
+  /**
+   * Keep the history up to and including the turn this user message
+   * opened (`turn:<turnId>` or `user:seq-<seq>`). Absent: the whole chat.
+   */
+  afterTurn?: string
+  /** A live agent of the chat's kind. */
+  agentId: string
+  sessionId: string
+}
+
+/** `fork_session` reply payload. */
+export type ForkSessionReply = {
+  /** The new chat has an account choice of its own, kept from the source. */
+  ownAccount: boolean
+  /** Its entry in the chat history index. */
+  session: unknown
+  /** The new chat. */
+  sessionId: string
 }
 
 /** One debounced batch of changed paths under the project root. */
@@ -1955,6 +1990,7 @@ export type WsRequestType =
   | 'list_sessions'
   | 'register_discovered_session'
   | 'import_agent_session'
+  | 'fork_session'
   | 'spawn_agent'
   | 'kill_agent'
   | 'list_agents'
@@ -2161,6 +2197,7 @@ export const WsRequestTypeValues = [
   'list_sessions',
   'register_discovered_session',
   'import_agent_session',
+  'fork_session',
   'spawn_agent',
   'kill_agent',
   'list_agents',

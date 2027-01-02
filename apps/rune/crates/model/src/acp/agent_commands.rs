@@ -255,6 +255,7 @@ impl State {
     ) {
         match command {
             Effect::ListHostAgents { open } => self.on_host_agents(open, Ok(reply), fx),
+            Effect::ForkSession { fork, .. } => self.on_forked(fork, Ok(reply), fx),
             Effect::ListSessions { ref list, .. } => {
                 super::auth_retry::note_retry_succeeded(&command, fx);
                 match list {
@@ -346,6 +347,7 @@ impl State {
         let mut message = message;
         match command {
             Effect::ListHostAgents { open } => return self.on_host_agents(open, Err(message), fx),
+            Effect::ForkSession { fork, .. } => return self.on_forked(fork, Err(message), fx),
             Effect::AnswerBrowserConsent { .. } => {
                 return self.on_browser_consent_answered(command, None, fx);
             }

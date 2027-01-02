@@ -15,6 +15,7 @@ use crate::ws::{Command, Output, runs_twice_with_harm};
 /// The host forgets their id after an hour, and a second run does harm.
 const GIVEN_UP: &[WsRequestType] = &[
     SteerPrompt,
+    ForkSession,
     ListenersRotateToken,
     AddClaudeAccount,
     AddCodexAccount,

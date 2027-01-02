@@ -392,6 +392,9 @@ fn chat_menu(s: &State, t: &Tokens, layer: &mut Vec<El>) {
                 None => item,
             }
         });
+    if let Some(item) = crate::chat_fork::menu_item(s, &chat.session_id, CHAT_MENU) {
+        menu = menu.item(item);
+    }
     if project.is_some() {
         menu = menu.item(MenuItem::new("Open in split").icon(glyph("Columns2")).on_select(move |s: &mut State| {
             s.close(CHAT_MENU);

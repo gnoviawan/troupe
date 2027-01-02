@@ -2053,6 +2053,70 @@
   },
   {
     "file": "ws-request.json",
+    "name": "fork_session",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/fork_session.rs handle_fork_session",
+    "frame": {
+      "id": "req-fork",
+      "type": "fork_session",
+      "payload": {
+        "agentId": "agent-fixture",
+        "sessionId": "sess-fixture",
+        "afterTurn": "turn:turn-fixture"
+      },
+      "command_id": "cmd-fork"
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "fork_session",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/fork_session.rs handle_fork_session",
+    "frame": {
+      "id": "req-fork",
+      "ok": true,
+      "payload": {
+        "sessionId": "sess-fork",
+        "session": {
+          "sessionId": "sess-fork",
+          "title": "Build fix (fork)"
+        },
+        "ownAccount": false
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "resume_session.continued",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/fork_session.rs continued_reply",
+    "frame": {
+      "id": "req-resume",
+      "ok": true,
+      "payload": {
+        "continuedIn": {
+          "newSessionId": "sess-next",
+          "configId": "acp-registry:codex-acp"
+        }
+      }
+    }
+  },
+  {
+    "file": "ws-reply.json",
+    "name": "resume_session.model_provider_mismatch",
+    "_handwritten": true,
+    "source": "src-tauri/src/web/ws/fork_session.rs reopen_refusal",
+    "frame": {
+      "id": "req-resume",
+      "ok": false,
+      "err": {
+        "code": "ACP_MODEL_PROVIDER_MISMATCH",
+        "message": "This chat uses model provider \"mock\" and cannot continue on \"openai\". Continue it on \"mock\", or start a new session."
+      }
+    }
+  },
+  {
+    "file": "ws-request.json",
     "name": "steer_prompt",
     "_handwritten": true,
     "source": "src-tauri/src/web/ws/steer.rs handle_steer_prompt",

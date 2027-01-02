@@ -22,6 +22,9 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
     if session.status != model::acp::types::SessionStatus::Closed || s.chat_reopening(session_id) || !s.session.chat.loaded.contains(session_id) || s.resumable_stop(session_id) {
         return None;
     }
+    if let Some(dock) = crate::chat_fork::mismatch_dock(s, t, session_id, phone) {
+        return Some(dock);
+    }
     let codex = session.last_error.as_ref().and_then(Option::as_deref) == Some(crate::chat_lifecycle::CODEX_SIGNED_OUT);
     let sign_in = codex || s.chat_offers_sign_in(session_id);
     let reason = if codex {

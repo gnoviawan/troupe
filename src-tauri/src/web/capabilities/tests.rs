@@ -301,6 +301,7 @@ fn view_only_may_read_but_not_mutate() {
         "dispose_ephemeral_session",
         "promote_session",
         "register_discovered_session",
+        "fork_session",
         "delete_session",
         "send_prompt",
         "cancel_prompt",

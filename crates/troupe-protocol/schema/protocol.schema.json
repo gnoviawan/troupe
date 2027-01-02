@@ -571,6 +571,19 @@
       "required": ["optionId", "name", "kind"],
       "type": "object"
     },
+    "ChatContinued": {
+      "description": "`continuedIn` in the reply to a `resume_session` or `load_session` sent\nwith `continueIfMissing: true`: the chat goes on in another session, and\nthe one asked for was not opened.",
+      "properties": {
+        "configId": {
+          "type": "string"
+        },
+        "newSessionId": {
+          "type": "string"
+        }
+      },
+      "required": ["newSessionId", "configId"],
+      "type": "object"
+    },
     "ChatDetails": {
       "description": "What a chat asks and does, for a list that shows more than\n[`ChatActivityRecord`]. A record with every field `null` has nothing to say.",
       "properties": {
@@ -1386,6 +1399,43 @@
         }
       },
       "required": ["token", "expiresAtMs"],
+      "type": "object"
+    },
+    "ForkSessionPayload": {
+      "additionalProperties": false,
+      "description": "`fork_session` request payload. The agent must advertise\n`capabilities._meta.troupeSessions.fork`.",
+      "properties": {
+        "afterTurn": {
+          "description": "Keep the history up to and including the turn this user message\nopened (`turn:<turnId>` or `user:seq-<seq>`). Absent: the whole chat.",
+          "type": "string"
+        },
+        "agentId": {
+          "description": "A live agent of the chat's kind.",
+          "type": "string"
+        },
+        "sessionId": {
+          "type": "string"
+        }
+      },
+      "required": ["agentId", "sessionId"],
+      "type": "object"
+    },
+    "ForkSessionReply": {
+      "description": "`fork_session` reply payload.",
+      "properties": {
+        "ownAccount": {
+          "description": "The new chat has an account choice of its own, kept from the source.",
+          "type": "boolean"
+        },
+        "session": {
+          "description": "Its entry in the chat history index."
+        },
+        "sessionId": {
+          "description": "The new chat.",
+          "type": "string"
+        }
+      },
+      "required": ["sessionId", "session", "ownAccount"],
       "type": "object"
     },
     "FsWatchChangeDelta": {
@@ -3841,6 +3891,7 @@
         "list_sessions",
         "register_discovered_session",
         "import_agent_session",
+        "fork_session",
         "spawn_agent",
         "kill_agent",
         "list_agents",

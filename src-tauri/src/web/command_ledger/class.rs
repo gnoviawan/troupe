@@ -196,6 +196,8 @@ pub const WS_COMMAND_CLASSES: &[(&str, CommandClass)] = &[
         CommandClass::command(Replay::Payload),
     ),
     ("spawn_agent", CommandClass::create()),
+    // A resend of the same commandId must not fork twice.
+    ("fork_session", CommandClass::command(Replay::Payload)),
     ("list_claude_accounts", CommandClass::read()),
     ("list_claude_usage", CommandClass::read()),
     ("set_default_claude_account", CommandClass::idempotent()),
@@ -436,6 +438,7 @@ fn identifying_fields(request_type: &str) -> &'static [&'static str] {
         "register_discovered_session" | "import_agent_session" => {
             &["agentId", "sessionId", "cwd", "projectId"]
         }
+        "fork_session" => &["agentId", "sessionId", "afterTurn"],
         "record_agent_switch" => &["sessionId", "fromConfigId", "toConfigId", "newSessionId"],
         "crew_request_edit" | "crew_rule_from_request" => &["requestId"],
         "crew_rule_set_enabled" | "crew_rule_delete" => &["ruleId"],

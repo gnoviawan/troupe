@@ -410,6 +410,7 @@ mod launch_env;
 mod launch_setup;
 mod login_cache;
 mod removal;
+mod inherit;
 mod usage;
 pub use accounts::CodexSignInCheck;
 #[cfg(test)]

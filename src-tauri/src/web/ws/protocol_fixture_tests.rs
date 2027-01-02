@@ -106,6 +106,7 @@ fn every_ws_request_parses_as_its_handler_reads_it() {
             "record_agent_switch" => parses::<RecordAgentSwitchPayload>(&request.payload),
             "cancel_prompt" => parses::<CancelPromptPayload>(&request.payload),
             "steer_prompt" => parses::<SteerPromptPayload>(&request.payload),
+            "fork_session" => parses::<troupe_protocol::ws::ForkSessionPayload>(&request.payload),
             _ => Ok(()),
         };
         if let Err(error) = typed {

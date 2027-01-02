@@ -105,6 +105,7 @@ fn every_ws_request_round_trips() {
             WsRequestType::MarkChatRead => drop(round_trip::<ChatReadMark>(&label, body)),
             WsRequestType::CancelPrompt => drop(round_trip::<CancelPromptPayload>(&label, body)),
             WsRequestType::SteerPrompt => drop(round_trip::<SteerPromptPayload>(&label, body)),
+            WsRequestType::ForkSession => drop(round_trip::<ForkSessionPayload>(&label, body)),
             WsRequestType::CanvasReply => drop(round_trip::<WsCanvasReplyPayload>(&label, body)),
             WsRequestType::PairingCreate => {
                 let _ = round_trip::<PairingCreatePayload>(&label, body);
@@ -146,6 +147,10 @@ fn check_reply_payload(name: &str, label: &str, body: &Value) {
         "pairing.create" => drop(round_trip::<PairingCreateReply>(label, body)),
         "push.config" => drop(round_trip::<PushConfigReply>(label, body)),
         "steer_prompt" => drop(round_trip::<SteerPromptReply>(label, body)),
+        "resume_session" if body.get("continuedIn").is_some() => {
+            drop(round_trip::<ChatContinued>(label, &body["continuedIn"]));
+        }
+        "fork_session" => drop(round_trip::<ForkSessionReply>(label, body)),
         "push.subscribe" => drop(round_trip::<PushSubscribeReply>(label, body)),
         "push.unsubscribe" => drop(round_trip::<PushUnsubscribeReply>(label, body)),
         "devices.list" => drop(round_trip::<DevicesListReply>(label, body)),

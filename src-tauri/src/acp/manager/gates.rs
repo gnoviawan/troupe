@@ -438,6 +438,7 @@ pub(super) async fn promote_session_in_driver(
     agent_id: &AgentId,
     session_id: &SessionId,
 ) -> Result<PromoteOutcome, String> {
+    super::session_ext::refuse_promotion(driver_state, &session_id.0)?;
     let registration = {
         let state = driver_state.lock();
         if state.session_root(&session_id.0).is_none() {

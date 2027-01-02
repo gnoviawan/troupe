@@ -34,6 +34,8 @@ wire_enum! {
         ListSessions = "list_sessions",
         RegisterDiscoveredSession = "register_discovered_session",
         ImportAgentSession = "import_agent_session",
+        // Copy a chat, whole or up to a turn, into a new chat.
+        ForkSession = "fork_session",
         SpawnAgent = "spawn_agent",
         KillAgent = "kill_agent",
         ListAgents = "list_agents",

@@ -515,6 +515,8 @@ pub fn ws_requirement(request_type: &str) -> Requirement {
         // `store_migrate_legacy_device` bulk-copies a legacy partition and writes
         // host migration metadata; it requires write / full-control access.
         "store_migrate_legacy_device" => Requirement::Write,
+        // Makes a new chat.
+        "fork_session" => Requirement::Write,
         // Opens the sign-in page on the host's own screen.
         "claude_account_login" => Requirement::HostLocal,
         t if crate::web::ws::SSH_WS_REQUESTS.contains(&t)
