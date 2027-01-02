@@ -89,6 +89,19 @@ fn a_command_of_the_adapter_goes_alone() {
     }
 }
 
+/// The adapter skips U+FEFF before a command too.
+#[test]
+fn a_command_of_the_adapter_goes_alone_after_any_white_space_it_skips() {
+    for command in ["\u{feff}/plugin install x", "\u{feff} /usage\u{feff}"] {
+        let bare = command.trim_start_matches(['\u{feff}', ' ']);
+        assert_eq!(
+            arranged(json!([text(command), text("role")])),
+            (Arranged::Alone, json!([text(bare)])),
+            "{command:?}"
+        );
+    }
+}
+
 #[test]
 fn a_users_own_command_of_that_name_keeps_its_context() {
     let mut content = blocks(json!([text("/plugin"), text("role")]));

@@ -29,9 +29,11 @@ fn the_note_follows_the_users_words_until_the_agent_took_it() {
 fn a_command_goes_out_as_typed() {
     let mut state = DriverState::default();
     state.note_opened("s", Told::Nothing);
-    let mut command = text("/compact");
-    assert_eq!(state.brief_prompt("s", &mut command, true), None);
-    assert_eq!(command, text("/compact"));
+    for typed in ["/compact", "\u{feff}/compact"] {
+        let mut command = text(typed);
+        assert_eq!(state.brief_prompt("s", &mut command, true), None);
+        assert_eq!(command, text(typed));
+    }
 }
 
 #[test]

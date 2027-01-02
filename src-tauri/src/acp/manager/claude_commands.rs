@@ -13,6 +13,7 @@ use agent_client_protocol::v1::schema::{ContentBlock, EmbeddedResourceResource, 
 use parking_lot::Mutex;
 
 use crate::acp::session::DriverState;
+use crate::acp::slash::{self, command_name};
 
 /// How long a command sent right after setup waits for the list of commands,
 /// which the adapter sends just after it answered the setup.
@@ -36,13 +37,6 @@ pub(super) enum Arranged {
     Alone,
 }
 
-/// The name of the slash command `text` starts with.
-fn command_name(text: &str) -> Option<&str> {
-    let rest = text.trim_start().strip_prefix('/')?;
-    let name = rest.split(char::is_whitespace).next()?;
-    (!name.is_empty()).then_some(name)
-}
-
 /// The command a prompt of several blocks may start with.
 fn leading_command(content: &[ContentBlock]) -> Option<(&str, &str)> {
     if content.len() < 2 {
@@ -64,7 +58,7 @@ fn served_by_adapter<'a>(
     let serves = |(command, about): (&str, &str)| {
         offered(command).is_some_and(|listed| listed.starts_with(about))
     };
-    let mut words = text.split_whitespace().skip(1);
+    let mut words = slash::words(text).skip(1);
     match name {
         "plugin" => serves(PLUGIN),
         alias if PLUGIN_ALIASES.contains(&alias) => offered(alias).is_none() && serves(PLUGIN),
@@ -98,7 +92,7 @@ pub(super) fn arrange<'a>(
         return Arranged::Unchanged;
     };
     // Claude Code takes no command after white space.
-    command.text = command.text.trim_start().to_string();
+    command.text = slash::trim_start(&command.text).to_string();
     if alone {
         content.clear();
         content.push(ContentBlock::Text(command));

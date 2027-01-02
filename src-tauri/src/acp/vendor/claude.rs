@@ -23,6 +23,7 @@ use super::{is_open, list, note, object, text, Env};
 use crate::acp::config::AgentConfig;
 use crate::acp::session_persistence::SessionPersistence;
 use crate::acp::session_trace;
+use crate::acp::slash;
 
 const RAW: &str = "_claude/sdkMessage";
 /// Tool updates shorter than this hold no bytes worth removing.
@@ -191,7 +192,7 @@ impl Claude {
                     .into_iter()
                     .flatten()
                     .filter_map(|block| text(block, "text"))
-                    .any(|prompt| prompt.trim_start().starts_with("/compact"));
+                    .any(|prompt| slash::trim_start(prompt).starts_with("/compact"));
                 let chat = self.chats.entry(session.clone()).or_default();
                 chat.status.manual = manual;
                 if let Some(id) = id {

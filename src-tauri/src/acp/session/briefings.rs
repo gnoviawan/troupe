@@ -44,7 +44,7 @@ fn is_command(content: &[ContentBlock]) -> bool {
     content
         .iter()
         .find_map(|block| match block {
-            ContentBlock::Text(text) => Some(text.text.trim_start().starts_with('/')),
+            ContentBlock::Text(text) => Some(crate::acp::slash::is_command(&text.text)),
             _ => None,
         })
         .unwrap_or(false)

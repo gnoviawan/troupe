@@ -751,7 +751,7 @@ fn is_command(content: &[ContentBlock]) -> bool {
     let Some(ContentBlock::Text(first)) = content.first() else {
         return false;
     };
-    first.text.trim_start().starts_with('/')
+    crate::acp::slash::is_command(&first.text)
 }
 
 /// Wait for the accepted turn and release its claim on ANY terminal outcome
