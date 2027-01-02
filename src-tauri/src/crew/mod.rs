@@ -240,6 +240,12 @@ pub fn installed() -> Option<Arc<CrewStore>> {
     INSTALLED.get().cloned()
 }
 
+/// Whether the host made the folder `path` as the home of a member.
+#[must_use]
+pub fn is_home(path: &Path) -> bool {
+    installed().is_some_and(|store| store.homes().is_home(path))
+}
+
 /// A member with only the required fields, for tests.
 #[cfg(test)]
 pub(crate) fn test_member(id: &str) -> CrewMember {

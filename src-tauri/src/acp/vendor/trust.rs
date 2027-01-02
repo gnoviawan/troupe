@@ -2,8 +2,9 @@
 //!
 //! Cursor opens no session in a folder the user has not trusted. The host asks
 //! the user once: `session/new` fails with [`REQUIRED`], and the client sends
-//! it again with `trustWorkspace`. A quick chat's folder, which the host made,
-//! needs no question, and a worktree inherits the trust of its repository.
+//! it again with `trustWorkspace`. A folder the host made, of a quick chat or
+//! a member of the crew, needs no question, and a worktree inherits the trust of
+//! its repository.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -141,7 +142,9 @@ impl Markers {
     /// Whether `cwd` is trusted with no question.
     pub(super) fn implied(&self, cwd: &Path) -> bool {
         let cwd = canonical(cwd);
-        if crate::acp::quick_chat::chat_id_of_canonical(&cwd).is_some() {
+        if crate::acp::quick_chat::chat_id_of_canonical(&cwd).is_some()
+            || crate::crew::is_home(&cwd)
+        {
             return true;
         }
         main_checkout(&cwd).is_some_and(|main| self.trusted(&main))

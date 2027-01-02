@@ -667,6 +667,23 @@ fn a_quick_chat_folder_needs_no_question() {
         .contains(&"--trust".to_string()));
 }
 
+/// Nobody can answer a question about a folder they never chose, so the member
+/// could not write a word.
+#[test]
+fn the_home_of_a_member_needs_no_question_but_a_folder_in_it_does() {
+    let store = crate::crew::installed_for_test();
+    let member = crate::crew::test_member("cursor-trust");
+    let home = store.homes().home_dir(&member.id);
+    let inside = home.join("a-repository");
+    std::fs::create_dir_all(&inside).unwrap();
+    for (folder, trusted) in [(home, true), (inside, false)] {
+        let mut rig = Rig::new("cursor", false);
+        let out = rig.host(2, "session/new", json!({ "cwd": folder, "mcpServers": [] }));
+        let args = rig.settle(out).unwrap().args;
+        assert_eq!(args.contains(&"--trust".to_string()), trusted);
+    }
+}
+
 #[test]
 fn the_host_never_answers_a_question_by_itself() {
     use crate::acp::session::{DriverState, ToolAllowlist};

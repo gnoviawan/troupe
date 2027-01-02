@@ -70,6 +70,17 @@ impl CrewHomes {
                 .is_some_and(|real| path.starts_with(real))
     }
 
+    /// Whether `path` is the home of a member itself, by its text alone. What
+    /// lies in a home can come from anywhere, as a repository the member got.
+    #[must_use]
+    pub fn is_home(&self, path: &Path) -> bool {
+        let named = path.file_name().and_then(|name| name.to_str());
+        named.is_some_and(|name| !name.starts_with('.'))
+            && path.parent().is_some_and(|parent| {
+                parent == self.root || self.real_root.as_deref() == Some(parent)
+            })
+    }
+
     /// The member's home folder.
     #[must_use]
     pub fn home_dir(&self, id: &MemberId) -> PathBuf {
