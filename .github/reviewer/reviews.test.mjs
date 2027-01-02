@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
+  coverageLines,
   discussionSection,
   fitDiff,
   hasBotReview,
@@ -10,7 +11,9 @@ import {
   parseThermoFindings,
   providerRunError,
   reviewOutcome,
-  shouldTryNextKey
+  shouldTryNextKey,
+  truncateDiff,
+  verdict
 } from './reviews.mjs'
 
 const marker = '<!-- termul-reviewer:abc123 -->'
@@ -275,12 +278,33 @@ test('drops the oldest comments first when the section is too long', () => {
   assert.match(section, /older comments left out/)
 })
 
+const fileDiff = (name) => `diff --git a/${name} b/${name}\n@@ -1 +1 @@\n+changed\n`
+
 test('a diff gets the widest context that fits', () => {
   const diffWith = (unified) => 'x'.repeat(unified * 10)
-  assert.deepEqual(fitDiff(diffWith, 100), { text: 'x'.repeat(80), unified: 8 })
+  assert.deepEqual(fitDiff(diffWith, 100), { text: 'x'.repeat(80), coverage: null, unified: 8 })
 })
 
-test('a diff too long for any context is truncated', () => {
-  const diffWith = (unified) => `${unified}`.repeat(100)
-  assert.deepEqual(fitDiff(diffWith, 5), { text: '33333\n…[truncated]\n', unified: 3 })
+test('a diff too long for any context is truncated and names what it left out', () => {
+  const whole = ['a', 'b', 'c'].map(fileDiff).join('')
+  const max = fileDiff('a').length + 10
+  const fitted = fitDiff(() => whole, max)
+  assert.equal(fitted.text, `${whole.slice(0, max)}\n…[truncated]\n`)
+  assert.equal(fitted.unified, 3)
+  assert.deepEqual(fitted.coverage, { total: 3, omitted: ['b', 'c'] })
+  assert.equal(truncateDiff(whole, whole.length).coverage, null)
+})
+
+test('a partial review without findings is not clean and lists the rest', () => {
+  const coverage = { total: 3, omitted: ['b', 'c'] }
+  assert.equal(verdict([], null), 'CLEAN')
+  assert.equal(verdict([], coverage), 'PARTIAL')
+  assert.equal(verdict([{}], coverage), 'FINDINGS')
+  assert.deepEqual(coverageLines(null), [])
+  const lines = coverageLines(coverage).join('\n')
+  assert.match(lines, /2 of 3 files/)
+  assert.match(lines, /- `b`\n- `c`/)
+  assert.deepEqual(parseThermoFindings(lines), [])
+  const many = { total: 150, omitted: Array.from({ length: 150 }, (_, i) => `f${i}`) }
+  assert.ok(coverageLines(many).includes('- and 50 more'))
 })
