@@ -171,7 +171,7 @@ fn permission(ctx: &Ctx, params: &mut Value) {
 }
 
 impl Stage for Asks {
-    fn request(&mut self, ctx: &mut Ctx, out: &mut Out, method: &str, mut frame: Value) -> Option<Value> { if std::env::var("OC_OFF").is_ok() { return Some(frame); }
+    fn request(&mut self, ctx: &mut Ctx, out: &mut Out, method: &str, mut frame: Value) -> Option<Value> {
         match method {
             "session/request_permission" => permission(ctx, &mut frame["params"]),
             "elicitation/create" => {

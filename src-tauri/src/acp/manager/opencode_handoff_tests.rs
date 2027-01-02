@@ -13,6 +13,8 @@ fn message(seq: u64, role: &'static str, text: &str) -> MaterializedChatMessage 
         handoff_boundary: false,
         steered: false,
         origin: None,
+        turn_usage: None,
+        message_id: None,
     }
 }
 

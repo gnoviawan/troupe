@@ -107,7 +107,7 @@ impl Mcp {
 }
 
 impl Stage for Mcp {
-    fn host(&mut self, ctx: &mut Ctx, _out: &mut Out, method: &str, mut frame: Value) -> Option<Value> { if std::env::var("OC_OFF").is_ok() { return Some(frame); }
+    fn host(&mut self, ctx: &mut Ctx, _out: &mut Out, method: &str, mut frame: Value) -> Option<Value> {
         if opens(method) {
             if frame["params"].is_object() {
                 self.share(ctx, &mut frame["params"]);

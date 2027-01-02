@@ -193,7 +193,7 @@ impl Stage for Tools {
 }
 
 impl Tools {
-    fn adapt(&mut self, ctx: &Ctx, session: &str, update: &mut Value) { if std::env::var("OC_OFF").is_ok() { return; }
+    fn adapt(&mut self, ctx: &Ctx, session: &str, update: &mut Value) {
         let Some(id) = text(update, "toolCallId").map(str::to_string) else {
             return;
         };

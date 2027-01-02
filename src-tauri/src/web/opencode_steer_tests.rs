@@ -55,6 +55,10 @@ def end(rid):
 for line in sys.stdin:
     msg = json.loads(line)
     method, rid, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
+    if method == "_session/steering" and "text" not in params["prompt"][0]:
+        # The adapter asks whether work goes on.
+        send({"id": rid, "error": {"code": -32602, "message": "Invalid params: image content has no data or uri"}})
+        continue
     with open(journal, "a") as f:
         f.write(json.dumps(msg) + "\n")
     if method == "initialize":
