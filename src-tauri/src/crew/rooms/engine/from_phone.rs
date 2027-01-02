@@ -218,6 +218,7 @@ impl RoomsEngine {
             command: Some(sent.command),
             via: Some(via),
             new_topic: false,
+            of_ai: false,
         })
     }
 
