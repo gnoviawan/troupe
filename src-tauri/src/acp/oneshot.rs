@@ -154,7 +154,7 @@ impl OneShotSession {
             forbid_tools,
         } = request;
         let agent_name = config.name.clone();
-        // `make_it_ask` has the last word; this saves it a switch.
+        // `make_it_ask` still sets it and checks the answer before each prompt.
         let listed = config.config_id.as_deref().and_then(listed_asking_mode);
         let first_mode = listed.unwrap_or("default");
         let rule = rule(config.config_id.as_deref(), &tools);

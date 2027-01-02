@@ -482,7 +482,9 @@ async fn a_one_shot_opens_with_its_model_and_mode() {
         rig.sent("session/new")[0]["configOptions"],
         json!([{"configId": "model", "value": "sonnet"}, {"configId": "mode", "value": "default"}])
     );
-    assert!(rig.sent("session/set_mode").is_empty());
+    // The mode is set again: what the agent answers to that is what counts.
+    let modes = rig.sent("session/set_mode");
+    assert!(!modes.is_empty() && modes.iter().all(|sent| sent["modeId"] == "default"), "{modes:?}");
     assert!(rig.sent("session/set_config_option").is_empty());
     session.dispose().await;
 }
