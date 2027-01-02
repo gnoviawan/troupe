@@ -4,6 +4,11 @@
 //! AIs write it in many ways, so it is read with care for that: in capitals,
 //! with spaces in it, in quotes, brackets or backticks, as `&lt;pass/&gt;`, or in a
 //! block of code.
+//!
+//! The sign of a [`reaction`](crate::reaction) is read here too: alone it is a pass as well, and
+//! nobody reads it either.
+
+use crate::reaction;
 
 /// What a member that passes answers with, and nothing else.
 pub const WORD: &str = "<pass/>";
@@ -12,24 +17,42 @@ pub const WORD: &str = "<pass/>";
 const ALONE: [&str; 4] = [WORD, "<pass>", "</pass>", "<pass></pass>"];
 
 /// What may stand around the word and says nothing by itself.
-const AROUND: &[char] = &['`', '*', '_', '"', '\'', '.', '\\', '(', ')', '[', ']'];
+pub(crate) const AROUND: &[char] = &['`', '*', '_', '"', '\'', '.', '\\', '(', ')', '[', ']'];
 /// How the word begins and ends in an answer that was made ready for a web page.
 const ESCAPED: [&str; 2] = ["&lt;", "&gt;"];
 
 /// A reply, read for the word.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Reply {
-    /// It is the word, or has it alone on its first or last line.
+    /// It is the word, or has it alone on its first or last line, or is only a reaction.
     pub is_pass: bool,
-    /// What a person may read of it: all but the word.
+    /// The emoji that the member put on the message it heard.
+    pub reaction: Option<String>,
+    /// What a person may read of it: all but the word and the sign of a reaction.
     pub text: Option<String>,
 }
 
 /// Reads a reply that is complete.
 #[must_use]
 pub fn read(reply: &str) -> Reply {
+    let Some(taken) = reaction::take(reply, false) else {
+        return read_word(reply);
+    };
+    let said = read_word(&taken.text);
+    let text = said.text.map(|text| text.trim().to_string());
+    let text = text.filter(|text| !says_nothing(text));
+    Reply {
+        is_pass: said.is_pass || text.is_none(),
+        reaction: taken.emoji,
+        text,
+    }
+}
+
+/// [`read`] without a look for a reaction.
+fn read_word(reply: &str) -> Reply {
     let as_it_is = || Reply {
         is_pass: false,
+        reaction: None,
         text: Some(reply.to_string()).filter(|text| !text.trim().is_empty()),
     };
     if begins(reply).next().is_none() {
@@ -50,6 +73,7 @@ pub fn read(reply: &str) -> Reply {
     let says_nothing = says_nothing(&text);
     Reply {
         is_pass: first || last || says_nothing,
+        reaction: None,
         text: (!says_nothing).then_some(text),
     }
 }
@@ -82,13 +106,13 @@ fn without_its_blocks(reply: &str) -> Vec<&str> {
 }
 
 /// Whether `line` opens or closes a block of code.
-fn is_fence(line: &str) -> bool {
+pub(crate) fn is_fence(line: &str) -> bool {
     let info = line.trim_start().strip_prefix("```");
     info.is_some_and(|info| !info.trim_start_matches('`').contains('`'))
 }
 
 /// Whether `text` has only marks and lines that open or close a block of code.
-fn says_nothing(text: &str) -> bool {
+pub(crate) fn says_nothing(text: &str) -> bool {
     let is_mark = |c: char| {
         // The dashes, quotes and dots that are not ASCII.
         let is_other = matches!(c, '\u{2010}'..='\u{205E}' | '\u{3000}'..='\u{301F}' | '«' | '»');
@@ -98,9 +122,35 @@ fn says_nothing(text: &str) -> bool {
     lines.all(|line| line.chars().all(is_mark))
 }
 
+/// What a person may know of a reply that is still being written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SoFar {
+    /// Known as soon as its sign is whole.
+    pub reaction: Option<String>,
+    /// All but the word and the sign of a reaction, and nothing that can still become one of them.
+    /// It only grows with the reply.
+    pub text: String,
+}
+
+/// Reads `text`, which is still being written.
+#[must_use]
+pub fn so_far(text: &str) -> SoFar {
+    let taken = reaction::take(text, true);
+    let (reaction, mut text) = match taken {
+        Some(taken) => (taken.emoji, taken.text),
+        None => (None, text.to_string()),
+    };
+    text.truncate(may_show(&text));
+    if says_nothing(&text) {
+        text.clear();
+    }
+    SoFar { reaction, text }
+}
+
 /// How much of `text`, which is still being written, a person may read: all
 /// before the word, and before what can still become it. A line that opens a block
-/// of code waits for what is in the block.
+/// of code waits for what is in the block. It ends before the sign of a reaction too; what comes after
+/// that is in [`so_far`].
 #[must_use]
 pub fn may_show(text: &str) -> usize {
     let held = begins(text).find(|at| {
@@ -108,6 +158,9 @@ pub fn may_show(text: &str) -> usize {
         let begins_line = text[line..*at]
             .chars()
             .all(|c| c.is_whitespace() || AROUND.contains(&c));
+        if reaction::may_begin(&text[*at..]) {
+            return true;
+        }
         match word_at(&text[*at..]) {
             At::Word(_) | At::MayBecome => true,
             At::Open => begins_line,
@@ -115,24 +168,26 @@ pub fn may_show(text: &str) -> usize {
         }
     });
     let end = held.map_or(text.len(), |at| text[..at].trim_end_matches(AROUND).len());
-    let shown = text[..end].trim_end();
-    let line = shown.rfind('\n').map_or(0, |end| end + 1);
-    let fences = shown.lines().filter(|line| is_fence(line)).count();
-    if is_fence(&shown[line..]) && fences % 2 == 1 {
-        return line;
-    }
-    end
+    opens_block(&text[..end]).unwrap_or(end)
+}
+
+/// Where the last line of `text` begins, when it opens a block of code.
+pub(crate) fn opens_block(text: &str) -> Option<usize> {
+    let text = text.trim_end();
+    let line = text.rfind('\n').map_or(0, |end| end + 1);
+    let fences = text.lines().filter(|line| is_fence(line)).count();
+    (is_fence(&text[line..]) && fences % 2 == 1).then_some(line)
 }
 
 /// Whether `text`, which is still being written, has nothing yet that a person
 /// may read.
 #[must_use]
 pub fn shows_nothing(text: &str) -> bool {
-    says_nothing(&text[..may_show(text)])
+    so_far(text).text.is_empty()
 }
 
 /// Where the word could begin in `text`.
-fn begins(text: &str) -> impl Iterator<Item = usize> + '_ {
+pub(crate) fn begins(text: &str) -> impl Iterator<Item = usize> + '_ {
     let marks = text.match_indices(['<', '&']);
     marks.map(|(at, _)| at)
 }
@@ -148,23 +203,53 @@ enum At {
     Other,
 }
 
-fn word_at(text: &str) -> At {
-    let [open, close] = ESCAPED;
+/// What follows the `<` of a word, in capitals or not.
+pub(crate) enum Named {
+    /// This one, which ends here.
+    Ends(usize),
+    /// The text ends before that is known.
+    MayBecome,
+    Other,
+}
+
+/// Whether `text` begins with `<` and then `name`.
+pub(crate) fn named(text: &str, name: &str) -> Named {
+    let [open, _] = ESCAPED;
     let begin = match text.strip_prefix(open) {
         Some(_) => open.len(),
         None if text.starts_with('<') => 1,
-        None if open.starts_with(text) => return At::MayBecome,
-        None => return At::Other,
+        None if open.starts_with(text) => return Named::MayBecome,
+        None => return Named::Other,
     };
     let begin = text.len() - text[begin..].trim_start_matches([' ', '\t']).len();
-    let mut rest = text[begin..].char_indices().map(|(at, c)| (begin + at, c));
-    for letter in "pass".chars() {
+    let mut rest = text[begin..].chars();
+    for letter in name.chars() {
         match rest.next() {
-            None => return At::MayBecome,
-            Some((_, c)) if c.eq_ignore_ascii_case(&letter) => {}
-            Some(_) => return At::Other,
+            None => return Named::MayBecome,
+            Some(c) if c.eq_ignore_ascii_case(&letter) => {}
+            Some(_) => return Named::Other,
         }
     }
+    Named::Ends(begin + name.len())
+}
+
+/// Where the `>` at the start of `text` ends.
+pub(crate) fn closes(text: &str) -> Option<usize> {
+    let [_, close] = ESCAPED;
+    [">", close]
+        .into_iter()
+        .find(|end| text.starts_with(*end))
+        .map(str::len)
+}
+
+fn word_at(text: &str) -> At {
+    let [_, close] = ESCAPED;
+    let begin = match named(text, "pass") {
+        Named::Ends(at) => at,
+        Named::MayBecome => return At::MayBecome,
+        Named::Other => return At::Other,
+    };
+    let rest = text[begin..].char_indices().map(|(at, c)| (begin + at, c));
     let mut is_closed = false;
     for (at, c) in rest {
         let (c, end) = match &text[at..] {
