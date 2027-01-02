@@ -31,7 +31,7 @@ fn initialized(name: &str) -> Value {
     })
 }
 
-fn bridge(name: &str) -> Bridge {
+pub(super) fn bridge(name: &str) -> Bridge {
     Bridge::for_agent(&initialized(name), programs()).expect("a v2 agent")
 }
 
@@ -48,7 +48,7 @@ pub(super) fn request(id: u64, method: &str, params: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params })
 }
 
-fn answer(id: u64, result: Value) -> Value {
+pub(super) fn answer(id: u64, result: Value) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "result": result })
 }
 
@@ -374,7 +374,7 @@ fn claude_at_work() -> Bridge {
     bridge
 }
 
-fn prompt(id: u64) -> Value {
+pub(super) fn prompt(id: u64) -> Value {
     let params = json!({ "sessionId": "s", "prompt": [] });
     request(id, "session/prompt", params)
 }
@@ -452,54 +452,6 @@ fn another_agent_gets_its_own_steering_request() {
         json!({ "sessionId": "s", "prompt": [] }),
     );
     assert_eq!(bridge.host_says(steer.clone()), Out::agent(steer));
-}
-
-#[test]
-fn a_closed_session_answers_its_prompt_first() {
-    let mut bridge = opened("other");
-    bridge.host_says(request(
-        2,
-        "session/prompt",
-        json!({ "sessionId": "s", "prompt": [] }),
-    ));
-    bridge.host_says(request(3, "session/close", json!({ "sessionId": "s" })));
-    assert_eq!(
-        bridge.agent_says(answer(3, json!({}))),
-        [
-            answer(2, json!({ "stopReason": "cancelled" })),
-            answer(3, json!({}))
-        ]
-    );
-}
-
-/// A close can fail and leave its prompt open. The chat that opens again must
-/// not wait for it.
-#[test]
-fn a_session_that_opens_again_ends_the_prompt_it_held() {
-    for method in ["session/load", "session/resume"] {
-        let mut bridge = opened("other");
-        bridge.host_says(prompt(2));
-        bridge.host_says(request(3, "session/close", json!({ "sessionId": "s" })));
-        let refused = json!({ "jsonrpc": "2.0", "id": 3, "error": { "code": 1, "message": "" } });
-        bridge.agent_says(refused);
-        let open = json!({ "sessionId": "s", "cwd": "/w" });
-        let out = bridge.host_says(request(4, method, open));
-        assert_eq!(
-            out.to_host,
-            [answer(2, json!({ "stopReason": "cancelled" }))],
-            "{method}"
-        );
-        assert_eq!(out.to_agent.len(), 1);
-
-        bridge.host_says(prompt(5));
-        bridge.agent_says(answer(5, json!({ "messageId": "m" })));
-        let state = |state: &str| json!({ "sessionUpdate": "state_update", "state": state });
-        bridge.agent_says(update("s", state("running")));
-        assert_eq!(
-            bridge.agent_says(update("s", state("idle"))),
-            [answer(5, json!({ "stopReason": "end_turn" }))]
-        );
-    }
 }
 
 #[test]

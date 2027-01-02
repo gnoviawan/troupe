@@ -153,3 +153,16 @@ fn an_exit_is_told_once() {
     );
     assert_eq!(terminals.update(exit.as_object().unwrap()), None);
 }
+
+#[test]
+fn another_output_after_the_exit_is_shown() {
+    let mut terminals = shown();
+    let old = "old\n".repeat(2000);
+    let new = "new\n".repeat(2000);
+    let end = json!({
+        "terminalId": "t", "output": { "data": data(old.as_bytes()) }, "exitStatus": { "exitCode": 0 },
+    });
+    assert_eq!(text(terminals.update(end.as_object().unwrap())), old);
+    assert_eq!(snapshot(&mut terminals, old.as_bytes()), "");
+    assert_eq!(snapshot(&mut terminals, new.as_bytes()), format!("\n{new}"));
+}
