@@ -1,6 +1,8 @@
 //! Why a turn has not started, in one line. When its teammate is busy in another group, in the chat
 //! with the person or in one that no list has, a press on the line opens that.
 
+use std::ops::Range;
+
 use model::crew_room_words::{BusyIn, WaitingWords};
 use model::crew_rooms::{Turn, WaitsFor};
 use rune::{El, Span, row, text};
@@ -10,11 +12,30 @@ use super::places::Way;
 use crate::State;
 
 pub(super) fn line(p: &Page, turn: &Turn) -> El {
-    let c = &p.t.colors;
     let WaitingWords { words, way } = p.s.waiting_words(turn);
-    let label = text(words.clone()).font(p.body(400.0)).color(c.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
-    let Some((way, name)) = way.and_then(|(busy, name)| Some((p.s.way_to_work(turn, busy)?, name))) else {
-        return label.role("status");
+    let way = way.and_then(|(busy, name)| Some((p.s.way_to_work(turn, busy)?, name)));
+    drawn(p, turn, words.clone(), words, way)
+}
+
+/// The same in a few words, where the name of its teammate stands before them.
+pub(super) fn short(p: &Page, turn: &Turn) -> El {
+    let WaitingWords { words, way } = p.s.waiting_words(turn);
+    let short = p.s.waiting_short(turn);
+    let way = way.and_then(|(busy, name)| {
+        let at = short.find(&words[name.clone()])?;
+        Some((p.s.way_to_work(turn, busy)?, at..at + name.len()))
+    });
+    drawn(p, turn, short, words, way)
+}
+
+/// `shown` says it, and `whole` is the sentence for it. The place in `shown` is underlined, and a press
+/// goes there.
+fn drawn(p: &Page, turn: &Turn, shown: String, whole: String, way: Option<(Way, Range<usize>)>) -> El {
+    let c = &p.t.colors;
+    let label = text(shown.clone()).font(p.body(400.0)).color(c.muted_foreground).wrap_anywhere().min_w(0.0).shrink();
+    let label = if shown == whole { label } else { label.help(whole.clone()) };
+    let Some((way, name)) = way else {
+        return row().min_w(0.0).shrink().role("status").label(whole).child(label);
     };
     let way = row()
         .key(format!("crew-group-waits-in-{}", turn.id))
@@ -25,7 +46,7 @@ pub(super) fn line(p: &Page, turn: &Turn) -> El {
         .radius(6.0)
         .hover(c.row_hover)
         .role("button")
-        .label(format!("{words} Open it"))
+        .label(format!("{whole} Open it"))
         .focusable(true)
         .focus_ring(2.0, 2.0, c.focus_ring)
         .on_press(move |s: &mut State| s.go_to_chat(&way))

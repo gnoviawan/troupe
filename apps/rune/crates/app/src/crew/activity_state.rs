@@ -9,6 +9,7 @@ use model::crew_rooms::Room;
 use rune::TextEdit;
 
 use super::code_tabs::Shown;
+use super::group_transcript::{reading, row_of};
 use super::member_view::shown_chat;
 use crate::State;
 
@@ -197,13 +198,11 @@ impl State {
                 let Some(group) = self.crew_ui.rooms.group(id).filter(|group| group.room.loaded) else {
                     return Place::Wait;
                 };
-                let keys = super::group_transcript::shown_keys(self, id, i64::MIN);
                 let turn = match jump.turn.strip_prefix(RUN) {
                     Some(run) => answer_of(&group.room, run).unwrap_or_default(),
                     None => jump.turn.as_str(),
                 };
-                let own = ["turn", "chain"].map(|kind| format!("crew-group-{kind}-{turn}"));
-                match own.into_iter().find(|key| keys.contains(key)) {
+                match row_of(&reading(self, group), turn) {
                     Some(key) => Place::Row(ui::chat::scroll_key(&model::crew_rooms::scope(id)), key),
                     None => more(!group.room.has_more || group.older_failed, PAGES),
                 }

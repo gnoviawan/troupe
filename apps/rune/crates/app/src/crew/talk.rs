@@ -168,7 +168,8 @@ pub(super) fn file_name(whole: &str, most: usize, font: rune::TextStyle, ink: ru
 /// The line over what somebody said.
 pub(super) struct NameLine {
     pub name: String,
-    pub time: String,
+    /// None while nothing was sent.
+    pub time: Option<String>,
     /// "· writing…". It stands right after the time, so that what follows gives way and not this.
     pub so_far: Option<&'static str>,
     /// For whom, or what they run on.
@@ -204,7 +205,7 @@ fn name_line(look: Look, face: Option<El>, line: NameLine) -> El {
         .items_center()
         .children(face)
         .child(text(line.name).font(name).color(c.foreground).single_line().truncate().shrink().min_w(0.0))
-        .child(text(line.time).font(time).color(c.muted_foreground).single_line().shrink_by(0.0))
+        .children(line.time.map(|at| text(at).font(time).color(c.muted_foreground).single_line().shrink_by(0.0)))
         .children(follows)
         .children(line.copy.map(|copy| {
             // It is higher than the line in Code, which stays as high without it.

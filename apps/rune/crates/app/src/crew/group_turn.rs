@@ -1,5 +1,6 @@
 //! One member's turn in a group: who, when and for whom, then what they said, what they asked of
-//! others, and whatever they need from the person.
+//! others, and whatever they need from the person. Who did not begin to write is in the block at the end
+//! of the talk instead (`at_work`).
 
 use std::rc::Rc;
 
@@ -15,14 +16,15 @@ use ui::{Button, ButtonSize, ButtonVariant};
 use super::card_places::Side;
 use super::doing::{self, Doing};
 use super::group_transcript::Page;
-use super::rooms::Act;
+use super::rooms::{Act, GroupRoom};
 use super::talk::{self, NameLine};
 use crate::State;
 
-#[path = "group_deciding.rs"]
-pub(super) mod deciding;
+#[path = "group_at_work.rs"]
+pub(super) mod at_work;
 
 const WRITING: &str = "· writing…";
+const SO_FAR: &str = "· the words so far";
 
 pub(super) fn view(p: &Page, turn: &Turn) -> El {
     // Over the answer, where it stays when the first word comes.
@@ -31,7 +33,7 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let writing = p.room.room.writing(turn);
     // It ended a moment ago, and what stands under it comes in one frame with its end.
     let ends = turn.chat_id.as_deref().zip(turn.chat_turn_id.as_deref()).is_some_and(|(chat, own)| p.s.made_awaited(chat, own));
-    let quiet = writing.is_some() && follows(p) && p.room.has_quiet_row(turn);
+    let quiet = writing.is_some() && follows(p.s, p.room) && p.room.has_quiet_row(turn);
     let said = turn.said().or(writing).map(|said| p.markdown(turn, said, writing.is_some()));
     let mut limit = turn.can_continue.then(|| limit(p, turn));
     let plan = if p.detailed() { None } else { super::group_plan::card(p, turn, &mut limit) };
@@ -63,22 +65,10 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     let noted = super::remembered::in_group(p, turn);
     let went_on = matches!(turn.state, TurnState::Failed | TurnState::Stopped) || limit.is_some() || noted.is_some();
     let words_last = parts.len() == words_end && !went_on;
-    let nothing = parts.is_empty() && (turn.open() || ends);
     // Copy between the words and what stands under them would part the two. A long press has it too.
     let is_last = words_last && p.last.as_ref() == Some(&turn.id);
-    if nothing && !p.look().code {
-        // The room for the first word, and on a phone for Copy with the gap over it.
-        let waits = col().w_full().min_h(p.look().first_word()).child(waiting(p, turn));
-        return col().w_full().pb(if is_last { talk::BETWEEN + talk::COPY_PHONE } else { 0.0 }).child(waits);
-    }
     match turn.state {
-        // In Code the face and the name stand over it, where they stay when the first word comes.
-        _ if nothing => parts.push(does(p, turn)),
-        _ if ends && empty => parts.push(works(p, turn)),
         _ if ends => {}
-        // While words come the name line says it: a line under them would go when they are all there.
-        TurnState::Running if !needs && (writing.is_none() || quiet) => parts.push(works(p, turn)),
-        TurnState::Queued => parts.push(queued(p, turn)),
         TurnState::Failed => parts.push(ended(p, turn, p.s.failure_words(turn))),
         TurnState::Stopped => parts.push(ended(p, turn, format!("{} was stopped before the end.", turn.member_name))),
         TurnState::Done if empty => parts.push(note(p, format!("{} finished without a message.", turn.member_name))),
@@ -96,14 +86,15 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
     parts.extend(noted);
     let face = p.face(&turn.member_id, &turn.member_name, p.look().face());
     let mut line = name(p, turn, copy);
-    if ends && !empty && !needs {
-        line.so_far = Some(WRITING);
-    } else if writing.is_some() && !needs && !quiet {
+    if ends && !needs {
+        (line.time, line.so_far) = (None, Some(WRITING));
+    } else if writing.is_some() && !needs {
         line.so_far = Some(match held(p, turn) {
+            _ if quiet => SO_FAR,
             Some(Side::Above) => "· goes on after your answer above",
             Some(Side::Below) => "· goes on after your answer below",
             None if writes(p, turn) => WRITING,
-            None => "· the words so far",
+            None => SO_FAR,
         });
     }
     let block = talk::said(p.look(), face, line, parts);
@@ -116,20 +107,30 @@ pub(super) fn view(p: &Page, turn: &Turn) -> El {
 }
 
 /// Without a link nobody knows what a teammate does now.
-fn follows(p: &Page) -> bool {
-    p.s.session.status == client::link::Status::Live && p.room.fresh
+pub(super) fn follows(s: &State, room: &GroupRoom) -> bool {
+    s.session.status == client::link::Status::Live && room.fresh
 }
 
 /// Words come in, also when they do not show yet because a card waits.
 fn writes(p: &Page, turn: &Turn) -> bool {
-    follows(p) && p.room.is_writing(turn)
+    follows(p.s, p.room) && p.room.is_writing(turn)
 }
 
 /// Where the card is that this turn's words wait for, which is another turn's. None while it is in
 /// view, where it says so itself.
 fn held(p: &Page, turn: &Turn) -> Option<Side> {
-    let waits = p.room.room.keeps_words() && (writes(p, turn) || follows(p) && p.room.room.holds_words(turn));
+    let waits = p.room.room.keeps_words() && (writes(p, turn) || follows(p.s, p.room) && p.room.room.holds_words(turn));
     if waits { p.s.group_card_out_of_view(&p.group.id) } else { None }
+}
+
+/// When the answer was sent, or when the person was asked. Nothing for who still writes it.
+fn time(p: &Page, turn: &Turn) -> Option<String> {
+    let at = if turn.open() {
+        p.room.room.writing(turn).is_none().then(|| super::group_transcript::known(p.s, p.room, turn).asked).flatten()
+    } else {
+        Some(turn.sent_at())
+    };
+    at.map(super::local_time::clock)
 }
 
 /// Name, time, then for whom; Detailed also says what gave the answer, when that is known.
@@ -145,7 +146,7 @@ fn name(p: &Page, turn: &Turn, copy: Option<El>) -> NameLine {
     let name = if p.left(&turn.member_id) { format!("{}, left the crew", turn.member_name) } else { turn.member_name.clone() };
     NameLine {
         name,
-        time: super::local_time::clock(turn.started_at.unwrap_or(turn.created_at)),
+        time: time(p, turn),
         so_far: None,
         after: (!after.is_empty()).then(|| after.join(" ")),
         copy,
@@ -163,27 +164,6 @@ fn note(p: &Page, words: String) -> El {
     text(words).font(p.body(400.0)).color(p.t.colors.muted_foreground).wrap_anywhere().min_w(0.0).shrink().role("status")
 }
 
-/// What a turn with nothing to show yet waits for, or what it does.
-fn does(p: &Page, turn: &Turn) -> El {
-    if turn.state == TurnState::Queued { queued(p, turn) } else { works(p, turn) }
-}
-
-/// Such a turn in Crew: the face, and beside it [`does`].
-fn waiting(p: &Page, turn: &Turn) -> El {
-    let runs = turn.state != TurnState::Queued;
-    let words = does(p, turn);
-    let side = p.look().face();
-    let face = p.face(&turn.member_id, &turn.member_name, side);
-    let out = row().w_full().min_h(side).gap(12.0);
-    // On a phone the words beside Skip can have two lines, and the face stands at the first.
-    let out = if p.phone && !runs {
-        out.items_start().child(row().h(SKIP).items_center().child(face))
-    } else {
-        out.items_center().child(face)
-    };
-    out.child(col().grow(1.0).min_w(0.0).items_start().child(words))
-}
-
 /// What a turn that runs does: from the member's chat when this window has it, else from the steps
 /// that were read.
 pub(super) fn now(p: &Page, turn: &Turn) -> Doing {
@@ -194,46 +174,6 @@ pub(super) fn now(p: &Page, turn: &Turn) -> Doing {
     }
     let step = p.room.steps(&turn.id).iter().rfind(|step| step.open());
     step.map_or_else(|| Doing::working(since), |step| Doing { what: super::group_plan::step_words(step), since })
-}
-
-fn works(p: &Page, turn: &Turn) -> El {
-    if let Some(side) = held(p, turn) {
-        let side = if side == Side::Above { "above" } else { "below" };
-        return note(p, format!("What {} writes shows after your answer {side}.", turn.member_name)).key("writing");
-    }
-    let mut doing = now(p, turn);
-    let writes = writes(p, turn);
-    // Their chat calls it writing until the message ends, also when no word of it comes.
-    if writes || doing.what == "writing" && p.room.has_quiet_row(turn) {
-        doing.what = if writes { "writing" } else { "working" }.to_owned();
-    }
-    let line = doing::line(p.look(), "writing".to_owned(), &turn.member_name, &doing);
-    // The first words take its place in Crew, also under steps, so it is as high as a line of them.
-    if p.look().code { line } else { line.min_h(p.look().prose().line_height) }
-}
-
-/// The side of Skip on a phone.
-const SKIP: f32 = 44.0;
-
-/// Why a turn has not started, and the way to do without it. On a phone that is an icon at the end
-/// of the line, so that the line is no higher than its words.
-fn queued(p: &Page, turn: &Turn) -> El {
-    let label = format!("Skip {}", turn.member_name);
-    let line = super::waiting_row::line(p, turn);
-    let skip = (!p.locked).then(|| {
-        let button = if p.phone {
-            Button::icon_only(&i::X, label, ButtonSize::IconLg).variant(ButtonVariant::Ghost).rest_ink(p.t.colors.muted_foreground)
-        } else {
-            p.small_button(label, ButtonVariant::Ghost)
-        };
-        pressed(p, turn, Act::Stop, button).key(format!("crew-group-skip-{}", turn.id))
-    });
-    let out = row().key("queued").w_full().gap(8.0);
-    if p.phone {
-        let line = row().grow(1.0).min_w(0.0).min_h(SKIP).items_center().child(line);
-        return out.items_start().child(line).children(skip.map(|skip| skip.shrink_by(0.0)));
-    }
-    out.items_center().flex_wrap().child(line).children(skip)
 }
 
 /// A ghost button after a note. On a phone it mostly stands under the note.

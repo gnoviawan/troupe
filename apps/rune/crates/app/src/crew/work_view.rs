@@ -77,11 +77,11 @@ impl State {
     /// The turn that shows `turn` in its group's conversation: itself, or for a hand-off the one
     /// that asked, whose card it is in.
     pub(super) fn shown_turn(&self, group: &str, turn: &str) -> Option<String> {
-        let keys = super::group_transcript::shown_keys(self, group, i64::MIN);
-        let room = &self.crew_ui.rooms.group(group)?.room;
+        let held = self.crew_ui.rooms.group(group)?;
+        let (room, reading) = (&held.room, super::group_transcript::reading(self, held));
         std::iter::successors(Some(turn), |id| room.turn(id)?.from_turn_id.as_deref())
             .take(DEEPEST)
-            .find(|id| keys.contains(&format!("crew-group-turn-{id}")))
+            .find(|id| super::group_transcript::row_of(&reading, id).is_some())
             .map(str::to_owned)
     }
 

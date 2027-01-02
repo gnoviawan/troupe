@@ -655,7 +655,7 @@ impl Room {
         self.all_turns().filter(|turn| !turn.quiet)
     }
 
-    fn all_turns(&self) -> impl Iterator<Item = &Turn> {
+    pub fn all_turns(&self) -> impl Iterator<Item = &Turn> {
         self.entries.values().filter_map(|entry| match entry {
             Entry::Turn(turn) => Some(turn.as_ref()),
             Entry::Message(_) => None,

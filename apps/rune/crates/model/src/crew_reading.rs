@@ -33,6 +33,8 @@ pub struct Known {
     pub asked: Option<i64>,
     /// Its words stopped coming, and its member does something else.
     pub pauses: bool,
+    /// It is over, and what came of it is still on its way here.
+    pub ends: bool,
 }
 
 /// Where an entry stands: who wrote, asked or answered by when that was, then who writes by who began
@@ -179,8 +181,8 @@ impl Room {
                 let (cap, turns) = chains.remove(nth);
                 reading.items.push(Item::Chain { cap, turns, open: opened.contains(&cap.id) });
             }
-            if turn.open() {
-                let known = know(turn);
+            let known = know(turn);
+            if turn.open() || self.is_at_work(turn, known) {
                 if known.shows || self.speaks(turn) {
                     reading.items.push(Item::Turn(turn));
                 }
@@ -191,7 +193,7 @@ impl Room {
             }
             let folded = reading.folded.contains(turn.id.as_str());
             let retried = retried.contains(turn.id.as_str());
-            if know(turn).shows || (!folded && self.stands_alone(&reading, turn, retried, detailed)) {
+            if known.shows || (!folded && self.stands_alone(&reading, turn, retried, detailed)) {
                 reading.items.push(Item::Turn(turn));
             }
         }
@@ -205,10 +207,10 @@ impl Room {
     /// One that asked the person stays where it did, also with their answer in it, until more is
     /// written.
     fn place(&self, turn: &Turn, know: impl Fn(&Turn) -> Known) -> Place {
-        if !turn.open() {
+        let (known, writes) = (know(turn), self.speaks(turn));
+        if !turn.open() && !self.is_at_work(turn, known) {
             return Place::Sent(turn.sent_at(), false);
         }
-        let (known, writes) = (know(turn), self.speaks(turn));
         match known.asked {
             Some(at) if known.needs || !writes => Place::Sent(at, true),
             None if known.needs => Place::Sent(i64::MAX, true),
@@ -225,7 +227,7 @@ impl Room {
     /// Whether the member of `turn` reads, works or waits, so that the last row of the talk says so.
     #[must_use]
     pub fn is_at_work(&self, turn: &Turn, known: Known) -> bool {
-        turn.open() && !known.needs && (known.pauses || !self.speaks(turn))
+        (turn.open() || known.ends) && !known.needs && (known.pauses || !self.speaks(turn))
     }
 
     /// When the last thing was sent that is here.

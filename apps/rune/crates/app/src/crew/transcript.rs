@@ -442,7 +442,7 @@ struct Over {
 /// Something the member did and said: face, name, time, then `parts`.
 fn said(s: &State, look: Look, member: &CrewMemberView, session: &str, over: Over, parts: Vec<El>) -> El {
     let (face, name) = teller(s, look.t, member, session, FACE);
-    talk::said(look, face, NameLine { name, time: clock(over.at), so_far: None, after: over.after, copy: over.copy }, parts)
+    talk::said(look, face, NameLine { name, time: Some(clock(over.at)), so_far: None, after: over.after, copy: over.copy }, parts)
 }
 
 /// The AI a chat runs on, and the model that is set for it, as a group's turn says it. The chat of
