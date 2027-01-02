@@ -330,6 +330,8 @@ If `.claude/settings*.json` has hooks, credential helpers, MCP auto-approval or 
 
 Only clients that can ask take part (`askFolderTrust` on `create_session`, which Rune sends). Other clients open chats as before. Once such a client has used the host, sessions the host starts in an untrusted folder load only user settings.
 
+Troupe does not ask for the home of a Crew teammate, because nobody is there to answer. A session in a home, or in a folder inside it, never applies such settings, whatever client uses the host. `CLAUDE.md` and the skills of the home go with the settings in Claude Code, so Troupe tells the teammate which of these files there are. To let the settings count, accept the folder once in Claude Code.
+
 ## Tool cards and attachments in Rune
 
 - An approval for a tool with no command or explanation, such as an MCP tool, shows the tool's arguments as JSON, up to 2000 characters.

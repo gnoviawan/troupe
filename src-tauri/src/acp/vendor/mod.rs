@@ -16,6 +16,7 @@ use serde_json::{json, Map, Value};
 
 mod ask;
 pub(crate) mod claude;
+mod claude_home;
 mod claude_payload;
 mod claude_settings;
 mod claude_status;

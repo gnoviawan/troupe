@@ -9,6 +9,10 @@
 //! Only a client that can ask (`askFolderTrust` on `create_session`) meets
 //! this. A client without the question opens its chats as before, and the
 //! host holds back its own sessions only once such a client has used it.
+//!
+//! In the home of a crew member, and in what lies there, the host opens the
+//! sessions and nobody is there to ask. Files can come there from anywhere, so
+//! a session there never applies such settings, whatever client uses the host.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -47,7 +51,7 @@ static AGENTS: LazyLock<Mutex<HashMap<String, Arc<Gate>>>> = LazyLock::new(Mutex
 static REFUSED: LazyLock<Mutex<HashMap<PathBuf, Instant>>> = LazyLock::new(Mutex::default);
 const WINDOW: Duration = Duration::from_secs(10 * 60);
 
-fn canonical(path: &Path) -> PathBuf {
+pub(super) fn canonical(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
@@ -141,23 +145,29 @@ impl Gate {
         log::info!("[acp-claude] the user trusted a folder");
     }
 
-    /// Whether a session in `cwd` must not apply the folder's settings.
+    /// Whether the user has to be asked before a chat in `cwd` may apply the
+    /// folder's settings.
     pub(super) fn untrusted(&self, cwd: &Path) -> bool {
-        if !cwd.is_absolute() {
-            return false;
-        }
-        let given = cwd;
-        let cwd = canonical(cwd);
-        if !claude_settings::needs_trust(&cwd, self.own_settings.as_deref()) {
-            return false;
-        }
-        if crate::acp::quick_chat::chat_id_of_canonical(&cwd).is_some()
-            || crate::crew::is_home(&cwd)
+        let folder = canonical(cwd);
+        if crate::acp::quick_chat::chat_id_of_canonical(&folder).is_some()
+            || crate::crew::is_home(&folder)
         {
             return false;
         }
-        let mut places = vec![cwd.clone()];
-        places.extend(trust::main_checkout(&cwd).map(|main| canonical(&main)));
+        self.lacks_trust(&folder, cwd, true)
+    }
+
+    /// Whether the settings of `folder` need trust that nobody gave. `given` is
+    /// how the session names the folder. Earlier Claude chats there are trust
+    /// only when `chats_count`.
+    fn lacks_trust(&self, folder: &Path, given: &Path, chats_count: bool) -> bool {
+        if !given.is_absolute()
+            || !claude_settings::needs_trust(folder, self.own_settings.as_deref())
+        {
+            return false;
+        }
+        let mut places = vec![folder.to_path_buf()];
+        places.extend(trust::main_checkout(folder).map(|main| canonical(&main)));
         let stored = self.with_stored(false, |stored| stored.clone());
         if places.iter().any(|p| stored.trusted.contains(&plain(p))) {
             return false;
@@ -165,6 +175,9 @@ impl Gate {
         if self.claude_trusts(&places, given) {
             log::info!("[acp-claude] Claude Code already trusts this folder");
             return false;
+        }
+        if !chats_count {
+            return true;
         }
         let open: Vec<&PathBuf> = places
             .iter()
@@ -191,10 +204,15 @@ impl Gate {
 
     /// Whether the session about to open in `cwd` goes without its settings.
     pub(super) fn holds_back(&self, cwd: &Path, new: bool) -> bool {
-        if new && self.unasked.lock().contains_key(&canonical(cwd)) {
+        let folder = canonical(cwd);
+        if crate::crew::is_home(&folder) {
+            // The host itself opened the earlier chats there.
+            return self.lacks_trust(&folder, cwd, false);
+        }
+        if new && self.unasked.lock().contains_key(&folder) {
             return false;
         }
-        self.enforced() && self.untrusted(cwd)
+        (crate::crew::is_in_home(&folder) || self.enforced()) && self.untrusted(cwd)
     }
 
     /// A session in `cwd` runs without the folder's settings.

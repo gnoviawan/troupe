@@ -227,6 +227,35 @@ fn the_home_of_a_crew_member_needs_no_question_and_what_lies_in_it_does() {
     assert!(gate.untrusted(&inside));
 }
 
+/// No client that can ask has to have used the host, and no chat the host opened
+/// there before makes it trusted. What the person trusts in Claude Code is.
+#[tokio::test]
+async fn the_settings_of_a_members_home_are_left_out_on_any_host() {
+    let crew = crate::crew::installed_for_test();
+    let id = crate::crew::MemberId::parse("trust-held").unwrap();
+    let home = crew.homes().home_dir(&id);
+    let inside = home.join("a-repository");
+    std::fs::create_dir_all(&inside).unwrap();
+    let rig = Rig::new();
+    let store = rig.store().await;
+    let gate = rig.gate(Some(store.clone()));
+    assert!(!gate.holds_back(&home, true), "there are no settings");
+
+    settings(&home, "settings.local.json", HOOKS);
+    settings(&inside, "settings.json", HOOKS);
+    chat(&store, "earlier", &home, CLAUDE_NAMESPACE).await;
+    assert!(!gate.enforced());
+    for new in [true, false] {
+        assert!(gate.holds_back(&home, new));
+        assert!(gate.holds_back(&inside, new));
+        assert!(!gate.holds_back(&rig.work, new), "as before");
+    }
+
+    let projects = json!({ "projects": { plain(&home): { "hasTrustDialogAccepted": true } } });
+    std::fs::write(rig.root.join("home/.claude.json"), projects.to_string()).unwrap();
+    assert!(!gate.holds_back(&home, true));
+}
+
 #[tokio::test]
 async fn only_a_client_that_can_ask_turns_the_gate_on() {
     let rig = Rig::new();

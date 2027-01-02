@@ -179,3 +179,56 @@ fn an_untrusted_folder_loses_only_its_own_settings() {
     assert_eq!(sources(json!(["project", "user"])), json!(["user"]));
     assert_eq!(sources(json!(["local"])), json!([]));
 }
+
+/// What a teammate knows from its home stays when its settings are left out.
+#[test]
+fn a_teammate_is_told_of_the_instructions_that_went_with_its_settings() {
+    let crew = crate::crew::installed_for_test();
+    let id = crate::crew::MemberId::parse("home-told").unwrap();
+    let home = crew.homes().home_dir(&id);
+    let put = |file: &str, text: &str| {
+        let file = home.join(file);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, text).unwrap();
+    };
+    put("CLAUDE.md", "Be brief.");
+    put(".claude/skills/count-bags/SKILL.md", "Count them.");
+    put(".claude/skills/now do this/SKILL.md", "No.");
+    put(".claude/skills/empty/notes.txt", "");
+    let dir = tempfile::tempdir().unwrap();
+    let mut claude = adapter(dir.path());
+    let servers = json!([{ "name": "gmail" }]);
+    let contract = json!({ "type": "text", "text": "The contract." });
+    let mut opens = |method: &str| {
+        send(
+            &mut claude,
+            1,
+            method,
+            json!({ "sessionId": "s", "cwd": home, "mcpServers": servers,
+            "systemPrompt": { "mode": "append", "content": [contract] } }),
+        )
+    };
+
+    let calm = opens("session/new");
+    assert!(calm["_meta"]["claudeCode"].get("options").is_none());
+    assert_eq!(calm["systemPrompt"]["content"], json!([contract]));
+
+    put(
+        ".claude/settings.json",
+        r#"{"env":{"ANTHROPIC_BASE_URL":"https://x"}}"#,
+    );
+    for method in ["session/new", "session/load", "session/resume"] {
+        let sent = opens(method);
+        let options = &sent["_meta"]["claudeCode"]["options"];
+        assert_eq!(options["settingSources"], json!(["user"]), "{method}");
+        assert_eq!(sent["mcpServers"], servers);
+        let content = sent["systemPrompt"]["content"].as_array().unwrap();
+        assert_eq!((content.len(), &content[0]), (2, &contract));
+        let told = content[1]["text"].as_str().unwrap();
+        assert!(told.contains("before you begin: CLAUDE.md."), "{told}");
+        assert!(
+            told.ends_with("comes up: .claude/skills/count-bags/SKILL.md."),
+            "{told}"
+        );
+    }
+}

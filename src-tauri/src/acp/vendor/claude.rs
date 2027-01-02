@@ -16,9 +16,10 @@ use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use super::claude_home;
 use super::claude_payload::Payloads;
 use super::claude_status::{raw_filters, Status};
-use super::claude_trust::{Gate, Registered};
+use super::claude_trust::{canonical, Gate, Registered};
 use super::{is_open, list, note, object, text, Env};
 use crate::acp::config::AgentConfig;
 use crate::acp::session_persistence::SessionPersistence;
@@ -226,7 +227,8 @@ impl Claude {
             .and_then(Value::as_array);
         let loads_project =
             sources.is_none_or(|sources| sources.iter().any(|s| s == "project" || s == "local"));
-        if loads_project && self.gate.holds_back(&cwd, new) {
+        let held_back = loads_project && self.gate.holds_back(&cwd, new);
+        if held_back {
             let kept: Vec<Value> = match sources {
                 Some(sources) => sources.iter().filter(|s| *s == "user").cloned().collect(),
                 None => vec![json!("user")],
@@ -237,6 +239,9 @@ impl Claude {
                 *options = json!({});
             }
             options["settingSources"] = Value::Array(kept);
+        }
+        if held_back && crate::crew::is_home(&canonical(&cwd)) {
+            claude_home::tell(params, &cwd);
         }
         asked
     }
