@@ -469,7 +469,6 @@ fn elicitation_dialog(s: &State, t: &'static Tokens, agent_id: &str, prompt: &Va
 
 /// Every pending agent sign-in prompt, as React's global host shows them.
 pub fn dialog(s: &State, t: &'static Tokens, layer: &mut Vec<El>) {
-    crate::composer_accounts::sign_in::dialog(s, t, layer);
     folder_trust::dialog(s, t, layer);
     for (agent_id, prompt) in &s.session.chat.acp.pending_sign_in {
         match prompt.get("kind").and_then(Value::as_str) {

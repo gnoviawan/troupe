@@ -30,7 +30,6 @@ impl State {
     /// the host is not asked for an owner.
     pub(crate) fn reopen_chat_on_new_agent(&mut self, session_id: &str) {
         log::info!("[chat] reopen on a new agent");
-        self.session.chat.acp.take_missed_session(session_id);
         let options = OpenHistoryOptions { force_new_agent: true, mcp_servers: None };
         self.acp_step(Event::OpenHistorySession(OpenHistoryRequest(session_id.to_owned(), Some(options), 0)));
     }

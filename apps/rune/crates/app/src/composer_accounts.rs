@@ -847,6 +847,7 @@ impl State {
                 match status {
                     // The close settles as `Closed` whether the host closed it or failed to.
                     Some(SessionStatus::Closed) => {
+                        self.session.chat.acp.take_missed_session(session);
                         self.reopen_chat_on_new_agent(session);
                         self.set_phase(session, Phase::Reopening(now));
                         Some(now + REOPEN_TIMEOUT_S)

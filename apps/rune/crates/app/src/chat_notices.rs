@@ -45,7 +45,7 @@ pub(crate) fn stopped_dock(s: &State, t: &'static Tokens, session_id: &str, phon
     Some(ui::chat::lifecycle::stopped_notice(
         t,
         spec,
-        move |s: &mut State| s.stopped_action(&act),
+        move |s: &mut State| if claude { s.claude_sign_in_chat(&act) } else { s.stopped_action(&act) },
         move |s: &mut State| s.stopped_new_chat(&new),
     ))
 }
