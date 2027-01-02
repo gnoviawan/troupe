@@ -120,7 +120,7 @@ pub fn today_hello_scene(s: &mut State) {
     s.layout.record.rail_width = 248.0;
     let hired = (now_ms() - 30.0 * MINUTE) as u64;
     let people = [
-        ("master-crew", "Master Crew", "Chief of staff"),
+        ("crew-master", "Crew Master", "Chief of staff"),
         ("leo", "Leo", "Inbox"),
         ("maha", "Maharani Kusumawardhani", "Bookings, reminders and the calendar of both shops"),
         ("raka", "Raka", "Instagram"),
@@ -177,7 +177,7 @@ pub fn today_first_day_scene(s: &mut State) {
     let hired = (now_ms() - 30.0 * MINUTE) as u64;
     s.crew
         .apply_watch(json!({"members": [
-            {"id": "master-crew", "name": "Master Crew", "avatar": "face2:0.0.1.1.1", "title": "Chief of staff", "createdAt": hired},
+            {"id": "crew-master", "name": "Crew Master", "avatar": "face2:0.0.1.1.1", "title": "Chief of staff", "createdAt": hired},
             {"id": "leo", "name": "Leo", "avatar": "leo", "title": "Inbox", "chatId": "crew-leo", "createdAt": hired},
             {"id": "raka", "name": "Raka", "avatar": "face2:2.1.0.1.3", "title": "Instagram", "createdAt": hired},
             {"id": "bima", "name": "Bima", "avatar": "face2:3.2.1.0.2", "title": "Bookkeeping", "createdAt": hired}

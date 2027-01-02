@@ -1,4 +1,4 @@
-//! Crew's first run: which way the user picked on the welcome screen, what they told Master Crew,
+//! Crew's first run: which way the user picked on the welcome screen, what they told Crew Master,
 //! the people it suggested, and the hires going out one at a time. Crew's empty Today opens the
 //! same suggestions from its own field. The state lives in `FirstRun`, not `crew_ui`, which is
 //! rebuilt on every link and would lose the answers.
@@ -9,7 +9,7 @@ use client::http::HttpRequest;
 use client::link::Status;
 use model::crew::{CrewPage, WorkspaceMode, clip_role_bytes, suggested_id};
 use model::crew_face::Face;
-use model::crew_first_run::{self as rules, MASTER_CREW, Person};
+use model::crew_first_run::{self as rules, CREW_MASTER, Person};
 use model::privacy::StepOutcome;
 use model::setup::Decision;
 use rune::TextEdit;
@@ -37,7 +37,7 @@ pub enum Path {
 pub enum Step {
     /// Connect the AI the crew thinks with.
     Ai,
-    /// Master Crew asks, suggests and hires.
+    /// Crew Master asks, suggests and hires.
     Meet,
     /// Apps and alerts.
     Apps,
@@ -71,7 +71,7 @@ pub enum Hire {
 pub struct Candidate {
     pub name: TextEdit,
     pub job: TextEdit,
-    /// Who Master Crew suggested; none for a person the user added by hand.
+    /// Who Crew Master suggested; none for a person the user added by hand.
     pub person: Option<&'static Person>,
     pub face: Face,
     pub on: bool,
@@ -105,7 +105,7 @@ impl Candidate {
     }
 }
 
-/// The answer Master Crew's suggestions came from.
+/// The answer Crew Master's suggestions came from.
 pub struct Asked {
     pub answer: String,
     /// False when nothing in it named a job: the people are a common start.
@@ -299,8 +299,8 @@ impl State {
         }
         let found = rules::suggest(&answer);
         log::info!("[crew] suggested {} people, matched={}", found.people.len(), found.matched);
-        let missing = !self.crew.members.iter().any(|m| m.job == MASTER_CREW.job);
-        let people = missing.then_some(&MASTER_CREW).into_iter().chain(found.people);
+        let missing = !self.crew.members.iter().any(|m| m.job == CREW_MASTER.job);
+        let people = missing.then_some(&CREW_MASTER).into_iter().chain(found.people);
         let host = self.crew_computer();
         let mut taken = self.faces_in_use();
         let run = &mut self.first_run.crew;

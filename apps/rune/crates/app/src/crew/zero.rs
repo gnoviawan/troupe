@@ -1,7 +1,7 @@
-//! Crew's Today with nobody hired: tell Master Crew what eats the day, or pick a job.
+//! Crew's Today with nobody hired: tell Crew Master what eats the day, or pick a job.
 
 use model::crew::JOBS;
-use model::crew_first_run::{MASTER_CREW, person};
+use model::crew_first_run::{CREW_MASTER, person};
 use rune::{El, col, row, text};
 use theme::Tokens;
 use theme::icons as i;
@@ -21,7 +21,7 @@ pub(super) fn view(s: &State, t: &'static Tokens, phone: bool, pad: f32) -> El {
     let head = heading(
         t,
         "No one on your crew yet",
-        note(t, "Tell Master Crew what eats your day.", phone),
+        note(t, "Tell Crew Master what eats your day.", phone),
     );
     let blocked = s.crew.hire_blocked();
     // The cards' hover fill stands outside their faces, so the faces are in line with the page.
@@ -74,9 +74,9 @@ fn ask(s: &State, t: &'static Tokens, phone: bool) -> El {
         .py(8.0)
         .gap(6.0)
         .items_center()
-        .child(face(s, MASTER_CREW.face, 16.0))
+        .child(face(s, CREW_MASTER.face, 16.0))
         .child(
-            text("Master Crew suggests who to hire. Nothing is hired until you say so.")
+            text("Crew Master suggests who to hire. Nothing is hired until you say so.")
                 .font(small(phone, 400.0))
                 .color(c.muted_foreground)
                 .wrap()

@@ -184,18 +184,18 @@ async function firstRun() {
     await poll('Continue with the fake agent', { text: 'Continue with Fake Longrun' })
     const shot = await snap('ai')
     await clickKey('onboarding-continue')
-    await poll('Master Crew', { key: 'onboarding-meet' }, { timeoutMs: 20_000 })
+    await poll('Crew Master', { key: 'onboarding-meet' }, { timeoutMs: 20_000 })
     return shot
   })
 
-  await step('tell Master Crew about the business', async () => {
+  await step('tell Crew Master about the business', async () => {
     const asked = await snap('meet')
     await clickKey('crew-meet-answer')
     await poll('the answer field to take focus', { key: 'crew-meet-answer', focused: true })
     await cmd({ cmd: 'type', text: ANSWER })
     await poll('the whole answer', { key: 'crew-meet-answer', text: ANSWER })
     await clickKey('crew-meet-suggest')
-    await poll('Master Crew and four people', { text: 'Hire 5' })
+    await poll('Crew Master and four people', { text: 'Hire 5' })
     await poll('the agent they are hired on', { starts: 'Everyone thinks with Fake Longrun ' })
     return `${asked}, ${await snap('suggested')}`
   })
@@ -212,7 +212,7 @@ async function firstRun() {
 
   await step('open Crew with everyone hired in the rail', async () => {
     await clickKey('crew-apps-open')
-    for (const id of ['master-crew', 'leo', 'mia', 'bima'])
+    for (const id of ['crew-master', 'leo', 'mia', 'bima'])
       await poll(`${id} in the rail`, { key: `crew-member-${id}` })
     if (find(await tree(), { key: 'crew-member-raka' })) throw new Error('Raka was hired anyway')
     await poll('onboarding', { key: 'onboarding' }, { gone: true })
@@ -223,7 +223,7 @@ async function firstRun() {
 
 async function afterRestart() {
   await step('stay out of onboarding after a restart', async () => {
-    await poll('the crew in the rail', { key: 'crew-member-master-crew' }, { timeoutMs: 60_000 })
+    await poll('the crew in the rail', { key: 'crew-member-crew-master' }, { timeoutMs: 60_000 })
     if (find(await tree(), { key: 'onboarding' })) throw new Error('onboarding came back')
     return await snap('restarted')
   })

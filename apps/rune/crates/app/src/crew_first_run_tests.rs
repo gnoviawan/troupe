@@ -1,4 +1,4 @@
-//! Crew's first run: the welcome choice, connecting an AI, meeting Master Crew, the hires going out one
+//! Crew's first run: the welcome choice, connecting an AI, meeting Crew Master, the hires going out one
 //! at a time, and where it ends.
 
 use client::http::HttpError;
@@ -45,7 +45,7 @@ fn view_of(ids: &[&str]) -> Value {
     json!({ "members": members })
 }
 
-/// First run on Meet, with an agent and Master Crew's people for [`ANSWER`]: Master Crew, Leo, Mia, Raka, Bima.
+/// First run on Meet, with an agent and Crew Master's people for [`ANSWER`]: Crew Master, Leo, Mia, Raka, Bima.
 fn suggested() -> State {
     let mut s = onboarding();
     crew_sent(&mut s, &[]);
@@ -54,7 +54,7 @@ fn suggested() -> State {
     s.first_run.crew.answer = TextEdit::new(ANSWER);
     s.suggest_crew();
     let names: Vec<_> = s.first_run.crew.people.iter().map(|p| p.name.text.as_str()).collect();
-    assert_eq!(names, ["Master Crew", "Leo", "Mia", "Raka", "Bima"]);
+    assert_eq!(names, ["Crew Master", "Leo", "Mia", "Raka", "Bima"]);
     s
 }
 
@@ -87,7 +87,7 @@ fn people_on_their_way_keep_their_faces_from_others_and_from_the_crew() {
     s.apply(Output::WatchState { watch: WsWatchName::Crew, scope: String::new(), state: json!({ "members": [sam] }) });
     s.hire_people();
     let sent = s.first_run.crew.people[0].face;
-    assert_ne!((sent.kind, sent.tone), (chief.kind, chief.tone), "Sam joined with Master Crew's face meanwhile");
+    assert_ne!((sent.kind, sent.tone), (chief.kind, chief.tone), "Sam joined with Crew Master's face meanwhile");
     assert_eq!(hires(&s)[0].1["member"]["avatar"], sent.encode());
     let taken = s.faces_in_use();
     assert_eq!(taken.len(), 6);
@@ -206,7 +206,7 @@ fn the_welcome_screen_asks_the_host_for_nothing() {
 }
 
 #[test]
-fn master_crew_opens_only_once_the_picked_agent_is_saved() {
+fn crew_master_opens_only_once_the_picked_agent_is_saved() {
     for saved in [true, false] {
         let mut s = onboarding();
         crew_sent(&mut s, &[]);
@@ -273,7 +273,7 @@ fn hires_go_out_one_at_a_time_and_a_refusal_does_not_stop_the_rest() {
     s.toggle_candidate(3);
     s.toggle_candidate(4);
     s.hire_people();
-    assert_eq!(hired_ids(&s), ["master-crew"], "one write at a time");
+    assert_eq!(hired_ids(&s), ["crew-master"], "one write at a time");
     let first = hires(&s)[0].1.clone();
     assert_eq!(first["member"]["title"], "Chief of staff");
     assert_eq!(first["member"]["brain"]["agentId"], "assistant");
@@ -281,23 +281,23 @@ fn hires_go_out_one_at_a_time_and_a_refusal_does_not_stop_the_rest() {
     assert!(role.contains(ANSWER) && role.ends_with("Reply in the user's language."));
     assert_eq!(onboarded(&s), None, "nobody is hired yet");
 
-    answer_last(&mut s, Ok(view_of(&["master-crew"])));
+    answer_last(&mut s, Ok(view_of(&["crew-master"])));
     assert!(onboarded(&s).is_some(), "the first hire ends onboarding for good");
     assert!(s.onboarding_shown(), "but its screen stays for the last step");
     s.set_setting("onboardingCompletedAt", json!("the first time"));
-    assert_eq!(hired_ids(&s), ["master-crew", "leo"]);
+    assert_eq!(hired_ids(&s), ["crew-master", "leo"]);
 
     answer_last(&mut s, Err(("CONFLICT", "The crew record changed")));
     assert_eq!(s.first_run.crew.people[1].hire, Hire::Failed("Someone else changed your crew. Look again.".into()));
-    assert_eq!(hired_ids(&s), ["master-crew", "leo", "mia"]);
+    assert_eq!(hired_ids(&s), ["crew-master", "leo", "mia"]);
 
-    answer_last(&mut s, Ok(view_of(&["master-crew", "mia"])));
+    answer_last(&mut s, Ok(view_of(&["crew-master", "mia"])));
     assert!(!s.first_run.crew.running);
     assert_eq!(s.first_run.crew.path, Path::Crew(Step::Meet), "the refusal stays on screen");
     assert_eq!(s.crew.mode, WorkspaceMode::Code, "no member opened");
 
     s.hire_again(1);
-    answer_last(&mut s, Ok(view_of(&["master-crew", "mia", "leo"])));
+    answer_last(&mut s, Ok(view_of(&["crew-master", "mia", "leo"])));
     assert_eq!(s.first_run.crew.path, Path::Crew(Step::Apps));
     assert_eq!(onboarded(&s), Some("the first time"), "written once");
 }
@@ -312,18 +312,18 @@ fn a_hire_waits_for_another_crew_write() {
     s.crew_ui.mutation_pending = false;
     let (changed, _) = s.first_run_tick(1.0);
     assert!(changed, "the poll that sends the next hire draws the page again");
-    assert_eq!(hired_ids(&s), ["master-crew"]);
+    assert_eq!(hired_ids(&s), ["crew-master"]);
 }
 
 #[test]
 fn an_id_the_host_suggests_is_tried_once() {
     let mut s = suggested();
     s.hire_people();
-    answer_last(&mut s, Err(("VALIDATION_ERROR", "master-crew was let go; hire as master-crew-2")));
-    assert_eq!(hired_ids(&s), ["master-crew", "master-crew-2"]);
-    answer_last(&mut s, Err(("VALIDATION_ERROR", "master-crew-2 was let go; hire as master-crew-3")));
-    assert_eq!(s.first_run.crew.people[0].hire, Hire::Failed("Master Crew could not join. Try again.".into()));
-    assert_eq!(hired_ids(&s), ["master-crew", "master-crew-2", "leo"]);
+    answer_last(&mut s, Err(("VALIDATION_ERROR", "crew-master was let go; hire as crew-master-2")));
+    assert_eq!(hired_ids(&s), ["crew-master", "crew-master-2"]);
+    answer_last(&mut s, Err(("VALIDATION_ERROR", "crew-master-2 was let go; hire as crew-master-3")));
+    assert_eq!(s.first_run.crew.people[0].hire, Hire::Failed("Crew Master could not join. Try again.".into()));
+    assert_eq!(hired_ids(&s), ["crew-master", "crew-master-2", "leo"]);
 }
 
 fn relink(s: &mut State, members: &[&str]) {
@@ -343,18 +343,18 @@ fn a_dropped_link_never_hires_the_same_person_twice() {
     let mut s = suggested();
     s.hire_people();
     answer_last(&mut s, Err((crate::sync::CLOSED, "socket closed")));
-    assert_eq!(hired_ids(&s), ["master-crew"]);
-    relink(&mut s, &["master-crew"]);
+    assert_eq!(hired_ids(&s), ["crew-master"]);
+    relink(&mut s, &["crew-master"]);
     assert_eq!(s.first_run.crew.people[0].hire, Hire::Hired);
     assert!(onboarded(&s).is_some());
-    assert_eq!(hired_ids(&s), ["master-crew", "leo"]);
+    assert_eq!(hired_ids(&s), ["crew-master", "leo"]);
 
     // It did not land: it goes out again under the same id.
     let mut s = suggested();
     s.hire_people();
     answer_last(&mut s, Err((crate::sync::CLOSED, "socket closed")));
     relink(&mut s, &[]);
-    assert_eq!(hired_ids(&s), ["master-crew", "master-crew"]);
+    assert_eq!(hired_ids(&s), ["crew-master", "crew-master"]);
 }
 
 #[test]
@@ -363,9 +363,9 @@ fn a_replaced_link_does_not_leave_a_hire_waiting_for_its_answer() {
         let mut s = suggested();
         s.hire_people();
         // The old link takes the answer with it: no reply comes, not even `closed`.
-        relink(&mut s, if landed { &["master-crew"] } else { &[] });
-        assert_eq!(hired_ids(&s), ["master-crew", if landed { "leo" } else { "master-crew" }]);
-        answer_last(&mut s, Ok(view_of(&["master-crew"])));
+        relink(&mut s, if landed { &["crew-master"] } else { &[] });
+        assert_eq!(hired_ids(&s), ["crew-master", if landed { "leo" } else { "crew-master" }]);
+        answer_last(&mut s, Ok(view_of(&["crew-master"])));
         assert_eq!(s.first_run.crew.people[0].hire, Hire::Hired);
     }
 }
@@ -376,15 +376,15 @@ fn a_link_that_comes_back_by_itself_reads_the_crew_before_the_line_goes_on() {
     s.hire_people();
     answer_last(&mut s, Err((crate::sync::CLOSED, "socket closed")));
     s.first_run_tick(1.0);
-    assert_eq!(hired_ids(&s), ["master-crew"], "the crew here is older than the lost answer");
+    assert_eq!(hired_ids(&s), ["crew-master"], "the crew here is older than the lost answer");
     let mut rt = runtime_with(s, DESKTOP);
     let waiting = "Waiting for the connection. Hiring goes on by itself once it is back.";
     assert!(shows(&rt, waiting));
     edit(&mut rt, |s| {
-        crew_sent(s, &["master-crew"]);
+        crew_sent(s, &["crew-master"]);
         s.first_run_tick(2.0);
     });
-    assert_eq!(hired_ids(&rt.state), ["master-crew", "leo"]);
+    assert_eq!(hired_ids(&rt.state), ["crew-master", "leo"]);
     assert!(!shows(&rt, waiting));
 }
 
@@ -520,8 +520,8 @@ fn the_empty_today_suggests_people_and_comes_back_once_they_are_hired() {
     assert_eq!(rt.state.first_run.crew.answer.text, "Emails", "the words are still in the field");
     tap(&mut rt, "crew-zero-send");
     tap(&mut rt, "crew-meet-hire");
-    edit(&mut rt, |s| answer_last(s, Ok(view_of(&["master-crew"]))));
-    edit(&mut rt, |s| answer_last(s, Ok(view_of(&["master-crew", "leo"]))));
+    edit(&mut rt, |s| answer_last(s, Ok(view_of(&["crew-master"]))));
+    edit(&mut rt, |s| answer_last(s, Ok(view_of(&["crew-master", "leo"]))));
     assert!(!rt.state.first_run.crew.in_crew);
     assert_eq!(rt.state.crew.crew_page, CrewPage::Today);
     assert!(!present(&rt, "crew-meet"));
@@ -876,7 +876,7 @@ fn a_reason_that_keeps_everybody_out_is_said_once() {
     // One of them for another reason: each says their own.
     let mut s = State::default();
     crew::refused_all_scene(&mut s);
-    s.first_run.crew.people[0].hire = Hire::Refused("Your crew is full, so let someone go before you hire Master Crew.".into());
+    s.first_run.crew.people[0].hire = Hire::Refused("Your crew is full, so let someone go before you hire Crew Master.".into());
     assert_eq!(s.first_run.crew.shared_refusal(), None);
     let rt = runtime_with(s, DESKTOP);
     assert!(shows(&rt, "This device can't approve, so hire Mia from one that can.") && !present(&rt, "crew-meet-refused"));

@@ -16,8 +16,8 @@ const SMALL: (f32, f32) = (320.0, 640.0);
 const TALL: (f32, f32) = (320.0, 2400.0);
 
 const PAGES: [(Scene, &str); 44] = [
-    (crew::today_hello_scene, "a new crew with Master Crew"),
-    (crew::master_in_group_scene, "a group that Master Crew leads"),
+    (crew::today_hello_scene, "a new crew with Crew Master"),
+    (crew::master_in_group_scene, "a group that Crew Master leads"),
     (crew::today_waiting_day_scene, "Today"),
     (crew::today_busy_scene, "a full Today"),
     (crew::approval_chat_scene, "an approval"),
@@ -107,7 +107,7 @@ fn is_whole(rt: &Runtime<State>, words: &str) {
 fn what_had_no_room_there_is_whole() {
     let pages: [(Scene, &[&str]); 5] = [
         (crew::ai_ready_scene, &["Uses your ChatGPT plan", "Uses your Google account"]),
-        (crew::suggested_scene, &["Master Crew · Chief of staff", "Mia · Customer chat"]),
+        (crew::suggested_scene, &["Crew Master · Chief of staff", "Mia · Customer chat"]),
         (crew::hire_apps_scene, &["Instagram", "Google Drive"]),
         (crew::about_brain_account_used_scene, &["Sign-in", "Kopi Arunika", "84% of 5 hours, 91% of the week"]),
         (crew::about_brain_scene, &["Before acting", "Without asking"]),

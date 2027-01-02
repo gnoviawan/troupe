@@ -45,7 +45,7 @@ pub struct AgentsStep {
     pub(crate) remember_after_save: Option<String>,
     /// The landing waiting for its pick's save (`landOnboarding` awaits it): the project it lands in.
     pub(crate) land_after_save: Option<Option<String>>,
-    /// Crew's Continue waiting for its pick's save: a hire names that config, so Master Crew waits.
+    /// Crew's Continue waiting for its pick's save: a hire names that config, so Crew Master waits.
     pub(crate) meet_after_save: bool,
     /// Configs whose onboarding save is still out: present in `composer.agents` only optimistically.
     pub(crate) saving: BTreeSet<String>,
@@ -253,7 +253,7 @@ impl State {
         false
     }
 
-    /// Crew's Continue: the picked agent is saved, then Master Crew opens. A failed save stays here,
+    /// Crew's Continue: the picked agent is saved, then Crew Master opens. A failed save stays here,
     /// because the host would not know the agent the hires name.
     pub(crate) fn onboarding_crew_agent(&mut self, agent_id: &str) {
         if self.first_run.agents_step.meet_after_save {
