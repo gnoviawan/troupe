@@ -647,6 +647,7 @@ pub(super) async fn drive_connection(
     // kill-on-close Job Object so killing it also reaps self-spawned workers.
     let agent = TreeKillAgent::new(config.to_mcp_server(shim_dir.as_deref()))
         .with_exit_grace(profile.exit_grace)
+        .with_claude_oneshot_auth(profile.takes_ask_rules)
         .with_vendor(vendor)
         .with_debug(
             move |line: &str, direction: LineDirection| match direction {

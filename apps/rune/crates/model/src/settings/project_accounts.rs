@@ -90,7 +90,7 @@ pub fn resolve<'a>(snapshot: &'a Value, choice: Option<&str>) -> Option<&'a Valu
 #[must_use]
 pub fn readiness(p: Provider, snapshot: &Value, usage: &dyn Fn(&str) -> Option<Value>, choice: Option<&str>) -> Readiness {
     match (resolve(snapshot, choice), p) {
-        (Some(a), Provider::Claude) => Readiness::of(a, usage(id_of(a)).as_ref()),
+        (Some(a), Provider::Claude) => Readiness::of_provider(p, a, usage(id_of(a)).as_ref()),
         (Some(a), _) => Readiness::of(a, None),
         (None, Provider::Claude) => Readiness::Ready,
         (None, _) => Readiness::Unconfirmed,
@@ -121,7 +121,7 @@ pub fn follow_default_sub(p: Provider, snapshot: &Value, usage: &dyn Fn(&str) ->
 #[must_use]
 pub fn claude_option(account: &Value, usage: Option<&Value>) -> (AccountTone, String) {
     let (tone, meta) = claude_status(account, usage, false, 0);
-    let words = if Readiness::of(account, usage) != Readiness::Ready {
+    let words = if Readiness::of_provider(Provider::Claude, account, usage) != Readiness::Ready {
         format!("{meta} · sign in from Manage accounts")
     } else if tone != AccountTone::Ok {
         meta
@@ -204,7 +204,7 @@ pub fn compact_usage(usage: Option<&Value>, signed_out: bool) -> Option<(String,
     let usage = usage?;
     match claude_primary(Some(usage)) {
         Some(m) => Some((String::new(), Some((m.label, m.percent, usage_tone(m.percent))))),
-        None if usage.get("status").and_then(Value::as_str) == Some("error") => Some(("Usage not available".into(), None)),
+        None if matches!(usage.get("status").and_then(Value::as_str), Some("error" | "signed_out")) => Some(("Usage not available".into(), None)),
         None => Some(("No usage yet".into(), None)),
     }
 }
