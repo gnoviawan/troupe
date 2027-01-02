@@ -636,7 +636,7 @@ pub(super) fn ensure_termul_gitignored(project_path: &Path) -> Option<String> {
                 project_path
             );
             Some(
-                "Worktree created, but Troupe couldn't update .gitignore: it is not a regular file. Add .termul/ to it so worktrees stay out of git status."
+                "Worktree created, but Troupe couldn't update .gitignore: it is not a regular file, and Git does not follow a symlinked .gitignore. Replace it with a regular .gitignore containing .termul/ so worktrees stay out of git status."
                     .to_string(),
             )
         }

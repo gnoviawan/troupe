@@ -558,7 +558,7 @@ impl State {
                     self.now,
                     ToastKind::Warning,
                     "Worktree created with warnings",
-                    Some(warning),
+                    Some(&format!("\"{}\" created successfully on branch \"{}\". {warning}", created.name, created.branch)),
                 ),
                 None => self.toasts.push(
                     self.now,
