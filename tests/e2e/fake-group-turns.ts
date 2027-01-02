@@ -24,6 +24,15 @@ export const reactsWith = (emoji: string): string => `<react ${emoji}/>`
 /** How a teammate passes, in two pieces, so that a part of the word is on its way for a moment. */
 export const PASS = ['<pa', 'ss/>'] as const
 
+/** What a teammate says to `[CARD]`. Its button sends words that the fake agent answers at once. */
+export const CARD = `Two stories are left.
+
+\`\`\`openui
+root = Card([Title("Stories for Saturday", "sm"), Select($many, ["One picture", "Three pictures"], "How many"), Button("Start on this", @ToAssistant("[REPLY:60] Start on the first story"))])
+$many = "One picture"
+\`\`\`
+`
+
 const HEARS = 'The message below names nobody.'
 const STEPS_IN = 'Everyone in the group could answer the message below, and nobody did.'
 

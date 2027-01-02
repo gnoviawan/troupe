@@ -53,6 +53,9 @@
  * external markdown link (link-safety confirm), an inline image (lightbox)
  * and a subagent tool call (details dialog) — then ends it at once.
  *
+ * `[CARD]` (Crew live E2E): answers with a card that has a list and a button
+ * which writes back to the agent (`fake-group-turns.ts`).
+ *
  * `[REPLY:<chars>]` (chat-minimize-gap suite): answers with one reply of
  * `<chars>` characters of wrapping prose, then ends the turn at once. The
  * reply closes with `Replied to: <prompt text>` so a spec can tell turns apart.
@@ -191,7 +194,7 @@ import { appendFileSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } fr
 import { dirname, join } from 'node:path'
 import { type AsksLike, type CheckStep, checkTurn, runCheckTurn } from './fake-check-turns'
 import { type CrewTurn, crewTurn, hostBlocks, toldOf } from './fake-crew-turns'
-import { type Choice, choiceOf, heardAs, PASS, reactsWith } from './fake-group-turns'
+import { CARD, type Choice, choiceOf, heardAs, PASS, reactsWith } from './fake-group-turns'
 import { madeTurn, writeLikeClaude } from './fake-made-turns'
 import { phoneTurn } from './fake-phone-turns'
 
@@ -1797,6 +1800,11 @@ function handle(msg: JsonRpcMessage): void {
       }
       if (/\[RICH\]/.test(promptText(p.prompt))) {
         replyRichTurn(id, sessionId)
+        return
+      }
+      if (promptText(p.prompt).includes('[CARD]')) {
+        sayText(sessionId, CARD)
+        respond(id, { stopReason: 'end_turn' })
         return
       }
       const chars = replyChars(p.prompt)

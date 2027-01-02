@@ -47,6 +47,7 @@ import {
   waitForComposerReady,
   writeInGroup
 } from './drive-lib.mjs'
+import { aCard } from './group-card.mjs'
 import { everyoneHears } from './group-hears.mjs'
 import { createGroup, hire, talk, talkEnds, toCrew, told, WINDOW } from './group-lib.mjs'
 
@@ -415,6 +416,7 @@ async function journey() {
   await part('a routine of the group', WINDOW, made)
   await part('a run that fails', WINDOW, fails)
   await part('a reply', WINDOW, reply)
+  await part('a card in an answer', WINDOW, aCard)
   await part('a message that names nobody', WINDOW, everyoneHears)
   noPartFailed()
 }
