@@ -184,6 +184,18 @@ fn a_long_permission_command_stays_inside_a_narrow_card() {
 }
 
 #[test]
+fn a_long_permission_command_stays_inside_a_phone_card() {
+    let command = "cat /tmp/claude-0/-root-termul/ac2003e0-2fbc-40be-912d-609c8904937f/tasks/b0uxrdi6o.output; ls -d --time-style=long-iso -l /tmp/live-t9/src/renderer/components/chat".to_owned();
+    let rt = permission_on(true, 304.0, json!({ "title": command, "kind": "execute", "rawInput": { "command": command } }), three_options());
+    holds_on_a_phone(&rt);
+    let block = at(&rt, "permission-command");
+    let card = at(&rt, "permission-p");
+    assert!(right(&block) <= right(&card) + 0.5 && block.rect[3] > 60.0, "the whole command wraps inside the card: {:?} in {:?}", block.rect, card.rect);
+    let chip = all(&rt).into_iter().find(|e| e.text.as_deref() == Some(command.as_str()) && e.rect[3] <= 30.0).expect("the chip");
+    assert!(right(&chip) <= right(&card) + 0.5, "the chip cuts instead of running past the card: {:?} in {:?}", chip.rect, card.rect);
+}
+
+#[test]
 fn a_long_title_without_a_command_is_readable_in_full() {
     let title = "Edit the settings of every workspace on this computer and restart the ones that are open".to_owned();
     let rt = permission(300.0, json!({ "title": title }), three_options());
