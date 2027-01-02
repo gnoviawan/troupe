@@ -58,14 +58,14 @@ fn shared(state: &Mutex<DriverState>) -> Option<Arc<Shared>> {
 
 /// Whether two chats' namespaces name the same agent.
 fn same_agent(saved: Option<&str>, now: Option<&str>) -> bool {
-    let canonical = |namespace: &str| match namespace.strip_prefix("config:") {
-        Some(id) => format!("config:{}", crate::acp::approval_reach::registry_id(id)),
-        None => namespace.to_string(),
+    let (Some(saved), Some(now)) = (saved, now) else {
+        return false;
     };
-    match (saved, now) {
-        (Some(saved), Some(now)) => saved == now || canonical(saved) == canonical(now),
-        _ => false,
-    }
+    saved == now
+        || matches!(
+            (saved.strip_prefix("config:"), now.strip_prefix("config:")),
+            (Some(a), Some(b)) if crate::acp::agent_aliases::same_config(a, b)
+        )
 }
 
 /// The transcript of `chat`, with the parts before an agent switch.

@@ -40,7 +40,6 @@ mod tools;
 mod turns;
 
 pub(crate) use live::{live, Live};
-pub(crate) use sessions::{is_gone_choice, is_missing, relink, CHILD_META, NOT_FOUND};
 
 /// `_meta` key on `agentCapabilities` that tells clients this adapter runs.
 pub(crate) const CAPABILITY: &str = "troupe/opencode";
@@ -653,6 +652,8 @@ fn mode_in(value: &Value) -> Option<String> {
         })
         .map(str::to_string)
 }
+
+pub(crate) use sessions::{is_gone_choice, is_missing, relink, CHILD_META, NOT_FOUND};
 
 #[cfg(test)]
 mod tests;
