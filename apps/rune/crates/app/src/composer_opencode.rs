@@ -103,6 +103,7 @@ impl State {
                     None => cached(&config),
                 }
             }
+            Host::Group(_) | Host::Today => None,
         }
     }
 

@@ -33,6 +33,7 @@ impl State {
                         .find_map(|(_, agent)| caps(agent.as_str()?))
                 })
             }),
+            Host::Group(_) | Host::Today => None,
         };
         !known.is_some_and(model::selector::no_mcp)
     }

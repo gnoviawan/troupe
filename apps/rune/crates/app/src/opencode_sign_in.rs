@@ -184,7 +184,7 @@ impl State {
         }
         match &from {
             From::Chat { session, .. } | From::Picker(Host::Chat(session)) => self.show_chat(session),
-            From::Picker(Host::Launcher(_)) | From::Settings => {}
+            From::Picker(Host::Launcher(_) | Host::Group(_) | Host::Today) | From::Settings => {}
         }
         let chat = match &host {
             Host::Chat(id) if same_config(self.chat_config_id(id).as_deref(), Some(config)) => Some(id.as_str()),

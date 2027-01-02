@@ -91,7 +91,8 @@ fn kind_by_wording(code: i64, error: &Value) -> FailureKind {
             FailureKind::Limit
         }
         Some(ProviderErrorKind::RequestRejected) => FailureKind::Rejected,
-        None => FailureKind::Failed,
+        // Circles are the crew's own finding, never an error of OpenCode.
+        Some(ProviderErrorKind::WentInCircles) | None => FailureKind::Failed,
     }
 }
 

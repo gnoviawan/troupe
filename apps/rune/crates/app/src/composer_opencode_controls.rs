@@ -44,6 +44,7 @@ impl State {
                 None => acp.opencode_chat(id, self.chat_config_id(id).as_deref()),
             },
             Host::Launcher(_) => self.shown_agent_id(host).is_some_and(|id| acp.opencode_runs(&id)),
+            Host::Group(_) | Host::Today => false,
         }
     }
 

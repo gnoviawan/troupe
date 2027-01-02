@@ -88,7 +88,7 @@ impl State {
     fn login_project(&self, host: &Host) -> Option<String> {
         self.project_of(host).or_else(|| match host {
             Host::Chat(id) => self.session.chat.acp.session_project_id(id).map(str::to_owned),
-            Host::Launcher(_) => None,
+            Host::Launcher(_) | Host::Group(_) | Host::Today => None,
         })
     }
 

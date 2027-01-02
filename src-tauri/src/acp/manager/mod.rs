@@ -213,6 +213,7 @@ mod native_subagents_loop_tests;
 mod native_subagent_message_tests;
 #[cfg(test)]
 mod native_subagent_work_tests;
+#[cfg(test)]
 mod outliving_loop_tests;
 #[cfg(test)]
 mod native_subagents_tests;

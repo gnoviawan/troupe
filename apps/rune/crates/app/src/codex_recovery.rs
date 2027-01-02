@@ -126,7 +126,7 @@ impl State {
         let Some(detail) = self.setup_refusal(host, config_id) else { return };
         let chat = match host {
             Host::Chat(id) => Some(id.clone()),
-            Host::Launcher(_) => None,
+            Host::Launcher(_) | Host::Group(_) | Host::Today => None,
         };
         self.recover(Recovery {
             then: Then::Prepare { host: host.clone(), config_id: config_id.to_owned() },

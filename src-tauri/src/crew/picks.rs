@@ -384,7 +384,7 @@ async fn give_apps(
         match acp.reopen_with_member_apps(agent, chat).await {
             Ok(()) => return Ok(()),
             Err(NoAskRules::Reopening) => return Err(busy(chat)),
-            Err(NoAskRules::Working(_)) => {}
+            Err(NoAskRules::Working(_) | NoAskRules::ActsUnasked(_)) => {}
             Err(NoAskRules::NotReopened(why)) => log::warn!(
                 "[crew-picks] chat {} did not open again for other apps: {}",
                 redact_session_id(&chat.0),
