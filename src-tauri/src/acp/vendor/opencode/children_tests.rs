@@ -11,7 +11,7 @@ use crate::acp::vendor::{call, note, Out, Side};
 const META: &str = "opencode/child-session";
 const FACTS: &str = "troupe/opencodeChild";
 
-fn chat<'a>(rig: &'a Rig) -> &'a Chat {
+fn chat(rig: &Rig) -> &Chat {
     match &rig.adapter.side {
         Side::OpenCode(side) => &side.ctx.chats["ses_1"],
         _ => unreachable!(),
