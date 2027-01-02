@@ -7,7 +7,7 @@ use std::rc::Rc;
 use rune::{El, col, el, icon, row, text};
 use theme::Tokens;
 use theme::icons as i;
-use model::settings::accounts::{UsageTone, usage_tone};
+use model::settings::accounts::UsageTone;
 
 use super::foot_fit::text_width;
 use crate::overlay::{Placement, Popover};

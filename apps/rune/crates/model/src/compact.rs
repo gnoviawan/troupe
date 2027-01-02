@@ -123,7 +123,9 @@ impl CompactRequest {
     /// ended in the same frame.
     pub fn tick_with(&mut self, now: f64, mut signals: CompactSignals, last: Option<Outcome>) -> Option<f64> {
         if let Some(last) = last.filter(|last| last.count > self.outcomes && self.state.phase == CompactPhase::Pending) {
+            self.outcomes = last.count;
             self.state.saw_activity = true;
+            self.seen = None;
             if last.failed {
                 signals.compaction = Some(Compaction::Failed);
             }

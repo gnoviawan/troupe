@@ -194,12 +194,12 @@ fn a_compaction_that_fails_at_once_shows_on_the_button() {
 #[test]
 #[ignore]
 fn opencode_status_png() {
-    fn save(rt: &mut Runtime<State>, name: &str) {
+    fn save(rt: &mut Runtime<State>, key: &str, name: &str) {
         for _ in 0..4 {
             let now = rt.state.now + 0.5;
             rt.frame(now);
         }
-        let px = rt.capture_subtree_pixels("troupe-root").unwrap_or_else(|e| panic!("{e:?}"));
+        let px = rt.capture_subtree_pixels(key).unwrap_or_else(|e| panic!("{e:?}"));
         let (w, h) = px.size();
         let path = std::env::temp_dir().join(format!("opencode-{name}.png"));
         image::save_buffer(&path, &px.rgba(), w, h, image::ColorType::Rgba8).unwrap();
@@ -214,10 +214,11 @@ fn opencode_status_png() {
     event(&mut rt, end("t3", 10));
     event(&mut rt, usage(150_000, true));
     event(&mut rt, goal("active"));
+    save(&mut rt, "troupe-root", "goal");
     tap_settled(&mut rt, RING);
-    save(&mut rt, "goal");
+    save(&mut rt, "composer-chat-chat-1-context-card", "usage");
 
     let mut rt = chat_at((390.0, 844.0));
     event(&mut rt, goal("paused"));
-    save(&mut rt, "goal-phone");
+    save(&mut rt, "troupe-root", "goal-phone");
 }
