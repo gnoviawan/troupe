@@ -82,8 +82,6 @@ mod chat_docks;
 mod chat_docks_tests;
 #[cfg(test)]
 mod claude_cards_tests;
-#[cfg(test)]
-mod opencode_turns_tests;
 mod chat_clips;
 #[cfg(test)]
 mod panel_motion_tests;
@@ -99,6 +97,8 @@ mod chat_follows;
 mod chat_fork;
 #[cfg(test)]
 mod chat_follows_tests;
+#[cfg(test)]
+mod opencode_turns_tests;
 mod chat_lifecycle;
 #[cfg(test)]
 mod chat_lifecycle_tests;
