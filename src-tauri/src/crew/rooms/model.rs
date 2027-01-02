@@ -376,6 +376,10 @@ pub struct Turn {
     /// ended before anybody could read something of it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
+    /// The one emoji that the member put on the message `request_id`. It can stand on
+    /// a quiet turn too.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reaction: Option<String>,
     pub question: Option<Value>,
     pub can_continue: bool,
     pub retry_of: Option<String>,

@@ -1,0 +1,106 @@
+//! What the store keeps of an emoji on a message, and in what order turns ended.
+
+use super::*;
+use crate::crew::rooms::model::Cause;
+use crate::crew::rooms::store::Late;
+
+const MINUTE: i64 = 60_000;
+
+fn reacts(room: &Room, turn: &Turn) -> Option<Turn> {
+    room.store.reacted(&turn.id, "👍").unwrap()
+}
+
+#[test]
+fn a_reaction_stays_as_it_is_on_a_quiet_turn_and_on_a_page() {
+    let room = Room::new();
+    let turns = room.heard("Thanks, all!", &["ana", "ben"], 1);
+    assert_eq!(reacts(&room, &turns[0]), None, "it does not run yet");
+    room.runs(&turns[0]);
+    let before = room.store.turn(&turns[0].id).unwrap().unwrap();
+    let reacted = reacts(&room, &turns[0]).unwrap();
+    assert!(reacted.rev > before.rev, "clients hear of it");
+    assert_eq!(room.store.reacted(&turns[0].id, "🎉").unwrap(), None);
+    assert!(room.over(&turns[0], End::Passed).quiet);
+    room.ends(&turns[1], End::Passed);
+
+    let room = room.reopened();
+    let page = room.store.page(GROUP, None, 10).unwrap();
+    let on_page = |id: &str| {
+        let entry = page.entries.iter().find(|entry| entry.id() == id).unwrap();
+        serde_json::to_value(entry).unwrap()
+    };
+    assert_eq!(on_page(&turns[0].id)["reaction"], "👍");
+    // As every turn of an older host.
+    assert!(on_page(&turns[1].id).get("reaction").is_none());
+}
+
+#[test]
+fn a_reaction_goes_with_a_turn_that_ended_before_a_word() {
+    let room = Room::new();
+    let ends = [
+        (End::Passed, true),
+        (End::Done(None), true),
+        (says("I order them."), true),
+        (End::Failed(STILL_WORKING), true),
+        (End::Failed("turn_failed"), false),
+        (End::InCircles(3), false),
+        (End::Stopped, false),
+        (End::LetGo, false),
+    ];
+    for (end, stays) in ends {
+        for has_spoken in [false, true] {
+            let turn = room.heard("Two are left", &["ana"], 1).remove(0);
+            room.runs(&turn);
+            reacts(&room, &turn).unwrap();
+            if has_spoken {
+                room.store.spoke(&turn.id).unwrap();
+            }
+            let over = room.over(&turn, end.clone());
+            assert_eq!(over.reaction.is_some(), stays || has_spoken, "{end:?}");
+        }
+    }
+}
+
+#[test]
+fn only_a_persons_message_gets_a_reaction() {
+    let room = Room::new();
+    let handed = NewTurn {
+        cause: Cause::Handoff,
+        ask: Some("Check it".to_string()),
+        ..NewTurn::on_message(GROUP, "a-request", target("ana"))
+    };
+    let handed = room.store.queue(&handed, 1).unwrap();
+    room.runs(&handed);
+    assert_eq!(reacts(&room, &handed), None);
+    let late = Late {
+        group: GROUP,
+        member: target("ben"),
+        follows: Some(&handed),
+        chat: "ben-chat",
+        chat_turn: "wake-1",
+    };
+    let late = room.store.open_late(late, 1).unwrap();
+    assert_eq!(reacts(&room, &late), None);
+}
+
+/// Clients put the answers in this order.
+#[test]
+fn what_ends_later_has_a_later_time_also_within_one_millisecond() {
+    let room = Room::new();
+    let turns = room.heard("Go", &["ana", "ben", "cleo", "dan"], 1);
+    for turn in &turns {
+        room.runs(turn);
+    }
+    let ends = |turn: &Turn, now: i64| {
+        let over = room
+            .store
+            .finish(&turn.id, TurnState::Running, says("Yes."), now);
+        over.unwrap().unwrap().finished_at.unwrap()
+    };
+    assert_eq!(ends(&turns[2], 10 * MINUTE), 10 * MINUTE);
+    assert_eq!(ends(&turns[0], 10 * MINUTE), 10 * MINUTE + 1);
+    // Its end was known before, and is saved only now.
+    assert_eq!(ends(&turns[1], 10 * MINUTE - 5), 10 * MINUTE + 2);
+    // Somebody set the clock back.
+    assert_eq!(ends(&turns[3], MINUTE), MINUTE);
+}
