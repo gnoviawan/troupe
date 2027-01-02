@@ -1,7 +1,8 @@
 use serde_json::json;
 
 use super::*;
-use crate::web::permissions::{ElicitationTickets, QuestionRendezvous};
+use crate::web::permissions::{ElicitationTickets, QuestionRendezvous, RespondOutcome};
+use crate::web::sink::ClientId;
 
 fn request(id: &str, child: bool) -> Value {
     let mut request = json!({ "agentId": "a", "sessionId": "s", "requestId": id,
