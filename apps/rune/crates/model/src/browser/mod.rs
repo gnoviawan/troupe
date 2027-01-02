@@ -339,22 +339,6 @@ impl BrowserActionClass {
     }
 }
 
-pub const ACTION_LABELS: [(BrowserActionClass, &str); 7] = [
-    (BrowserActionClass::Navigate, "Open a site"),
-    (
-        BrowserActionClass::LocalNetwork,
-        "Open a local network address",
-    ),
-    (BrowserActionClass::PasswordSubmit, "Submit a password form"),
-    (BrowserActionClass::PaymentSubmit, "Submit a payment form"),
-    (BrowserActionClass::Upload, "Upload a file"),
-    (BrowserActionClass::Download, "Download a file"),
-    (
-        BrowserActionClass::TaintedExfil,
-        "Send page data to another site",
-    ),
-];
-
 pub const APP_PREAPPROVABLE_ACTIONS: [BrowserActionClass; 4] = [
     BrowserActionClass::PasswordSubmit,
     BrowserActionClass::Upload,

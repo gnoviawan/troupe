@@ -45,16 +45,6 @@ impl Mode {
     pub fn on_phone(self, phone: bool) -> Mode {
         if phone && self == Mode::Split { Mode::Preview } else { self }
     }
-
-    #[must_use]
-    pub fn shows_preview(self) -> bool {
-        self != Mode::Source
-    }
-
-    #[must_use]
-    pub fn shows_source(self) -> bool {
-        self != Mode::Preview
-    }
 }
 
 /// `encodeURIComponent`.

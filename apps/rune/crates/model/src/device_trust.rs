@@ -19,16 +19,12 @@ pub mod copy {
     pub const PAIRING_NOT_ALLOWED: &str = "This device isn't allowed to pair new devices.";
     pub const PAIRING_UNAVAILABLE: &str =
         "Pairing is unavailable until a LAN listener or tunnel is running. While End-to-end encrypted relay only is on in Troupe Connect, sign in to Troupe Connect on the other device instead.";
-    pub const PAIRING_RELAY_ONLY: &str =
-        "End-to-end encrypted relay only (Troupe Connect > Advanced) keeps the tunnel off, so this computer cannot show a pairing code. To add a device, sign in to Troupe Connect on it.";
     pub const PAIRING_NETWORK_ERROR: &str =
         "Could not reach the server to create a pairing code.";
     pub const DEVICES_NOT_ALLOWED: &str = "This device isn't allowed to manage paired devices.";
     pub const DEVICES_LOAD_ERROR: &str = "Could not load paired devices.";
     pub const DEVICES_ACTION_ERROR: &str = "Could not update device trust. Try again.";
     pub const APPROVAL_CODE_INVALID: &str = "Approval code does not match.";
-    pub const EMPTY_TITLE: &str = "No paired devices";
-    pub const EMPTY_DESCRIPTION: &str = "Devices that scan a pairing QR code appear here.";
     pub const WAITING_TITLE: &str = "Waiting for approval";
     pub const WAITING_DESCRIPTION: &str =
         "Confirm this code matches on a trusted device, then approve access.";
@@ -37,23 +33,16 @@ pub mod copy {
         "This pairing request was rejected. Ask a trusted device for a new pairing code to try again.";
     pub const FULL_CONTROL_LABEL: &str = "Full control";
     pub const VIEW_ONLY_LABEL: &str = "View only";
-    pub const THIS_DEVICE_BADGE: &str = "This device";
     pub const CHANGE_TO_FULL_CONTROL: &str = "Change to Full control";
     pub const CHANGE_TO_VIEW_ONLY: &str = "Change to View only";
     pub const SELF_VIEW_ONLY_CONFIRM_TITLE: &str = "Change this device to View only?";
     pub const SELF_VIEW_ONLY_CONFIRM_LABEL: &str = "Change this device to View only";
     pub const COMPAT_ACCESS_LOCKED: &str =
         "Legacy token clients keep their access. To change it, revoke this device, then sign in to Troupe Connect on it.";
-    pub const STATE_PENDING: &str = "Pending approval";
-    pub const STATE_APPROVED: &str = "Approved";
-    pub const STATE_REVOKED: &str = "Revoked";
-    pub const STATE_REJECTED: &str = "Rejected";
     pub const FULL_CONTROL_WARNING: &str =
         "This single-use link grants full control: prompt agents, run commands, and edit files. Share it only with devices you trust.";
     pub const VIEW_ONLY_WARNING: &str =
         "This single-use link grants view-only access to live sessions on this server. Share it only with devices you trust.";
-    pub const LEGACY_COMPAT_WARNING: &str =
-        "Legacy token client — rotate the server token to prevent re-enrollment.";
     pub const SECURE_CONTEXT_TITLE: &str = "Secure connection required for device pairing";
     pub const SECURE_CONTEXT_DESCRIPTION: &str =
         "Open Troupe over HTTPS or localhost to create a device key and pair this browser. Plain HTTP LAN pages cannot use WebCrypto device keys.";
@@ -223,14 +212,6 @@ pub fn device_display_state(device: &DevicePublic) -> DeviceDisplayState {
     }
 }
 
-#[must_use]
-pub const fn format_device_access(access: DeviceAccess) -> &'static str {
-    match access {
-        DeviceAccess::FullControl => copy::FULL_CONTROL_LABEL,
-        DeviceAccess::ViewOnly => copy::VIEW_ONLY_LABEL,
-    }
-}
-
 /// The access a "Change access" action switches an approved device to.
 #[must_use]
 pub const fn toggled_device_access(access: DeviceAccess) -> DeviceAccess {
@@ -262,16 +243,6 @@ pub fn is_compat_device(device: &DevicePublic) -> bool {
 #[must_use]
 pub fn access_change_blocked(access: DeviceAccess, policy: RemotePolicy) -> bool {
     toggled_device_access(access) == DeviceAccess::FullControl && policy == RemotePolicy::ViewOnly
-}
-
-#[must_use]
-pub const fn format_device_state(state: DeviceDisplayState) -> &'static str {
-    match state {
-        DeviceDisplayState::Pending => copy::STATE_PENDING,
-        DeviceDisplayState::Approved => copy::STATE_APPROVED,
-        DeviceDisplayState::Revoked => copy::STATE_REVOKED,
-        DeviceDisplayState::Rejected => copy::STATE_REJECTED,
-    }
 }
 
 const MONTHS: [&str; 12] = [

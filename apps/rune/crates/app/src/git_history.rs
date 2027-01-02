@@ -260,6 +260,32 @@ impl State {
         }
     }
 
+    /// The link was replaced with reads still out. Logs and details are read again at once;
+    /// the next [`Self::history_tick`] reads the HEAD summary and the open diffs.
+    pub(crate) fn history_link_replaced(&mut self) -> usize {
+        let history = &mut self.session.history;
+        history.head_read.clear();
+        let before = history.diffs.len();
+        history.diffs.retain(|_, read| !matches!(read, Read::Loading));
+        let diffs = before - history.diffs.len();
+        let details: Vec<(String, String)> = history
+            .details
+            .iter()
+            .filter(|(_, read)| matches!(read, Read::Loading))
+            .map(|(key, _)| key.clone())
+            .collect();
+        let logs: Vec<String> = history.log_pending.drain().collect();
+        let lost = diffs + details.len() + logs.len();
+        for cwd in logs {
+            self.refresh_log(&cwd);
+        }
+        for key in details {
+            self.session.history.details.remove(&key);
+            self.load_commit_detail(&key.0, &key.1);
+        }
+        lost
+    }
+
     pub(crate) fn history_replied(&mut self, tag: HistoryFetch, result: Result<Value, HttpError>) {
         let message = |e: &HttpError| match e {
             HttpError::Refused { message, .. } => message.clone(),

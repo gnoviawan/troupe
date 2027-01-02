@@ -68,10 +68,6 @@ impl State {
         })
     }
 
-    pub fn git_staged_count(&self) -> usize {
-        self.git_cwd().map_or(0, |cwd| self.git_staged_count_in(&cwd))
-    }
-
     pub fn git_staged_count_in(&self, cwd: &str) -> usize {
         self.session.git.cache.commit_context(cwd).map_or(0, |c| c.staged_count as usize)
     }

@@ -14,7 +14,6 @@ use crate::remote::SavedHosts;
 pub const PAGE: &str = "troupe-connect";
 pub const DEFAULT_CONNECT_URL: &str = "https://connect.usetroupe.dev";
 pub const DEFAULT_MAX_HOSTS: u32 = 3;
-pub const PRO_MAX_HOSTS: u32 = 15;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

@@ -1,8 +1,9 @@
 //! Requests to make changes from Troupe Connect devices.
 //!
-//! Host side: Paired devices shows "{device} wants to make changes" with the code
-//! to check; Approve sends `devices.approve` with full control, Deny sends
-//! `devices.reject` (the device stays view only). Device side: THIS view-only
+//! Host side: the Remote access page shows the request with the code to check
+//! (`settings_remote_access_devices_view`); Approve sends `devices.approve` with
+//! full control, Deny sends `devices.reject` (the device stays view only). This
+//! module is the device side: THIS view-only
 //! device shows its code (asking `devices.request_changes` only when it holds
 //! none for this host), offers **Make changes** when it has no open request,
 //! shows why the host said no for now, and toasts once the owner approved.
@@ -13,23 +14,13 @@ use client::device_trust::{decode_devices_request_changes_reply, devices_request
 use client::ws::AuthenticatedReply;
 use model::device_changes::{ChangesAuth, ChangesOutcome, changes_approved_toast};
 use serde_json::Value;
-use troupe_protocol::ws::{DeviceAccess, WsError};
+use troupe_protocol::ws::WsError;
 use ui::overlay::ToastKind;
 
 use crate::State;
 use crate::device_trust::DeviceTrustCall;
 
 impl State {
-    /// Host side: approve a device's request to make changes with full control.
-    pub(crate) fn approve_device_changes(&mut self, device_id: &str) {
-        self.approve_device(device_id, DeviceAccess::FullControl);
-    }
-
-    /// Host side: decline a device's request; it stays approved and view only.
-    pub(crate) fn deny_device_changes(&mut self, device_id: &str) {
-        self.reject_device(device_id);
-    }
-
     /// Device side: read the request from a signed `authenticate` reply. An
     /// open request without a code in the reply reuses the code this device
     /// holds for the same host; it asks the host only when it holds none.

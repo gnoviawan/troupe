@@ -7,10 +7,14 @@ const SETTING: &str = "acpV2Agents";
 
 /// Whether to offer v2 to `config`. Read when the agent starts.
 pub(crate) fn is_on(config: &AgentConfig) -> bool {
-    let Some(id) = config.config_id.as_deref() else {
-        return false;
-    };
-    crate::acp::app_setting::read(SETTING).is_some_and(|agents| lists(&agents, id))
+    crate::acp::app_setting::read(SETTING).is_some_and(|agents| is_on_in(&agents, config))
+}
+
+/// An agent with an adapter of its own (`acp::vendor`) stays on v1, which is
+/// what that adapter reads and writes.
+fn is_on_in(agents: &serde_json::Value, config: &AgentConfig) -> bool {
+    let id = config.config_id.as_deref();
+    id.is_some_and(|id| lists(agents, id)) && crate::acp::vendor::Vendor::of(config).is_none()
 }
 
 fn lists(agents: &serde_json::Value, id: &str) -> bool {

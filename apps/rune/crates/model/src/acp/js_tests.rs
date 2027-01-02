@@ -26,3 +26,27 @@ fn truthiness_follows_javascript() {
         assert!(js::truthy(&truthy), "{truthy} is truthy");
     }
 }
+
+fn built_len(text: &str) -> usize {
+    js::len(&serde_json::to_string(text).expect("a string serializes"))
+}
+
+#[test]
+fn every_ascii_character_counts_as_it_serializes() {
+    for ch in (0u8..=127).map(char::from).chain(['é', '€', '\u{2028}', '\u{ffff}', '😀', char::MAX]) {
+        let text = ch.to_string();
+        assert_eq!(js::serialized_len(Some(&json!(text))), built_len(&text), "{ch:?}");
+    }
+}
+
+proptest::proptest! {
+    #[test]
+    fn serialized_length_matches_the_built_json(
+        entries in proptest::collection::vec((proptest::prelude::any::<String>(), "[\\x00-\\x7f\"\\\\é€😀]{0,40}"), 0..8)
+    ) {
+        let map: serde_json::Map<String, serde_json::Value> =
+            entries.into_iter().map(|(key, value)| (key, json!([value]))).collect();
+        let value = serde_json::Value::Object(map);
+        proptest::prop_assert_eq!(js::serialized_len(Some(&value)), js::len(&value.to_string()));
+    }
+}

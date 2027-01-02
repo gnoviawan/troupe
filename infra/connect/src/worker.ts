@@ -226,12 +226,6 @@ export class ControlPlaneRoom {
       return Response.json({ hostId: host.hostId, publicSpki: host.publicSpki })
     }
 
-    if (request.method === 'POST' && url.pathname.startsWith('/__internal/host-touch/')) {
-      const hostId = decodeURIComponent(url.pathname.slice('/__internal/host-touch/'.length))
-      this.store.touchHostLastSeen(hostId, Date.now())
-      return Response.json({ ok: true })
-    }
-
     if (request.method === 'POST' && url.pathname === '/__internal/consume-relay-proof') {
       const body = (await request.json().catch(() => ({}))) as {
         hostId?: string
@@ -300,6 +294,7 @@ export class ControlPlaneRoom {
     }
 
     if (request.method === 'POST' && url.pathname === '/__internal/reap') {
+      this.store.deleteExpiredSessions(Date.now())
       const rt = await this.getRuntime(url.origin)
       const reaped = await reapIdleTunnels(
         this.store,

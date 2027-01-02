@@ -11,7 +11,6 @@ import {
   HostKeyConflictError,
   HostLimitExceededError,
   HostOwnershipConflictError,
-  HostQuotaExceededError,
   INIT_SCHEMA_SQL,
   type OAuthTransactionRecord,
   type RedeemHostLinkCodeResult,
@@ -38,7 +37,6 @@ export {
   HostKeyConflictError,
   HostLimitExceededError,
   HostOwnershipConflictError,
-  HostQuotaExceededError,
   INIT_SCHEMA_SQL,
   type OAuthTransactionRecord,
   type RedeemHostLinkCodeResult,
@@ -239,6 +237,11 @@ export class ConnectStore {
 
   deleteSession(sessionId: string): void {
     this.sql.run('DELETE FROM sessions WHERE session_id = ?', [sessionId])
+  }
+
+  /** Drop every expired session. `getUserBySession` drops only the one it is asked for. */
+  deleteExpiredSessions(nowMs: number): void {
+    this.sql.run('DELETE FROM sessions WHERE expires_at_ms < ?', [nowMs])
   }
 
   getUserBySession(sessionId: string, nowMs: number): ConnectUser | null {

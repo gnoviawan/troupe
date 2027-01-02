@@ -222,3 +222,34 @@ fn dirty_editor_blocks_opening_another_remote_file_and_breadcrumbs_navigate() {
     let (_, list_payload) = sent(&rt.state, WsRequestType::SftpListDir).pop().expect("breadcrumb listed parent");
     assert_eq!(list_payload["request"]["remotePath"], json!("/home/deploy"));
 }
+
+#[test]
+fn a_late_save_reply_leaves_the_file_opened_since_alone() {
+    let mut s = showing_alpha();
+    let open = |s: &mut State, name: &str| {
+        s.sftp_open_file("c1", &remote_entry(name, "/srv"));
+        let (call, _) = sent(s, WsRequestType::SftpReadFile).pop().expect("read sent");
+        s.apply(Output::Reply { call, result: Ok(Some(json!("v = 1"))) });
+        s.ssh.file_text.replace_text("v = 2");
+    };
+    let save = |s: &mut State| {
+        s.sftp_save_file();
+        sent(s, WsRequestType::SftpWriteFile).pop().expect("write sent").0
+    };
+    open(&mut s, "a.toml");
+    let first = save(&mut s);
+    s.sftp_discard_file();
+    open(&mut s, "b.toml");
+    let second = save(&mut s);
+    s.sftp_close_file();
+    assert!(s.overlays.is_open(UNSAVED_FILE));
+
+    s.apply(Output::Reply { call: first, result: Ok(Some(Value::Null)) });
+    assert!(s.ssh.file_saving, "the save of the open file is still out");
+    assert!(s.overlays.is_open(UNSAVED_FILE), "its question stays");
+    assert!(s.toasts.visible().iter().any(|t| t.title == "Saved a.toml"));
+
+    s.apply(Output::Reply { call: second, result: Ok(Some(Value::Null)) });
+    assert!(!s.ssh.file_saving);
+    assert!(!s.overlays.is_open(UNSAVED_FILE));
+}

@@ -65,6 +65,7 @@ pub mod thread_control;
 pub mod token_usage;
 pub mod troupe_overlay;
 pub(crate) mod v2_bridge;
+pub(crate) mod vendor;
 pub mod work_turn;
 pub mod worker_chats;
 

@@ -8,6 +8,8 @@ const CHECKS: Record<string, string> = {
   'tsc:web': 'bun run typecheck:web',
   'tsc:test': 'bun run typecheck:test',
   shell: 'bun run test:shell',
+  connect: 'cd infra/connect && bun test',
+  reviewer: 'node --test .github/reviewer/*.test.mjs',
   'build:web': 'bun run build:web && test -s dist-web/index.html',
   'build:tauri': 'bun run build:frontend:tauri'
 }

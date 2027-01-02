@@ -222,7 +222,7 @@ async fn a_signed_out_project_account_names_the_account_and_leaves_env_unchanged
     assert_eq!(
         strip_signed_out_tag(&error),
         Some(
-            "The Antigravity account \"Work\" is not signed in. Sign in to it in Settings → Provider → Antigravity, then retry."
+            "The Antigravity account \"Work\" is not signed in. Sign in to it in Settings → Accounts → Antigravity, then retry."
         )
     );
     assert!(!config.env.contains_key(GEMINI_HOME_ENV));

@@ -1,7 +1,21 @@
 //! How a reply splits into prose, table and code runs.
 
-use super::segments::{seam_margin, shared_definitions};
+use super::segments::{definitions_outside, seam_margin, split};
 use super::{Segment, segments};
+
+/// The definitions each run of `src` gets from the others.
+fn definitions_of(src: &str, parts: &[Segment]) -> Vec<String> {
+    let all = split(src);
+    let mut at = 0;
+    let places = all.parts.iter().map(|part| {
+        let start = at;
+        at += part.text().len();
+        (start..at, part)
+    });
+    let drawn: Vec<_> = places.filter(|(_, part)| !part.is_blank()).collect();
+    assert!(drawn.iter().map(|(_, part)| *part).eq(parts));
+    drawn.into_iter().map(|(range, part)| definitions_outside(&all.defs, &range, part)).collect()
+}
 
 #[test]
 fn an_unindented_fence_is_its_own_segment_and_a_list_items_fence_is_not() {
@@ -39,7 +53,7 @@ fn each_run_gets_the_definitions_made_in_other_runs() {
     // and a definition-like line inside a paragraph or a code block are the parser's call.
     let src = "See [docs][r] and [x].\n\n```\n[x]: https://code.example/\n```\n\n[r]:\n  https://example.com/\n  \"Docs\"\n\n[R]: https://later.example/\n\nText\n[p]: https://para.example/\n\n[e]:\n";
     let parts = segments(src);
-    let defs = shared_definitions(src, &parts);
+    let defs = definitions_of(src, &parts);
     assert_eq!(parts.len(), 3, "{parts:?}");
     assert_eq!(defs[0], "[r]:\n  https://example.com/\n  \"Docs\"\n\n");
     assert_eq!(defs[1], "", "code runs take none");
@@ -94,7 +108,7 @@ fn a_definition_in_a_block_quote_is_shared_without_its_quote_markers() {
     let src = "See [docs][r].\n\n```\nx\n```\n\n> [r]:\n>   https://example.com/\n>   \"Do\\\"cs\"\n";
     let parts = segments(src);
     assert_eq!(parts.len(), 3, "{parts:?}");
-    let defs = shared_definitions(src, &parts);
+    let defs = definitions_of(src, &parts);
     assert_eq!(defs[0], "[r]: <https://example.com/> \"Do\\\"cs\"\n\n");
     // It parses back to the same definition, so `[docs][r]` resolves in the first run.
     let joined = format!("{}{}", defs[0], "See [docs][r].\n");
@@ -124,7 +138,7 @@ fn a_shared_definition_keeps_its_entities_and_escaped_label() {
     // `&amp;amp;` decodes to `&amp;`; written back unescaped it would decode once more.
     let src = "See [a][x\\]y].\n\n```\nc\n```\n\n> [x\\]y]: /p?q=&amp;amp; \"T &amp;amp;\"\n";
     let parts = segments(src);
-    let defs = shared_definitions(src, &parts);
+    let defs = definitions_of(src, &parts);
     let joined = format!("{}See [a][x\\]y].\n", defs[0]);
     let parser = pulldown_cmark::Parser::new(&joined);
     let def = parser.reference_definitions().get("x\\]y").expect("the label still matches");

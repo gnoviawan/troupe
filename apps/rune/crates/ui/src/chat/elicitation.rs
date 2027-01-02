@@ -24,6 +24,9 @@ use crate::overlay::Select;
 use crate::overlay::menu::MENU_PICKED;
 use crate::type_::{TEXT_BASE_MEDIUM, TEXT_SM, TEXT_TOUCH};
 
+#[path = "plan_review.rs"]
+pub mod plan_review;
+
 /// One field of the form (`ElicitationField`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Field {
@@ -305,6 +308,11 @@ pub fn prompt<S: 'static>(t: &'static Tokens, p: &PendingElicitation, form: &For
     let mode = p.mode.as_str().unwrap_or("form").to_owned();
     let message = p.message.as_str().unwrap_or_default().to_owned();
     let fields = fields(p);
+    if mode == "form"
+        && let Some(field) = plan_review::reserved(&fields)
+    {
+        return plan_review::card(t, &id, &message, field, form, phone, lenses, hooks);
+    }
     if mode == "form"
         && let Some(shape) = question_shape(&fields)
     {

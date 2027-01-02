@@ -2658,6 +2658,11 @@
       "enum": ["shell", "agent"],
       "type": "string"
     },
+    "TerminalOutputFormat": {
+      "description": "`output` of an `attach` payload: how this connection wants the terminal's output. Without\nit, or on a host that doesn't know the value, it comes as numbers.",
+      "enum": ["base64"],
+      "type": "string"
+    },
     "TerminalSpawnOptions": {
       "additionalProperties": true,
       "description": "`spawn` request payload. With `program` set the PTY runs that executable\nwith `args` instead of a login shell. Unknown keys pass through.",
@@ -2850,6 +2855,40 @@
         }
       },
       "required": ["type", "payload"],
+      "type": "object"
+    },
+    "WebTerminalBase64Frame": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WebTerminalDataBase64Frame"
+        },
+        {
+          "$ref": "#/$defs/WebTerminalReplayBase64Frame"
+        }
+      ],
+      "description": "The output frames of a connection whose `attach` asked for `\"output\": \"base64\"`, in place of\n`data` and `replay`. They are no part of [`WebTerminalFrame`]: no other client gets one."
+    },
+    "WebTerminalDataBase64Frame": {
+      "description": "[`WebTerminalDataFrame`] with the bytes as base64.",
+      "properties": {
+        "data": {
+          "description": "Raw output bytes, as base64 with padding.",
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "terminalId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "data_base64",
+          "type": "string"
+        }
+      },
+      "required": ["type", "terminalId", "seq", "data"],
       "type": "object"
     },
     "WebTerminalDataFrame": {
@@ -3134,6 +3173,67 @@
         }
       },
       "required": ["id", "success", "data"],
+      "type": "object"
+    },
+    "WebTerminalReplayBase64Chunk": {
+      "description": "[`WebTerminalReplayChunk`] with the bytes as base64.",
+      "properties": {
+        "data": {
+          "type": "string"
+        },
+        "seq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": ["seq", "data"],
+      "type": "object"
+    },
+    "WebTerminalReplayBase64Frame": {
+      "description": "[`WebTerminalReplayFrame`] with the bytes as base64.",
+      "properties": {
+        "chunks": {
+          "items": {
+            "$ref": "#/$defs/WebTerminalReplayBase64Chunk"
+          },
+          "type": "array"
+        },
+        "gap": {
+          "type": "boolean"
+        },
+        "latestSeq": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "logEpoch": {
+          "type": "string"
+        },
+        "reset": {
+          "type": "boolean"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/TerminalStateSnapshot"
+        },
+        "terminalId": {
+          "type": "string"
+        },
+        "type": {
+          "const": "replay_base64",
+          "type": "string"
+        }
+      },
+      "required": [
+        "type",
+        "terminalId",
+        "chunks",
+        "gap",
+        "reset",
+        "logEpoch",
+        "latestSeq",
+        "snapshot"
+      ],
       "type": "object"
     },
     "WebTerminalReplayChunk": {
