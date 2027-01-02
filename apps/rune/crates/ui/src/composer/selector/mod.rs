@@ -213,6 +213,8 @@ pub enum SelectorAct {
     SetupStart,
     SetupRetry,
     Install(String),
+    /// A press under the guide of an agent whose CLI the user installs.
+    Guide(setup::GuideAct),
     PickModel {
         config_id: Option<String>,
         model_id: String,

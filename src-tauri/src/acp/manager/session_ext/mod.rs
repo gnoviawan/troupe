@@ -63,6 +63,17 @@ pub(super) fn with_cursors(
 
 fn negotiated(raw: &Value, asks_cursors: bool) -> SessionExtCaps {
     let session = &raw["agentCapabilities"]["sessionCapabilities"];
+    if raw["_meta"][crate::acp::vendor::PI_MARK]["bridged"] == true {
+        return SessionExtCaps {
+            pi: true,
+            ephemeral: true,
+            close: true,
+            delete: true,
+            fork: true,
+            cursors: true,
+            ..SessionExtCaps::default()
+        };
+    }
     let named = raw["agentInfo"]["name"]
         .as_str()
         .is_some_and(|name| name.contains("codex-acp"));
@@ -75,6 +86,7 @@ fn negotiated(raw: &Value, asks_cursors: bool) -> SessionExtCaps {
     let fork = codex && session["fork"].is_object() && close;
     SessionExtCaps {
         codex,
+        pi: false,
         read,
         options: codex && session["options"].is_object(),
         ephemeral: codex && session["_meta"]["ephemeral"].is_object(),
@@ -102,7 +114,7 @@ pub(super) fn negotiate(
     if let Some(meta) = capabilities.meta.as_mut() {
         meta.remove(META_KEY);
     }
-    if caps.codex {
+    if caps.codex || caps.pi {
         let meta = capabilities.meta.get_or_insert_with(Meta::new);
         if caps.fork {
             meta.insert(

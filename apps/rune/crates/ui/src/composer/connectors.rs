@@ -35,6 +35,8 @@ pub enum Footnote {
     NextChat,
     /// A chat started on another list: Reload, unless `blocked` says why not.
     ReloadChat { blocked: Option<String> },
+    /// The agent can use no MCP servers: the composer shows no connectors.
+    Unavailable,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -47,6 +49,10 @@ pub struct Connectors {
 }
 
 impl Connectors {
+    pub fn shown(&self) -> bool {
+        self.footnote != Footnote::Unavailable
+    }
+
     pub fn on_count(&self) -> usize {
         self.rows.iter().filter(|r| r.on).count()
     }
@@ -214,7 +220,7 @@ pub(super) fn button<S: 'static>(t: &Tokens, key: &str, model: &Connectors, on: 
             .on_select(act(ConnectorsAct::Manage)),
     );
     match &model.footnote {
-        Footnote::None => {}
+        Footnote::None | Footnote::Unavailable => {}
         Footnote::NextChat => menu = menu.note("Changes apply to the next chat you start."),
         Footnote::ReloadChat { blocked } => {
             let mut reload = MenuItem::new("Reload this chat")

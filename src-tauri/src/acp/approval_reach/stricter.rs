@@ -26,7 +26,7 @@ impl Span {
 fn span(agent: &str, mode: &str) -> Option<Span> {
     // An unlisted Codex mode counts as one that never asks, as a precaution.
     // That says nothing sure about it.
-    if registry_id(agent) == "codex-acp"
+    if matches!(registry_id(agent), "codex-acp" | "pi-acp")
         && super::listed(agent, mode).is_some_and(|(at, _)| at == listed_modes(agent).len())
     {
         return None;

@@ -133,6 +133,12 @@ pub fn edit_button_accessible_name(
     }
 }
 
+/// Whether the host says the agent can use no MCP servers (`capabilities._meta["troupe/noMcp"]`).
+#[must_use]
+pub fn no_mcp(capabilities: &Value) -> bool {
+    capabilities.get("_meta").and_then(|meta| meta.get("troupe/noMcp")) == Some(&Value::Bool(true))
+}
+
 /// `capabilitySummary`: what an agent advertised at `initialize`.
 #[must_use]
 pub fn capability_summary(capabilities: Option<&Value>) -> Option<String> {
@@ -157,7 +163,9 @@ pub fn capability_summary(capabilities: Option<&Value>) -> Option<String> {
             lines.push(format!("Accepts: {}", all.join(" · ")));
         }
     }
-    if let Some(mcp) = caps.get("mcpCapabilities").filter(|v| v.is_object()) {
+    if no_mcp(caps) {
+        lines.push("MCP servers: not available".to_owned());
+    } else if let Some(mcp) = caps.get("mcpCapabilities").filter(|v| v.is_object()) {
         let mut extras = Vec::new();
         if mcp.get("http").and_then(Value::as_bool) == Some(true) {
             extras.push("HTTP");

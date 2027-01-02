@@ -208,3 +208,12 @@ fn usage_surfaces_png() {
         }
     }
 }
+
+#[test]
+fn a_pi_row_shows_under_pi() {
+    let rows = json!([{ "day": day(0), "agent": "pi", "model": "kimi", "input": 2_000, "cacheRead": 0, "cacheWrite": 0, "output": 0 }]);
+    let rt = page(Some(Ok(json!({ "since": day(83), "until": day(0), "rows": rows, "unreadFiles": 0, "checkedAt": 1 }))), (1280.0, 2400.0));
+    let row = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("token-model-pi-kimi")).expect("the Pi row");
+    assert_eq!(row.label.as_deref(), Some("kimi, Pi: 2K tokens"));
+    assert_eq!(super::agent_data(super::Agent::Pi).template_id.as_deref(), Some("pi-acp"));
+}

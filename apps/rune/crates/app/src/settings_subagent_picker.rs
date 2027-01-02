@@ -503,6 +503,7 @@ impl State {
                     self.subagents_prepare(agent, true);
                 }
             }
+            SelectorAct::Guide(act) => self.install_guide_act(act),
             SelectorAct::RefreshModels
             | SelectorAct::OpenSetup(_)
             | SelectorAct::SetupBack

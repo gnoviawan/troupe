@@ -64,7 +64,7 @@ const fn said(rating: Rating) -> Rating {
 /// for is missing here: `plan` of Antigravity, Copilot and Cursor, which say
 /// nothing about commands, and of Claude, where the agent may judge them itself
 /// (`useAutoModeDuringPlan`).
-static AGENT_MODES: [(&str, &[(&str, Rating)]); 12] = [
+static AGENT_MODES: [(&str, &[(&str, Rating)]); 13] = [
     // `auto` runs edits and the commands it judges safe. Saved allow rules
     // apply in every mode (`antigravity_guard`).
     ("antigravity-acp", &[
@@ -109,6 +109,10 @@ static AGENT_MODES: [(&str, &[(&str, Rating)]); 12] = [
     ("opencode", &[
         (crate::acp::vendor::opencode::ASK_MODE, acts(ASKS)),
         ("build", acts(NEVER_ASKS)), ("plan", acts(NEVER_ASKS)),
+    ]),
+    // The modes `vendor::pi` offers. Pi itself asks about nothing.
+    ("pi-acp", &[
+        ("default", acts(ASKS)), ("acceptEdits", acts(PARTLY)), ("fullAccess", acts(NEVER_ASKS)),
     ]),
 ];
 
@@ -209,7 +213,7 @@ fn listed(agent: &str, mode: &str) -> Option<(usize, Rating)> {
     let found = modes.iter().position(|(id, rating)| {
         !profile && normalized(id) == mode && (!opencode || exact || rating.reach != ASKS)
     });
-    let others = (codex || opencode).then_some((modes.len(), acts(NEVER_ASKS)));
+    let others = (codex || opencode || registry_id(agent) == "pi-acp").then_some((modes.len(), acts(NEVER_ASKS)));
     found.map(|at| (at, modes[at].1)).or(others)
 }
 
@@ -288,6 +292,7 @@ pub fn start_reach(agent: &str) -> Option<u8> {
         "codex-acp" | "cursor" => Some(mode_reach("agent")),
         "devin" => Some(mode_reach("accept-edits")),
         "opencode" => Some(mode_reach_on(agent, "build")),
+        "pi-acp" => Some(NEVER_ASKS),
         _ => None,
     }
 }

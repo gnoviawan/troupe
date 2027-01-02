@@ -8,6 +8,62 @@ use serde_json::Value;
 use super::aliases::{REGISTRY_PREFIX, is_legacy_agent_id, legacy_agent_ids, registry_config_id};
 use super::tabs::{AgentStatus, StoredConfig, SupportedEntry};
 
+/// The registry id of Pi's adapter, which runs the `pi` CLI the user installed.
+pub const PI_AGENT_ID: &str = "pi-acp";
+
+/// How the user installs the CLI that a `manual-install` agent needs, when Troupe knows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InstallGuide {
+    pub title: &'static str,
+    /// One short line for a row.
+    pub detail: &'static str,
+    pub text: &'static str,
+    /// The shell command `text` gives.
+    pub command: &'static str,
+    pub link_label: &'static str,
+    pub url: &'static str,
+}
+
+const PI_GUIDE: InstallGuide = InstallGuide {
+    title: "Pi is not installed",
+    detail: "Needs Pi 0.99 or later",
+    text: "Pi must be installed (version 0.99 or later). Run npm install -g --ignore-scripts @earendil-works/pi-coding-agent in a terminal, or see https://pi.dev. Then check again.",
+    command: "npm install -g --ignore-scripts @earendil-works/pi-coding-agent",
+    link_label: "Get Pi",
+    url: "https://pi.dev",
+};
+
+fn guide_for(agent_id: &str) -> Option<&'static InstallGuide> {
+    (agent_id == PI_AGENT_ID).then_some(&PI_GUIDE)
+}
+
+/// The guide of an entry that waits for the user to install its CLI.
+#[must_use]
+pub fn install_guide(entry: &SupportedEntry) -> Option<&'static InstallGuide> {
+    guide_for(&entry.id).filter(|_| entry.status == AgentStatus::ManualInstall)
+}
+
+/// Whether a saved config still needs the CLI the host found missing: the registry's own npx
+/// launch with no env of the user's, which could name another `pi`.
+fn saved_needs_cli(id: &str, cfg: &StoredConfig, agent: &Value) -> bool {
+    guide_for(id).is_some()
+        && agent.get("status").and_then(Value::as_str) == Some("manual-install")
+        && cfg.id == registry_config_id(id)
+        && cfg.command == "npx"
+        && cfg.env == env_map(agent.pointer("/distribution/npx/env"))
+        && stock_npx_args(&cfg.args, agent.pointer("/distribution/npx"))
+}
+
+/// Whether `args` are the registry's npx launch, in any version of its package.
+fn stock_npx_args(args: &[String], npx: Option<&Value>) -> bool {
+    let Some(npx) = npx else { return false };
+    let name = |package: &str| package.rsplit_once('@').filter(|(name, _)| !name.is_empty()).map_or(package, |(name, _)| name).to_owned();
+    let [flag, package, rest @ ..] = args else { return false };
+    let listed = npx.get("package").and_then(Value::as_str).unwrap_or_default();
+    let extra = npx.get("args").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+    flag == "-y" && name(package) == name(listed) && rest.iter().map(String::as_str).eq(extra)
+}
+
 /// Project the host's `/acp/catalog` response + stored `acp/agents` configs into
 /// [`SupportedEntry`] rows (`resolveSupportedAcpAgents` in `supported-acp-agents.ts`).
 #[must_use]
@@ -101,6 +157,7 @@ pub fn resolve_catalog_entries(
                     cfg.template_id = Some(id.to_owned());
                 }
                 super::external::follow_install(agent, &mut cfg);
+                let guide = guide_for(id).filter(|_| saved_needs_cli(id, &cfg, agent));
                 entries.push(SupportedEntry {
                     id: id.to_owned(),
                     config_id,
@@ -108,10 +165,10 @@ pub fn resolve_catalog_entries(
                     version,
                     description,
                     config: Some(cfg),
-                    status: AgentStatus::Ready,
+                    status: if guide.is_some() { AgentStatus::ManualInstall } else { AgentStatus::Ready },
                     installable: false,
                     runtime_launcher: None,
-                    unavailable_reason: None,
+                    unavailable_reason: guide.map(|g| g.text.to_owned()),
                     installed_version,
                     external_version: None,
                 });
@@ -157,8 +214,9 @@ pub fn resolve_catalog_entries(
                     }
                     .to_owned(),
                 ),
-                AgentStatus::ManualInstall => Some(format!(
-                    "Install {agent_name} from the vendor and ensure it is on your PATH."
+                AgentStatus::ManualInstall => Some(guide_for(id).map_or_else(
+                    || format!("Install {agent_name} from the vendor and ensure it is on your PATH."),
+                    |guide| guide.text.to_owned(),
                 )),
                 _ => None,
             });

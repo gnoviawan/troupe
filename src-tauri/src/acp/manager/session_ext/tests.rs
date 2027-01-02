@@ -236,3 +236,78 @@ fn reasons_become_tags() {
     assert_eq!(other, acp_err_wire_string(refusal("archived")));
     assert!(!is_final_refusal(&other));
 }
+
+#[test]
+fn a_bridged_pi_forks_and_keeps_its_imports() {
+    let state = Mutex::new(DriverState::new());
+    let mut caps = AgentCapabilities::default();
+    negotiate(&state, &mut caps, &json!({ "_meta": { "troupe/pi": { "bridged": false } } }));
+    assert_eq!(caps, AgentCapabilities::default());
+    negotiate(&state, &mut caps, &json!({ "_meta": { "troupe/pi": { "bridged": true } } }));
+    assert!(offered(&caps, "fork") && offered(&caps, "forkAtTurn") && offered(&caps, "ephemeral"));
+    assert!(!offered(&caps, "read") && !offered(&caps, "codex"));
+    assert!(caps.meta.unwrap().contains_key("troupe/fork"));
+}
+
+#[test]
+fn a_pi_cut_skips_the_commands_pi_acp_serves() {
+    let mut turns = saved_turns(&saved(&[
+        ("first", "one", "a"),
+        ("/session", "Session: s", "b"),
+        ("/status", "two", "c"),
+    ]));
+    as_pi(&mut turns);
+    let history = replayed(&[("first", "one", "x"), ("/status", "two", "y")]);
+    assert_eq!(cut_after(&turns, 0, &history), before(1));
+    assert!(!is_last_stored(&turns, 1));
+}
+
+#[test]
+fn a_pi_cut_passes_over_a_refused_prompt_and_an_idle_compaction() {
+    let mut turns = saved_turns(&saved(&[
+        ("first", "one", "a"),
+        ("repeat", "", ""),
+        ("repeat", "two", "c"),
+    ]));
+    as_pi(&mut turns);
+    let history = replayed(&[("first", "one", "x"), ("repeat", "two", "y")]);
+    assert_eq!(cut_after(&turns, 1, &history), before(1));
+
+    let mut records = saved(&[("first", "one", "a"), ("/compact", "", ""), ("next", "two", "c")]);
+    let history = replayed(&[("first", "one", "x"), ("next", "two", "y")]);
+    let mut turns = saved_turns(&records);
+    as_pi(&mut turns);
+    assert_eq!(cut_after(&turns, 0, &history), before(1));
+    let trace = json!({ "toolCall": { "toolCallId": "troupe-trace:compaction:1" } });
+    records.insert(3, record(4, "tool_call", trace));
+    let mut turns = saved_turns(&records);
+    as_pi(&mut turns);
+    assert!(cut_after(&turns, 0, &history).is_err());
+    let older = saved(&[
+        ("first", "one", "a"),
+        ("/compact", "Compaction completed.", "b"),
+        ("next", "two", "c"),
+    ]);
+    let mut turns = saved_turns(&older);
+    as_pi(&mut turns);
+    assert!(cut_after(&turns, 0, &history).is_err());
+}
+
+#[test]
+fn a_pi_cut_keeps_a_failed_prompt_that_pi_stored() {
+    let mut turns = saved_turns(&saved(&[
+        ("first", "one", ""),
+        ("repeat", "", ""),
+        ("repeat", "two", ""),
+        ("last", "three", ""),
+    ]));
+    as_pi(&mut turns);
+    let history = replayed(&[
+        ("first", "one", "w"),
+        ("repeat", "", "x"),
+        ("repeat", "two", "y"),
+        ("last", "three", "z"),
+    ]);
+    assert_eq!(cut_after(&turns, 1, &history), before(2));
+    assert_eq!(cut_after(&turns, 2, &history), before(3));
+}

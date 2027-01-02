@@ -148,6 +148,7 @@ impl OneShotSession {
         } = request;
         let agent_name = config.name.clone();
         let codex = codex::is_codex(&config);
+        let pi = crate::acp::vendor::launches_pi(&config);
         let collector = Arc::new(ReplyCollector::default());
         let mut config = config;
         let _plan = opencode::plan(&mut config, &cwd, &tools, &mcp_servers);
@@ -212,6 +213,9 @@ impl OneShotSession {
             })?;
         let session_id = created.session_id;
         let _ = collector.session_id.set(session_id.0.clone());
+        if pi {
+            ensure_pi_asks(created.modes.as_ref())?;
+        }
         if confined {
             opencode::ensure(&agent.agent_id, &session_id, created.modes.as_ref())?;
         } else {
@@ -402,6 +406,19 @@ async fn select_model(
             log::warn!("[acp-oneshot] agent {agent_id} model switch failed: {error}");
             OneShotError::ModelUnavailable(error)
         })
+}
+
+/// Pi asks about nothing by itself. Only the host's adapter holds it to the
+/// allowlist, and says so with the mode it starts a one-shot session in.
+fn ensure_pi_asks(modes: Option<&SessionModeState>) -> Result<(), OneShotError> {
+    if modes.is_some_and(|modes| modes.current_mode_id.0.as_ref() == ASKING_MODES[0]) {
+        return Ok(());
+    }
+    log::warn!("[acp-oneshot] refused Pi: its tools cannot be limited");
+    Err(OneShotError::Spawn(
+        "Pi runs tools without asking, and Troupe could not limit them. Install Pi 0.99 or later and Node.js, or choose another agent."
+            .to_string(),
+    ))
 }
 
 async fn ensure_asking_mode(

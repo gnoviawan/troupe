@@ -367,7 +367,7 @@ wire_enum! {
         // A forced read still reuses one younger than 60 s.
         ListCodexUsage = "list_codex_usage",
         // `{ days?, utcOffsetMinutes? }` → `TokenUsageHistory`: tokens per day,
-        // agent and model, from the Claude and Codex transcripts on the host.
+        // agent and model, from the Claude, Codex and Pi transcripts on the host.
         ListTokenUsage = "list_token_usage",
         SetDefaultCodexAccount = "set_default_codex_account",
         SetProjectCodexAccount = "set_project_codex_account",

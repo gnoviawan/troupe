@@ -16,8 +16,32 @@ use crate::composer_sheet::{ADD_CONNECTORS, ADD_SHEET, group, sheet_row, well};
 use crate::settings_mcp::{enabled, id_of, name_of};
 
 impl State {
+    /// Whether `host`'s agent can use MCP servers. The launcher reads the agent it warmed, else
+    /// another process of the same agent.
+    fn takes_connectors(&self, host: &Host) -> bool {
+        let acp = &self.session.chat.acp;
+        let caps = |agent: &str| acp.agents.get(agent)?.get("capabilities").filter(|c| c.is_object());
+        let known = match host {
+            Host::Chat(id) => acp.sessions.get(id).and_then(|s| caps(&s.agent_id)),
+            Host::Launcher(_) => self.shown_agent_id(host).and_then(|config| {
+                let project = self.project_of(host);
+                let own = acp.live_agent_for(&config, &self.selector_cwd(host), project.as_deref());
+                own.as_deref().and_then(caps).or_else(|| {
+                    acp.config_to_live_agent
+                        .iter()
+                        .filter(|(key, _)| model::acp::queries::config_id_from_reuse_key(key) == config)
+                        .find_map(|(_, agent)| caps(agent.as_str()?))
+                })
+            }),
+        };
+        !known.is_some_and(model::selector::no_mcp)
+    }
+
     /// The menu `host`'s composer shows (`connectorsMenuModel`).
     pub(crate) fn connectors(&self, host: &Host) -> Connectors {
+        if !self.takes_connectors(host) {
+            return Connectors { footnote: Footnote::Unavailable, ..Connectors::default() };
+        }
         let acp = &self.session.chat.acp;
         let rows: Vec<ConnectorRow> = acp
             .mcp_servers

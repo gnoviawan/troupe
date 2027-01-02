@@ -114,7 +114,8 @@ pub fn agent_lock_reason(profile: &Object, all: &[Object]) -> Option<&'static st
 /// `profileSkipsPrompts`: Allow everything, or a bypass-type mode.
 #[must_use]
 pub fn skips_prompts(profile: &Object) -> bool {
-    str_of(profile, "approvals") == "allowAll" || matches!(str_of(profile, "mode"), "bypassPermissions" | "agent-full-access")
+    let pi_full = str_of(profile, "mode") == "fullAccess" && crate::selector::canonical_agent_id(agent_of(profile)) == crate::selector::entries::PI_AGENT_ID;
+    pi_full || str_of(profile, "approvals") == "allowAll" || matches!(str_of(profile, "mode"), "bypassPermissions" | "agent-full-access")
 }
 
 /// `upsertProfileView`.

@@ -4,7 +4,7 @@
 use std::sync::LazyLock;
 
 use super::*;
-use crate::acp::token_usage::{TokenUsageReader, TranscriptAgent, TranscriptRoot};
+use crate::acp::token_usage::{pi_sessions_dir, TokenUsageReader, TranscriptAgent, TranscriptRoot};
 
 /// Shared by every client: it remembers the transcripts it has read.
 static READER: LazyLock<TokenUsageReader> = LazyLock::new(TokenUsageReader::default);
@@ -43,16 +43,25 @@ pub(super) async fn handle_list_token_usage(
         return refused("list_token_usage: utcOffsetMinutes is not a time zone".to_string());
     };
     let days = parsed.days.unwrap_or(DEFAULT_DAYS);
-    let roots = match transcript_roots(acp) {
+    let mut roots = match transcript_roots(acp) {
         Ok(roots) => roots,
         Err(error) => {
             warn!(error = %error, "list_token_usage could not list the accounts");
             return refused(error);
         }
     };
-    let read =
-        tokio::task::spawn_blocking(move || READER.read(&roots, days, offset, chrono::Utc::now()))
-            .await;
+    // Like the others, a manager without host state reads no Pi sessions.
+    let hosted = acp.codex_agent().state_dir().is_some();
+    let read = tokio::task::spawn_blocking(move || {
+        if let Some(dir) = hosted.then(pi_sessions_dir).flatten() {
+            roots.push(TranscriptRoot {
+                agent: TranscriptAgent::Pi,
+                dir,
+            });
+        }
+        READER.read(&roots, days, offset, chrono::Utc::now())
+    })
+    .await;
     match read {
         Ok(history) => ok_with_payload(id.clone(), &history),
         Err(error) => {

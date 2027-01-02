@@ -86,6 +86,20 @@ fn the_draft_takes_the_text_of_notes_along() {
 }
 
 #[test]
+fn a_pi_chat_forks_as_a_codex_chat_does() {
+    let mut state = state(&["turn:1", "turn:2"]);
+    let both = Some(ForkSupport { at_message: true });
+    assert_eq!(state.fork_support("s", Some(PI_CONFIG_ID)), both);
+    assert_eq!(state.fork_support("unopened", Some(PI_CONFIG_ID)), both);
+    advertise(&mut state, "a", true);
+    assert_eq!(state.fork_support("s", Some(PI_CONFIG_ID)), both);
+    assert_eq!(state.fork_blocked_reason("s"), None);
+    assert!(state.fork_point("s", "turn:2").is_some());
+    state.agents.insert("a".into(), json!({ "capabilities": {} }));
+    assert_eq!(state.fork_support("s", Some(PI_CONFIG_ID)), None, "an older host offers none");
+}
+
+#[test]
 fn an_opencode_chat_forks_whole() {
     let mut state = state(&["turn:1", "turn:2"]);
     let whole = Some(ForkSupport { at_message: false });
