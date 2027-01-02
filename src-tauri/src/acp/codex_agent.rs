@@ -173,6 +173,8 @@ pub struct CodexAgentService {
     /// Managed codex-acp installs. `None` leaves npx launches alone.
     installs: Option<install::CodexInstalls>,
     launch_probe: Option<Arc<dyn launch_setup::LaunchProbe>>,
+    /// Cached login probes and the removals in progress.
+    auth: removal::AuthBook,
 }
 
 impl CodexAgentService {
@@ -214,6 +216,7 @@ impl CodexAgentService {
             live_agents: parking_lot::Mutex::default(),
             installs: None,
             launch_probe: None,
+            auth: removal::AuthBook::default(),
         }
     }
 
@@ -405,10 +408,14 @@ pub(crate) mod credentials;
 mod install;
 mod launch_env;
 mod launch_setup;
+mod login_cache;
+mod removal;
 mod usage;
 pub use accounts::CodexSignInCheck;
 #[cfg(test)]
 pub(crate) use usage::CodexUsageProbe;
+#[cfg(test)]
+pub(crate) use login_cache::CountingLogins;
 
 #[cfg(test)]
 #[path = "codex_agent/tests.rs"]

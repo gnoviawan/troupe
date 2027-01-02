@@ -67,6 +67,7 @@ use crate::crew::host_tools::only_the_hosts;
 use crate::web::EventSink;
 
 mod ask_rules;
+mod auth_status;
 mod briefing;
 mod chat_mcp;
 mod command_loop;
@@ -76,6 +77,7 @@ mod gates;
 mod activity;
 pub(crate) use activity::{ParentActivity, ParentActivitySource};
 mod close;
+mod codex_removal;
 mod discard_empty;
 mod exit;
 pub(crate) use gates::{
@@ -1111,14 +1113,16 @@ impl AcpManager {
         self.codex_agent
             .prepare_sign_in_config(&mut config, account_id)
             .await?;
-        self.spawn_with_sinks(
-            config,
-            false,
-            self.sinks.clone(),
-            command_id,
-            SubagentSessions::Advertise,
-        )
-        .await
+        let outcome = self
+            .spawn_with_sinks(
+                config,
+                false,
+                self.sinks.clone(),
+                command_id,
+                SubagentSessions::Advertise,
+            )
+            .await?;
+        self.admit_codex_sign_in(outcome, account_id).await
     }
 
     /// Spawn an ACP agent: launch the subprocess, complete `initialize`, and
@@ -1169,6 +1173,7 @@ impl AcpManager {
                 antigravity,
             },
         );
+        self.admit_codex_agent(&outcome.agent_id).await?;
         Ok(outcome)
     }
 
@@ -1266,6 +1271,7 @@ impl AcpManager {
             .await?;
         // It spends the same Account's limits as a chat's own agent.
         self.codex_agent.note_live_agent(&outcome.agent_id, &codex);
+        self.admit_codex_agent(&outcome.agent_id).await?;
         Ok(outcome)
     }
 
@@ -2417,7 +2423,9 @@ impl AcpManager {
         let caps = self.capabilities(agent_id)?;
         gate_logout(&caps)?;
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::Logout { reply }).await
+        let managed = self.is_managed_codex(agent_id);
+        let result = send_command(&tx, |reply| AcpCommand::Logout { reply }).await;
+        self.codex_login_settled(agent_id, managed, result)
     }
 
     /// Close a session. Gated on the agent's `sessionCapabilities.close`.
@@ -3052,12 +3060,14 @@ impl AcpManager {
         credential: Option<AuthCredential>,
     ) -> Result<(), String> {
         let tx = self.command_tx(agent_id)?;
-        send_command(&tx, |reply| AcpCommand::Authenticate {
+        let managed = self.is_managed_codex(agent_id);
+        let result = send_command(&tx, |reply| AcpCommand::Authenticate {
             method_id,
             credential,
             reply,
         })
-        .await
+        .await;
+        self.codex_login_settled(agent_id, managed, result)
     }
 
     /// Complete a pending elicitation. `action` is `accept`, `decline`, or `cancel`.
@@ -3092,7 +3102,8 @@ impl AcpManager {
         if !self.agents.lock().contains_key(agent_id) {
             return Err(format!("unknown agent: {agent_id}"));
         }
-        crate::acp::browser_shim::deliver_auth_redirect(&url).await
+        let result = crate::acp::browser_shim::deliver_auth_redirect(&url).await;
+        self.codex_login_settled(agent_id, self.is_managed_codex(agent_id), result)
     }
 
     /// Kill an agent: stop its driver thread and join it. Idempotent. Every

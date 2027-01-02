@@ -96,10 +96,7 @@ fn resolve(snapshot: &Value, recovery: &Recovery) -> Option<Target> {
 impl State {
     /// A `CODEX_HOME` of the config or the project is no account of Settings.
     fn codex_home_fixed(&self, project: &str) -> bool {
-        let fixed = |home: &str| {
-            let home = home.trim();
-            home.starts_with('~') || model::acp::codex_auth::absolute_home(Some(home))
-        };
+        let fixed = |home: &str| model::acp::codex_auth_watch::fixes_home(Some(home));
         let config = self.session.composer.agents.iter().find(|a| a.id == CODEX_CONFIG_ID).and_then(|a| a.raw["env"]["CODEX_HOME"].as_str());
         let env = self.session.projects.store.projects.iter().find(|p| p.id == project).and_then(|p| p.client.env_vars.as_ref());
         config.is_some_and(fixed) || env.into_iter().flatten().any(|v| v.key == "CODEX_HOME" && fixed(&v.value))
@@ -225,6 +222,7 @@ impl State {
 
     pub(crate) fn recovery_signed_in(&mut self, target: &Target) {
         let Some(recovery) = self.accounts_ui.codex.recovery.take().filter(|r| r.target.as_ref() == Some(target)) else { return };
+        self.codex_auth_signed_in(&target.id);
         match recovery.then {
             Then::Prepare { host, config_id } => {
                 log::info!("[agent-auth] signed in; preparing the agent again");

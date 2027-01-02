@@ -726,6 +726,7 @@ pub(super) async fn drive_connection(
     let elicit_state = driver_state.clone();
     let quota_sinks = sinks.clone();
     let quota_agent_id = agent_id.clone();
+    let auth_watch = super::auth_status::AuthStatusWatch::new(&config, &codex_agent, &agent_id);
     let complete_sinks = sinks.clone();
     let complete_agent_id = agent_id.clone();
     let complete_state = driver_state.clone();
@@ -833,6 +834,13 @@ pub(super) async fn drive_connection(
         .on_receive_notification(
             async move |update: super::quota::QuotaStatusUpdate, _cx| {
                 super::quota::deliver_quota(&codex_agent, &quota_sinks, &quota_agent_id, &update);
+                Ok(())
+            },
+            agent_client_protocol::on_receive_notification!(),
+        )
+        .on_receive_notification(
+            async move |update: super::auth_status::AuthStatusUpdate, _cx| {
+                auth_watch.deliver(&update);
                 Ok(())
             },
             agent_client_protocol::on_receive_notification!(),
